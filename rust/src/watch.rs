@@ -100,7 +100,7 @@ fn is_own(window: Window) -> bool {
 
 /// The time and date now, the way the person's own Windows writes them, or shorter for an upright dock.
 pub fn clock(upright: bool) -> (String, String) {
-    if upright { (time(None, w!("h:mm")), date(w!("d MMM"))) } else { (time(None, PCWSTR::null()), date(w!("ddd d MMM"))) }
+    if upright { (time(None, w!("h:mm")), date(None, w!("d MMM"))) } else { (time(None, PCWSTR::null()), date(None, w!("ddd d MMM"))) }
 }
 
 fn time(at: Option<&SYSTEMTIME>, format: PCWSTR) -> String {
@@ -109,24 +109,34 @@ fn time(at: Option<&SYSTEMTIME>, format: PCWSTR) -> String {
     String::from_utf16_lossy(&text[..(length as usize).saturating_sub(1)])
 }
 
-fn date(format: PCWSTR) -> String {
+fn date(at: Option<&SYSTEMTIME>, format: PCWSTR) -> String {
     let mut text = [0u16; 64];
-    let length = unsafe { GetDateFormatEx(None, ENUM_DATE_FORMATS_FLAGS(0), None, format, Some(&mut text), None) };
+    let length = unsafe { GetDateFormatEx(None, ENUM_DATE_FORMATS_FLAGS(0), at.map(|at| at as *const _), format, Some(&mut text), None) };
     String::from_utf16_lossy(&text[..(length as usize).saturating_sub(1)])
 }
 
 /// The day in full, for the clock's tooltip.
 pub fn long_clock() -> String {
-    format!("{}, {}", date(w!("dddd d MMMM")), time(None, PCWSTR::null()))
+    format!("{}, {}", date(None, w!("dddd d MMMM")), time(None, PCWSTR::null()))
+}
+
+fn local(seconds: i64) -> SYSTEMTIME {
+    let ticks = (seconds + 11_644_473_600) * 10_000_000;
+    let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    // They only fail for times far outside of anything real.
+    let _ = unsafe {
+        FileTimeToSystemTime(&FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 }, &mut utc)
+            .and_then(|_| SystemTimeToTzSpecificLocalTime(None, &utc, &mut local))
+    };
+    local
 }
 
 /// The time of day at this many seconds since 1970, where the person is.
 pub fn local_time(seconds: i64) -> String {
-    let ticks = (seconds + 11_644_473_600) * 10_000_000;
-    let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
-    let ok = unsafe {
-        FileTimeToSystemTime(&FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 }, &mut utc)
-            .and_then(|_| SystemTimeToTzSpecificLocalTime(None, &utc, &mut local))
-    };
-    if ok.is_ok() { time(Some(&local), PCWSTR::null()) } else { String::new() }
+    time(Some(&local(seconds)), PCWSTR::null())
+}
+
+/// The day at this many seconds since 1970, such as 5 Dec.
+pub fn local_day(seconds: i64) -> String {
+    date(Some(&local(seconds)), w!("d MMM"))
 }

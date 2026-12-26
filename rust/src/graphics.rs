@@ -1,5 +1,6 @@
 //! Draws text, icons and pixel art into surfaces that Windows' compositor then shows and moves by itself.
 use crate::icon::Icon;
+use crate::layout::{BORDER, RADIUS};
 use windows::core::{h, w, Interface, Result, HSTRING, PCWSTR};
 use windows::Foundation::Numerics::{Matrix3x2, Vector2, Vector3};
 use windows::Foundation::Size;
@@ -19,9 +20,11 @@ use windows::UI::Color;
 use windows::UI::Composition::*;
 
 pub const LIGHT: u32 = 0xFFF2F2F5;
+const TINT: u32 = 0xAD262624;
+const OUTLINE: u32 = 0x5CFFFFFF;
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Font { Text, Symbols }
+pub enum Font { Text, Bold, Symbols }
 
 #[derive(Clone)]
 pub struct Graphics {
@@ -70,18 +73,69 @@ impl Graphics {
         Ok(sprite)
     }
 
+    /// Blurred, tinted glass with a light edge.
+    pub fn glass(&self, width: f32, height: f32, scale: f32) -> Result<ContainerVisual> {
+        let compositor = &self.compositor;
+        let size = Vector2 { X: width, Y: height };
+        let shape = |inset: f32| -> Result<CompositionRoundedRectangleGeometry> {
+            let shape = compositor.CreateRoundedRectangleGeometry()?;
+            shape.SetOffset(Vector2 { X: inset, Y: inset })?;
+            shape.SetSize(Vector2 { X: width - 2.0 * inset, Y: height - 2.0 * inset })?;
+            shape.SetCornerRadius(Vector2 { X: RADIUS * scale - inset, Y: RADIUS * scale - inset })?;
+            Ok(shape)
+        };
+        let whole = Place { x: 0.0, y: 0.0, width, height };
+        let back = compositor.CreateContainerVisual()?;
+        back.SetSize(size)?;
+        back.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape(0.0)?)?)?;
+        self.sprite(&back, &compositor.CreateHostBackdropBrush()?.cast()?, whole)?;
+        self.sprite(&back, &compositor.CreateColorBrushWithColor(color(TINT))?.cast()?, whole)?;
+
+        let line = compositor.CreateSpriteShapeWithGeometry(&shape(BORDER * scale / 2.0)?)?;
+        line.SetStrokeBrush(&compositor.CreateColorBrushWithColor(color(OUTLINE))?)?;
+        line.SetStrokeThickness(BORDER * scale)?;
+        let edge = compositor.CreateShapeVisual()?;
+        edge.SetSize(size)?;
+        edge.Shapes()?.Append(&line)?;
+
+        let glass = compositor.CreateContainerVisual()?;
+        glass.SetSize(size)?;
+        glass.Children()?.InsertAtTop(&back)?;
+        glass.Children()?.InsertAtTop(&edge)?;
+        Ok(glass)
+    }
+
+    fn format(&self, font: Font, size: f32) -> Result<IDWriteTextFormat> {
+        unsafe {
+            let family = if font == Font::Symbols { w!("Segoe Fluent Icons") } else { w!("Segoe UI Variable Text") };
+            let weight = if font == Font::Bold { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
+            let format = self.writer.CreateTextFormat(family, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, PCWSTR(h!("").as_ptr()))?;
+            let dots = self.writer.CreateEllipsisTrimmingSign(&format)?;
+            format.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
+            Ok(format)
+        }
+    }
+
     /// The text laid out on one line, cut off with dots at the widest it may be.
     pub fn text(&self, text: &str, font: Font, size: f32, widest: f32) -> Result<Text> {
         unsafe {
-            let family = match font { Font::Text => w!("Segoe UI Variable Text"), Font::Symbols => w!("Segoe Fluent Icons") };
-            let format = self.writer.CreateTextFormat(family, None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, PCWSTR(h!("").as_ptr()))?;
+            let format = self.format(font, size)?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            let dots = self.writer.CreateEllipsisTrimmingSign(&format)?;
-            format.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
             let layout = self.writer.CreateTextLayout(HSTRING::from(text).as_wide(), &format, widest, 1000.0)?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
-            Ok(Text { layout, width: metrics.width.min(widest), height: metrics.height })
+            Ok(Text { layout, width: metrics.widthIncludingTrailingWhitespace.min(widest), height: metrics.height })
+        }
+    }
+
+    /// The text on at most two lines, each in the middle of the width.
+    pub fn two_lines(&self, text: &str, size: f32, width: f32) -> Result<Text> {
+        unsafe {
+            let format = self.format(Font::Text, size)?;
+            format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            let height = self.text("X", Font::Text, size, width)?.height * 2.2;
+            let layout = self.writer.CreateTextLayout(HSTRING::from(text).as_wide(), &format, width, height)?;
+            Ok(Text { layout, width, height })
         }
     }
 }
@@ -92,6 +146,20 @@ impl Text {
     /// Sizes in the units of the layout. It is still drawn in pixels.
     pub fn scaled(self, scale: f32) -> Self {
         Text { width: self.width / scale, height: self.height / scale, ..self }
+    }
+
+    /// How far from the start the letter at this place in the text begins, in pixels.
+    pub fn letter_start(&self, text: &str, letter: usize) -> Result<f32> {
+        let at: usize = text.chars().take(letter).map(char::len_utf16).sum();
+        let (mut x, mut y, mut metrics) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+        unsafe { self.layout.HitTestTextPosition(at as u32, false, &mut x, &mut y, &mut metrics)? };
+        Ok(x)
+    }
+
+    /// The start of a letter that is nearest to this many pixels from the start.
+    pub fn nearest_letter(&self, text: &str, x: f32) -> Result<usize> {
+        let starts = (0..=text.chars().count()).map(|letter| self.letter_start(text, letter)).collect::<Result<Vec<f32>>>()?;
+        Ok((0..starts.len()).min_by(|a, b| (starts[*a] - x).abs().total_cmp(&(starts[*b] - x).abs())).unwrap_or(0))
     }
 }
 
@@ -140,6 +208,15 @@ impl Pen {
     }
 
     /// A line along the inside of the place's border.
+    /// Fills a place that has round corners at its bottom only.
+    pub fn fill_below(&self, place: Place, radius: f32, argb: u32) -> Result<()> {
+        let clip = D2D_RECT_F { left: place.x, top: place.y, right: place.x + place.width, bottom: place.y + place.height };
+        unsafe { self.0.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
+        let done = self.fill(Place { y: place.y - 2.0 * radius, height: place.height + 2.0 * radius, ..place }, radius, argb);
+        unsafe { self.0.PopAxisAlignedClip() };
+        done
+    }
+
     pub fn outline(&self, place: Place, radius: f32, thick: f32, argb: u32) -> Result<()> {
         let half = thick / 2.0;
         let inside = Place { x: place.x + half, y: place.y + half, width: place.width - thick, height: place.height - thick };

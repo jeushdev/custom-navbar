@@ -32,6 +32,9 @@ impl Test {
     pub const OFFSET: usize = 3;
     pub const STATE: usize = 4;
     pub const GROWTH: usize = 5;
+    pub const PANEL: usize = 6;
+    /// The middle of the Start panel's first tile, from the panel's corner. Higher numbers are the tiles after it.
+    pub const PANEL_PART: usize = 10_000;
     /// The middle of the first part. Higher numbers are the parts after it.
     pub const PART: usize = 100;
     // The bits of a situation.
@@ -55,6 +58,9 @@ impl Test {
     }
 }
 
+#[derive(Debug, PartialEq)]
+pub struct PanelState { pub open: bool, pub moving: bool, pub results: usize, pub tiles: usize }
+
 /// Starts a dock that listens to the test, and drives it.
 pub struct Driver { pub process: Child, pub window: HWND, folder: PathBuf, pub area: [i32; 4] }
 
@@ -74,7 +80,10 @@ impl Driver {
     pub fn start(program: &str, name: &str, area: [i32; 4], edge: i32, scene: i32) -> Self {
         let folder = std::env::temp_dir().join(format!("dockcraft-test-{name}"));
         let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(folder.join("files")).unwrap();
+        for file in ["Holiday plans.txt", "Notes.txt", "Recipe ideas.txt", "Shopping list.txt"] {
+            std::fs::write(folder.join("files").join(file), "").unwrap(); // What the Start panel finds.
+        }
         let process = Command::new(program)
             .args(["--area", &area.map(|side| side.to_string()).join(","), "--edge", &edge.to_string(), "--scene", &scene.to_string()])
             .arg("--settings").arg(folder.join("settings.json"))
@@ -132,6 +141,20 @@ impl Driver {
         let bits = self.ask(Test::STATE, 0);
         let on = |i: i32| bits >> i & 1 == 1;
         State { away: on(0), moving: on(2), scenery_away: on(3), calm: on(4), dragging: on(5), edge: (bits >> 8 & 0xFF) as i32, parts: (bits >> 16) as usize }
+    }
+
+    pub fn panel(&self) -> PanelState {
+        let bits = self.ask(Test::PANEL, 0);
+        PanelState { open: bits & 1 != 0, moving: bits & 2 != 0, results: (bits >> 8 & 0xFF) as usize, tiles: (bits >> 16) as usize }
+    }
+
+    /// Sends a message to the Start panel, at this place in it.
+    pub fn tell_panel(&self, message: u32, w: usize, (x, y): (i32, i32)) {
+        unsafe { SendMessageW(self.window("Dockcraft Start"), message, WPARAM(w), LPARAM((y as isize) << 16 | x as u16 as isize)) };
+    }
+
+    pub fn type_text(&self, text: &str) {
+        text.encode_utf16().for_each(|unit| self.tell_panel(WM_CHAR, unit as usize, (0, 0)));
     }
 
     pub fn pair(&self, about: usize) -> (i32, i32) {

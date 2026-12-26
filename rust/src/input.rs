@@ -1,7 +1,10 @@
 //! The mouse and keyboard: where the mouse is, whether something was used, and pressing Windows' own shortcuts.
-use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::Foundation::{BOOL, HANDLE, HGLOBAL, HWND, POINT, RECT};
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Memory::*;
+use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, SetForegroundWindow, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
 
 /// Marks key presses made by the dock itself.
 pub const OWN_INPUT: usize = 0x444F434B;
@@ -12,6 +15,13 @@ pub fn mouse() -> (i32, i32) {
     (point.x, point.y)
 }
 
+/// Whether Windows is set to show animations.
+pub fn animates() -> bool {
+    let mut animates = BOOL(1);
+    let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut animates as *mut _ as _), Default::default()) };
+    animates.as_bool()
+}
+
 /// Presses the keys together, the first one held until the end.
 pub fn press(keys: &[VIRTUAL_KEY]) {
     let key = |key: VIRTUAL_KEY, up: bool| INPUT {
@@ -20,6 +30,58 @@ pub fn press(keys: &[VIRTUAL_KEY]) {
     };
     let inputs: Vec<INPUT> = keys.iter().map(|k| key(*k, false)).chain(keys.iter().rev().map(|k| key(*k, true))).collect();
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+}
+
+/// Gives a window of the dock the focus. Windows only allows this to the program that had the latest input, so if it
+/// refuses, an unused key press counts as that.
+pub fn take_focus(window: HWND) {
+    const UNUSED: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+    for _ in 0..4 {
+        let _ = unsafe { SetForegroundWindow(window) };
+        if unsafe { GetForegroundWindow() } == window {
+            return;
+        }
+        press(&[UNUSED]);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+pub fn clipboard_text(window: HWND) -> Option<String> {
+    unsafe {
+        OpenClipboard(window).ok()?;
+        let text = GetClipboardData(CF_UNICODETEXT.0 as u32).ok().and_then(|data| {
+            let memory = HGLOBAL(data.0);
+            let start = GlobalLock(memory) as *const u16;
+            if start.is_null() {
+                return None;
+            }
+            let letters = std::slice::from_raw_parts(start, GlobalSize(memory) / 2);
+            let end = letters.iter().position(|letter| *letter == 0).unwrap_or(letters.len());
+            let text = String::from_utf16_lossy(&letters[..end]);
+            let _ = GlobalUnlock(memory);
+            Some(text)
+        });
+        let _ = CloseClipboard();
+        text
+    }
+}
+
+pub fn set_clipboard_text(window: HWND, text: &str) {
+    unsafe {
+        if OpenClipboard(window).is_err() {
+            return; // Another program is using it.
+        }
+        let letters: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        if let (Ok(()), Ok(memory)) = (EmptyClipboard(), GlobalAlloc(GMEM_MOVEABLE, letters.len() * 2)) {
+            let start = GlobalLock(memory) as *mut u16;
+            if !start.is_null() {
+                std::ptr::copy_nonoverlapping(letters.as_ptr(), start, letters.len());
+                let _ = GlobalUnlock(memory);
+                let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, HANDLE(memory.0)); // Windows owns the memory from here on.
+            }
+        }
+        let _ = CloseClipboard();
+    }
 }
 
 /// Notices a click, a scroll or typing, without ever learning which key was pressed: Windows only says when the last

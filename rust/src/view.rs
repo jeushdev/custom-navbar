@@ -1,10 +1,10 @@
-//! Everything of the dock that is seen: its glass, what is on it and the scenery around it. It all hangs on one visual,
+//! Everything of the dock that is seen: its glass and what is on it. It all hangs on one visual,
 //! so it can only move together. Clicks go through; an empty window under the dock takes them.
 use crate::apps::DockItem;
 use crate::graphics::{color, paint, Font, Graphics, Place, Text, LIGHT};
 use crate::icon::Icon;
-use crate::layout::{self, arrange, is_upright, Item, Layout, Part, BORDER, CELL, RADIUS};
-use crate::scene::{DockEdge, Scene, SceneKind};
+use crate::layout::{self, arrange, is_upright, Item, Layout, Part, CELL};
+use crate::scene::DockEdge;
 use crate::status::{Battery, Network, Track};
 use std::sync::Arc;
 use windows::core::{h, Interface, Result};
@@ -14,8 +14,6 @@ use windows::UI::Composition::*;
 
 const ICON: f32 = 24.0;
 const START_ICON: f32 = 21.0;
-const TINT: u32 = 0xAD262624;
-const OUTLINE: u32 = 0x5CFFFFFF;
 const FAINT: u32 = 0x33FFFFFF;
 pub const HOVERED: u32 = 0x26FFFFFF;
 const USED: u32 = 0xFF6CC24A;
@@ -42,9 +40,6 @@ pub struct View {
     graphics: Graphics,
     pub root: ContainerVisual,
     dock: ContainerVisual,
-    scenery: SpriteVisual,
-    picture: Option<CompositionDrawingSurface>,
-    scene: Option<Scene>,
     icons: Vec<(Part, SpriteVisual, f32)>, // With how far down each one rests.
     music_buttons: Vec<(Part, Place)>, // Inside the music part.
     light: ShapeVisual, // Behind the flat button under the mouse.
@@ -57,12 +52,10 @@ impl View {
     pub fn new(graphics: Graphics, scale: f32) -> Result<Self> {
         let root = graphics.compositor.CreateContainerVisual()?;
         let dock = graphics.compositor.CreateContainerVisual()?;
-        let scenery = graphics.compositor.CreateSpriteVisual()?;
         root.Children()?.InsertAtTop(&dock)?;
-        root.Children()?.InsertAtTop(&scenery)?;
         let light = graphics.compositor.CreateShapeVisual()?;
         let layout = Layout { width: 0.0, height: 0.0, places: vec![] };
-        Ok(View { graphics, root, dock, scenery, picture: None, scene: None, icons: vec![], music_buttons: vec![], light, layout, scale, hovered: None })
+        Ok(View { graphics, root, dock, icons: vec![], music_buttons: vec![], light, layout, scale, hovered: None })
     }
 
     pub fn graphics(&self) -> &Graphics {
@@ -81,10 +74,6 @@ impl View {
     /// The dock's size in pixels.
     pub fn size(&self) -> (i32, i32) {
         ((self.layout.width * self.scale).round() as i32, (self.layout.height * self.scale).round() as i32)
-    }
-
-    fn cell(&self) -> f32 {
-        (3.0 * self.scale).round()
     }
 
     /// Rebuilds the dock for new facts or another edge.
@@ -218,16 +207,7 @@ impl View {
         self.dock.Children()?.RemoveAll()?;
         self.dock.SetSize(size)?;
 
-        let glass = compositor.CreateContainerVisual()?;
-        let shape = compositor.CreateRoundedRectangleGeometry()?;
-        shape.SetSize(size)?;
-        shape.SetCornerRadius(Vector2 { X: RADIUS * scale, Y: RADIUS * scale })?;
-        glass.SetSize(size)?;
-        glass.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
-        graphics.sprite(&glass, &compositor.CreateHostBackdropBrush()?.cast()?, whole)?;
-        graphics.sprite(&glass, &compositor.CreateColorBrushWithColor(color(TINT))?.cast()?, whole)?;
-        self.dock.Children()?.InsertAtTop(&glass)?;
-        self.dock.Children()?.InsertAtTop(&outline(compositor, size, scale)?)?;
+        self.dock.Children()?.InsertAtTop(&graphics.glass(size.X, size.Y, scale)?)?;
         self.light.Shapes()?.Clear()?;
         self.light.SetSize(size)?;
         self.dock.Children()?.InsertAtTop(&self.light)?;
@@ -310,18 +290,6 @@ impl View {
         self.root.SetOffset(Vector3 { X: x as f32, Y: y as f32, Z: 0.0 })
     }
 
-    pub fn show_scenery(&self, visible: bool) -> Result<()> {
-        self.scenery.SetIsVisible(visible)
-    }
-
-    /// Where the scenery is around a dock at this place, in pixels.
-    pub fn scenery_place(&self, x: i32, y: i32) -> (i32, i32, i32, i32) {
-        let Some(scene) = &self.scene else { return (x, y, x, y) };
-        let cell = self.cell() as i32;
-        let (left, top) = (x - scene.dock_x * cell, y - scene.dock_y * cell);
-        (left, top, left + scene.width() * cell, top + scene.height() * cell)
-    }
-
     /// Lets the icon under the mouse grow and the previous one shrink back.
     pub fn hover(&mut self, part: Option<Part>) -> Result<()> {
         if part == self.hovered {
@@ -359,48 +327,14 @@ impl View {
         Ok(())
     }
 
-    /// Puts the dock's top left corner here in the window, with fresh scenery around it.
-    pub fn place(&mut self, x: i32, y: i32, kind: SceneKind, edge: DockEdge) -> Result<()> {
-        let (cell, (width, height)) = (self.cell(), self.size());
-        let art = |v: i32| (v as f32 / cell).round() as i32;
-        let scene = Scene::new(kind, edge, art(width), art(height));
-        self.dock.SetOffset(Vector3 { X: x as f32, Y: y as f32, Z: 0.0 })?;
-        self.scenery.SetOffset(Vector3 { X: x as f32 - scene.dock_x as f32 * cell, Y: y as f32 - scene.dock_y as f32 * cell, Z: 0.0 })?;
-        self.scenery.SetSize(Vector2 { X: scene.width() as f32 * cell, Y: scene.height() as f32 * cell })?;
-        let picture = self.graphics.surface(scene.width() as f32, scene.height() as f32)?;
-        let brush = self.compositor().CreateSurfaceBrushWithSurface(&picture)?;
-        brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
-        brush.SetStretch(CompositionStretch::Fill)?;
-        self.scenery.SetBrush(&brush)?;
-        (self.picture, self.scene) = (Some(picture), Some(scene));
-        Ok(())
-    }
-
-    pub fn draw_scene(&mut self, growth: f64, with_particles: bool, move_particles: bool) -> Result<()> {
-        let (Some(scene), Some(picture)) = (&mut self.scene, &self.picture) else { return Ok(()) };
-        let (width, height) = (scene.width(), scene.height());
-        let pixels = scene.draw(growth, with_particles, move_particles);
-        paint(picture, |pen| pen.picture(pixels, width, height, Place { x: 0.0, y: 0.0, width: width as f32, height: height as f32 }, true))
+    /// Puts the dock's top left corner here in the window.
+    pub fn place(&self, x: i32, y: i32) -> Result<()> {
+        self.dock.SetOffset(Vector3 { X: x as f32, Y: y as f32, Z: 0.0 })
     }
 }
 
 pub fn milliseconds(ms: i64) -> TimeSpan {
     TimeSpan { Duration: ms * 10_000 }
-}
-
-fn outline(compositor: &Compositor, size: Vector2, scale: f32) -> Result<ShapeVisual> {
-    let thick = BORDER * scale;
-    let line = compositor.CreateRoundedRectangleGeometry()?;
-    line.SetOffset(Vector2 { X: thick / 2.0, Y: thick / 2.0 })?;
-    line.SetSize(Vector2 { X: size.X - thick, Y: size.Y - thick })?;
-    line.SetCornerRadius(Vector2 { X: RADIUS * scale - thick / 2.0, Y: RADIUS * scale - thick / 2.0 })?;
-    let shape = compositor.CreateSpriteShapeWithGeometry(&line)?;
-    shape.SetStrokeBrush(&compositor.CreateColorBrushWithColor(color(OUTLINE))?)?;
-    shape.SetStrokeThickness(thick)?;
-    let visual = compositor.CreateShapeVisual()?;
-    visual.SetSize(size)?;
-    visual.Shapes()?.Append(&shape)?;
-    Ok(visual)
 }
 
 /// Four squares in different blues, rounded at the outer corners.

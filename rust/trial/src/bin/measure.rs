@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{mem::size_of, process::Command, thread};
+use dockcraft::testing::Driver;
 use windows::core::*;
 use windows::Media::Control::*;
 use windows::Win32::Foundation::*;
@@ -170,8 +171,31 @@ extern "system" fn paint(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRES
     }
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn GetWindowBand(window: HWND, band: *mut u32) -> BOOL;
+}
+
+/// Whether one of Windows' own flyouts is open there. They are above all usual windows, and not among them.
+unsafe fn has_flyout(area: RECT) -> bool {
+    let mut after = HWND::default();
+    while let Ok(window) = FindWindowExW(None, after, None, None) {
+        let (mut band, mut cloaked, mut place, mut both) = (0, 0u32, RECT::default(), RECT::default());
+        let _ = GetWindowBand(window, &mut band);
+        let _ = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(window, windows::Win32::Graphics::Dwm::DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+        let _ = GetWindowRect(window, &mut place);
+        if band > 1 && cloaked == 0 && IsWindowVisible(window).as_bool() && IntersectRect(&mut both, &place, &area).as_bool() { return true; }
+        after = window;
+    }
+    false
+}
+
 /// Saves what is on the screen there, but only if every window above our own backdrop in that place is ours too.
 unsafe fn picture(path: &str, backdrop: HWND, own: &[u32], area: RECT) -> bool {
+    if has_flyout(area) {
+        println!("a flyout of Windows is open");
+        return false;
+    }
     let mut window = GetTopWindow(None).unwrap_or_default();
     while window != backdrop && !window.is_invalid() {
         let (mut owner, mut place, mut both) = (0, RECT::default(), RECT::default());
@@ -295,6 +319,32 @@ unsafe fn look(args: &[String], screen: RECT, backdrop: HWND, started: u32) {
     if stopped { println!("stopped: someone used the mouse or keyboard"); std::process::exit(4); }
 }
 
+/// Opens the Start panel of docks at three edges, one after the other, and searches in the last.
+/// Usage: measure panel <folder> <program>
+unsafe fn panels(args: &[String], screen: RECT, backdrop: HWND, started: u32) {
+    let wait = |seconds: f64| {
+        let end = now() + seconds;
+        while now() < end {
+            if last_input() != started { return false; }
+            thread::sleep(Duration::from_millis(20));
+        }
+        true
+    };
+    for (edge, scene) in [(0, 0), (2, 1), (1, 2)] {
+        let dock = Driver::start(&args[1], &format!("look-{edge}"), [screen.left, screen.top + 1, screen.right, screen.bottom], edge, scene);
+        dock.click(dock.part(0), WM_LBUTTONDOWN, WM_LBUTTONUP);
+        let save = |name: &str| println!("{name}: {}", picture(&format!("{}/{name}.bmp", args[0]), backdrop, &[dock.process.id()], RECT { top: screen.top + 1, ..screen }));
+        if !wait(3.5) { break; }
+        save(&format!("panel-{edge}"));
+        if edge == 1 {
+            dock.type_text("no");
+            if !wait(1.0) { break; }
+            save("search");
+        }
+        println!("memory {:.1} MB", usage(|pid, _| pid == dock.process.id()).private_ws);
+    }
+}
+
 unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     let (on, stop, frames) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(vec![])));
     let watcher = { let (on, stop, frames) = (on.clone(), stop.clone(), frames.clone()); thread::spawn(move || watch(screen, on, stop, frames)) };
@@ -307,6 +357,10 @@ unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
 
     if args[0] == "look" {
         look(&args[1..], screen, backdrop, started);
+        return;
+    }
+    if args[0] == "panel" {
+        panels(&args[1..], screen, backdrop, started);
         return;
     }
     let center = (screen.left + screen.right) / 2;

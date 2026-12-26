@@ -2,12 +2,17 @@
 use crate::apps::{self, DockItem};
 use crate::graphics::{Font, Graphics, Place, Text, LIGHT};
 use crate::hiding::{Hiding, Situation};
-use crate::input::{self, InputWatch};
+use crate::input::{self, animates, InputWatch};
 use crate::layout::{is_upright, Part};
+use crate::lookup::Pretend;
 use crate::menu::{self, Entry};
 use crate::motion::Motion;
+use crate::panel::{self, Panel, Wish};
 use crate::popup::{keep_on, Popup, BACK};
+use crate::power::Power;
 use crate::scene::{DockEdge, SceneKind};
+use crate::scenery::Scenery;
+use crate::search::{self, Target};
 use crate::settings::Settings;
 use crate::testing::Test;
 use crate::tray::{Tray, TrayIcon};
@@ -39,13 +44,12 @@ const FRAME: u32 = WM_APP + 2;
 const SCREEN_CHANGED: u32 = WM_APP + 3;
 const EDGE_NEWS: u32 = WM_APP + 4;
 const TRAY_CHANGED: u32 = WM_APP + 5;
+const PANEL_NEWS: u32 = WM_APP + 6;
 
 const SCENE_TIMER: usize = 1;
 const LOOK_TIMER: usize = 2;
 const TIP_TIMER: usize = 3;
-const GROW_TIME: f64 = 1.8;
-const GROW_STEP: u32 = 33;
-const PARTICLE_STEP: u32 = 80;
+const PANEL_SCENE_TIMER: usize = 4;
 const LOOK_STEP: u32 = 100;
 const TIP_DELAY: u32 = 600;
 
@@ -75,6 +79,12 @@ pub enum Action {
     Notifications,
     WindowsKeyOpensPanel,
     AltTabOpensSwitcher,
+    /// Opens something from the Start panel.
+    Run(Target),
+    RunAsAdministrator(String),
+    ShowInFolder(String),
+    PinInStart(Vec<String>),
+    Power(Power),
     Quit,
 }
 
@@ -85,6 +95,7 @@ pub struct Dock {
     settings_file: PathBuf,
     test: Option<Test>, // Instead of the real mouse, windows and apps.
     view: View,
+    scenery: Scenery,
     seen: HWND,  // Shows everything. Clicks go through it.
     input: HWND, // Shows nothing, but takes the mouse where the dock is.
     screen: Area,
@@ -103,11 +114,6 @@ pub struct Dock {
     is_away: bool,
     place_after_motion: bool,
     scenery_away: bool, // Until the dock has settled at another edge.
-    is_calm: bool,      // In front of an app nothing moves.
-    scenery_moves: bool,
-    growth: f64, // From 0 for no scenery to 1 for all of it.
-    last_step: Instant,
-    last_particle_step: Instant,
     pressed: Option<Press>,
     is_dragging: bool,
     reachable: Vec<DockEdge>, // The mouse has been away from these, so coming near them counts.
@@ -116,11 +122,12 @@ pub struct Dock {
     tray: Tray,
     tray_list: Popup,
     tray_icons: Vec<TrayIcon>, // As the open list shows them.
+    panel: Panel,
     _target: DesktopWindowTarget,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Hovered { Part(Part), TrayIcon(usize) }
+enum Hovered { Part(Part), TrayIcon(usize), Panel(usize) }
 
 // The list of tray icons.
 const TRAY_CELL: f32 = 36.0;
@@ -178,13 +185,6 @@ fn scale_at(area: Area) -> f32 {
     dpi as f32 / 96.0
 }
 
-/// Whether Windows is set to show animations.
-fn animates() -> bool {
-    let mut animates = BOOL(1);
-    let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut animates as *mut _ as _), Default::default()) };
-    animates.as_bool()
-}
-
 fn rect((left, top, right, bottom): Area) -> RECT {
     RECT { left, top, right, bottom }
 }
@@ -238,6 +238,8 @@ impl Dock {
         let class = w!("Dockcraft");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_message), hInstance: module.into(), lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
         let quiet = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let panel_class = panel::CLASS;
+        RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(on_message), hInstance: module.into(), lpszClassName: panel_class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
         let input = CreateWindowExW(quiet, class, w!("Dockcraft"), WS_POPUP, 0, 0, 0, 0, None, None, module, None)?;
         let seen = CreateWindowExW(quiet | WS_EX_LAYERED | WS_EX_TRANSPARENT, class, w!("Dockcraft picture"), WS_POPUP, area.0, area.1, area.2 - area.0, area.3 - area.1, input, None, module, None)?;
         SetLayeredWindowAttributes(seen, COLORREF(0), 255, LWA_ALPHA)?;
@@ -246,8 +248,12 @@ impl Dock {
         SetPropW(seen, w!("NonRudeHWND"), HANDLE(1 as _))?; // Else Windows could take it for a full screen app.
 
         let view = View::new(Graphics::new()?, scale)?;
+        let scenery = Scenery::new(view.graphics(), input, SCENE_TIMER)?;
+        view.root.Children()?.InsertAtTop(&scenery.visual)?;
         let target = view.compositor().cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(seen, false)?;
-        target.SetRoot(&view.root)?;
+        let everything = view.compositor().CreateContainerVisual()?;
+        everything.Children()?.InsertAtTop(&view.root)?;
+        target.SetRoot(&everything)?;
         let mut motion = Motion::new(scale as f64);
         motion.slide(true);
         motion.finish();
@@ -257,10 +263,16 @@ impl Dock {
         let tip = Popup::new(view.graphics(), input, None)?;
         let tray_list = Popup::new(view.graphics(), input, Some(Some(on_message)))?;
         let tray = Tray::start(tell, TRAY_CHANGED, test_area.map(|_| "Dockcraft test tray"));
+        let panel_window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, panel_class, w!("Dockcraft Start"), WS_POPUP, 0, 0, 0, 0, input, None, module, None)?;
+        let pretend = test_area.map(|_| Pretend { files: settings_file.with_file_name("files") });
+        let panel = Panel::new(view.graphics(), panel_window, (input, PANEL_SCENE_TIMER), (input, PANEL_NEWS), pretend)?;
+        panel.prepare(&settings.start_pinned);
+        everything.Children()?.InsertAtBottom(&panel.root)?; // It rises from behind the dock.
         Ok(Dock {
+            panel,
             hovered: None, tip, tray, tray_list, tray_icons: vec![],
             test: test_area.map(|_| Test::new(settings_file.with_extension("log"))),
-            settings, settings_file, view, seen, input, area, scale, watch, motion,
+            settings, settings_file, view, scenery, seen, input, area, scale, watch, motion,
             screen: test_area.unwrap_or_else(main_screen),
             corner: (0, 0),
             facts: Facts::default(),
@@ -273,11 +285,6 @@ impl Dock {
             is_away: true, // Until it has something to show.
             place_after_motion: false,
             scenery_away: false,
-            is_calm: false,
-            scenery_moves: false,
-            growth: 0.0,
-            last_step: now,
-            last_particle_step: now,
             pressed: None,
             is_dragging: false,
             reachable: vec![],
@@ -297,8 +304,8 @@ impl Dock {
     }
 
     fn scenery_place(&self) -> RECT {
-        let (left, top, right, bottom) = self.view.scenery_place(self.corner.0, self.corner.1);
-        rect((self.area.0 + left, self.area.1 + top, self.area.0 + right, self.area.1 + bottom))
+        let place = self.scenery.place();
+        rect((self.area.0 + place.left, self.area.1 + place.top, self.area.0 + place.right, self.area.1 + place.bottom))
     }
 
     fn mouse(&self) -> (i32, i32) {
@@ -326,7 +333,7 @@ impl Dock {
         self.show_facts()?;
         if is_first {
             self.set_away(false)?;
-            self.let_scenery_move(true)?;
+            self.scenery.set_moving(!self.panel_shows());
         }
         Ok(())
     }
@@ -348,8 +355,9 @@ impl Dock {
         }
         let (edge, size) = (self.settings.edge, self.view.size());
         self.corner = corner_in(self.area, edge, size, self.scale);
-        self.view.place(self.corner.0, self.corner.1, self.settings.scene, edge)?;
-        self.draw_scene(false)?;
+        let (left, top) = self.corner;
+        self.view.place(left, top)?;
+        self.scenery.surround(RECT { left, top, right: left + size.0, bottom: top + size.1 }, self.settings.scene, edge, self.scale)?;
         let place = self.place();
         unsafe { SetWindowPos(self.input, None, place.left, place.top, size.0, size.1, SWP_NOACTIVATE | SWP_NOZORDER)? };
 
@@ -384,70 +392,6 @@ impl Dock {
         self.put_in_place(None)
     }
 
-    // The scenery.
-
-    fn draw_scene(&mut self, move_particles: bool) -> Result<()> {
-        self.view.draw_scene(self.growth, !self.is_calm, move_particles)
-    }
-
-    fn grow_from(&mut self, growth: f64) -> Result<()> {
-        self.growth = if animates() { growth } else { 1.0 };
-        self.draw_scene(false)?;
-        self.update_scene_timer();
-        Ok(())
-    }
-
-    /// Starts over from nothing, unless this is over an app: then all of it is there at once.
-    fn regrow(&mut self) -> Result<()> {
-        self.grow_from(if self.is_calm { 1.0 } else { 0.0 })
-    }
-
-    /// It waits while the dock slides, to keep the slide smooth.
-    fn let_scenery_move(&mut self, moves: bool) -> Result<()> {
-        self.scenery_moves = moves;
-        self.update_scene_timer();
-        Ok(())
-    }
-
-    /// Without snow, fireflies or petals nothing moves in front of an app. Scenery that is still growing does finish.
-    fn set_calm(&mut self, calm: bool) -> Result<()> {
-        if calm == self.is_calm {
-            return Ok(());
-        }
-        self.is_calm = calm;
-        self.draw_scene(false)?;
-        self.update_scene_timer();
-        Ok(())
-    }
-
-    fn update_scene_timer(&mut self) {
-        unsafe {
-            if self.scenery_moves && (self.growth < 1.0 || !self.is_calm) && animates() {
-                self.last_step = Instant::now();
-                SetTimer(self.input, SCENE_TIMER, if self.growth < 1.0 { GROW_STEP } else { PARTICLE_STEP }, None);
-            } else {
-                let _ = KillTimer(self.input, SCENE_TIMER);
-            }
-        }
-    }
-
-    fn step_scene(&mut self) -> Result<()> {
-        const FIRST_SEEN: f64 = 0.1; // Before this there is hardly anything to see.
-        let now = Instant::now();
-        let was_growing = self.growth < 1.0;
-        self.growth = (self.growth + (now - self.last_step).as_secs_f64() / GROW_TIME).clamp(FIRST_SEEN, 1.0);
-        self.last_step = now;
-        let moves = now - self.last_particle_step >= Duration::from_millis(PARTICLE_STEP as u64 * 9 / 10);
-        if moves {
-            self.last_particle_step = now;
-        }
-        self.draw_scene(moves)?;
-        if was_growing && self.growth >= 1.0 {
-            self.update_scene_timer();
-        }
-        Ok(())
-    }
-
     // Showing and hiding.
 
     fn look_around(&mut self) -> Result<()> {
@@ -455,7 +399,7 @@ impl Dock {
             return Ok(());
         }
         let (mouse, screen, place) = (self.mouse(), rect(self.screen), self.place());
-        let menu_open = self.menu_open || self.is_dragging || self.tray_list.is_open;
+        let menu_open = self.menu_open || self.is_dragging || self.tray_list.is_open || self.panel.is_open;
         let common = Situation { edge: self.settings.edge, place, screen, mouse, menu_open, acted: false, app_in_front: None, full_screen: false, covered: false };
         let now = match &mut self.test {
             Some(test) => test.situation(common),
@@ -468,12 +412,12 @@ impl Dock {
         let change = self.hiding.update(&now);
         if self.hiding.is_shown {
             let calm = if self.test.is_some() { now.covered } else { is_covered(self.scenery_place()) };
-            self.set_calm(calm)?;
+            self.scenery.set_calm(calm)?;
         }
         if let Some(show) = change {
-            self.let_scenery_move(false)?;
+            self.scenery.set_moving(false);
             if show && self.is_away {
-                self.regrow()?;
+                self.scenery.regrow()?;
             }
             if show {
                 self.set_away(false)?;
@@ -489,7 +433,7 @@ impl Dock {
 
     fn set_away(&mut self, away: bool) -> Result<()> {
         self.is_away = away;
-        self.view.show_scenery(!self.scenery_away)?;
+        self.scenery.visual.SetIsVisible(!self.scenery_away && !self.panel_shows())?;
         for window in [self.seen, self.input] {
             let _ = unsafe { ShowWindow(window, if away { SW_HIDE } else { SW_SHOWNOACTIVATE }) };
         }
@@ -515,7 +459,14 @@ impl Dock {
         }
         let (x, y) = self.mouse();
         self.view.move_by(self.motion.step(seconds, (x as f64, y as f64)))?;
-        if self.motion.is_moving() {
+        let mut panel_moves = self.panel.motion.is_moving();
+        if panel_moves {
+            panel_moves = self.panel.step(seconds)?;
+            if !panel_moves {
+                self.settle_panel()?;
+            }
+        }
+        if self.motion.is_moving() || panel_moves {
             return Ok(());
         }
         self.frames.running.store(false, Ordering::Release);
@@ -529,15 +480,144 @@ impl Dock {
         }
         if !self.hiding.is_shown {
             self.set_away(true)?;
-            self.grow_from(1.0)?; // Ready to come up over an app, where nothing should move.
+            self.scenery.grow_from(1.0)?; // Ready to come up over an app, where nothing should move.
         } else {
             if std::mem::take(&mut self.scenery_away) {
                 self.hiding.linger_longer(); // To see it grow, which it does here even over an app.
-                self.view.show_scenery(true)?;
+                self.scenery.visual.SetIsVisible(!self.panel_shows())?;
             }
-            self.let_scenery_move(true)?;
+            self.scenery.set_moving(!self.panel_shows());
         }
         self.update_facts()
+    }
+
+    // The Start panel.
+
+    /// It is open or still sliding away. Until then, the dock's own scenery stays out of its way.
+    fn panel_shows(&self) -> bool {
+        self.panel.is_open || self.panel.motion.is_moving()
+    }
+
+    fn toggle_panel(&mut self) -> Result<()> {
+        if self.panel.is_open {
+            self.dismiss_panel(true);
+            return Ok(());
+        }
+        self.hover(None)?;
+        self.tray_list.hide();
+        self.panel.previous = self.front();
+        let is_test_covered = self.test.as_ref().map(|test| test.situation & Test::COVERED != 0);
+        let pins = self.settings.start_pinned.as_deref().unwrap_or_default();
+        let (dock, area) = (self.place(), rect(self.area));
+        self.panel.open(dock, self.settings.edge, self.settings.scene, area, self.scale, pins, |place| is_test_covered.unwrap_or_else(|| is_covered(place)))?;
+        let (window, place) = (self.panel.window, self.panel.place());
+        unsafe { SetWindowPos(window, HWND_TOPMOST, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOACTIVATE | SWP_SHOWWINDOW)? };
+        if self.test.is_none() {
+            input::take_focus(window);
+        }
+        self.scenery.set_moving(false);
+        self.scenery.visual.SetIsVisible(false)?;
+        self.keep_moving();
+        self.look_around() // The dock shows too.
+    }
+
+    fn dismiss_panel(&mut self, restore_focus: bool) {
+        if !self.panel.is_open {
+            return;
+        }
+        if matches!(self.hovered, Some(Hovered::Panel(_))) {
+            self.hovered = None;
+            self.tip.hide();
+        }
+        if restore_focus && self.test.is_none() {
+            let _ = unsafe { SetForegroundWindow(self.panel.previous.handle()) };
+        }
+        self.panel.dismiss();
+        let _ = unsafe { ShowWindow(self.panel.window, SW_HIDE) };
+        self.keep_moving();
+    }
+
+    fn settle_panel(&mut self) -> Result<()> {
+        if self.panel.is_open {
+            self.panel.scenery.set_moving(true);
+            return Ok(());
+        }
+        self.panel.put_away()?;
+        self.scenery.visual.SetIsVisible(!self.scenery_away)?;
+        self.scenery.regrow()?;
+        self.scenery.set_moving(self.hiding.is_shown);
+        Ok(())
+    }
+
+    fn read_panel_news(&mut self) -> Result<()> {
+        let pins = self.settings.start_pinned.as_deref().unwrap_or_default();
+        if let Some(found) = self.panel.read_news(pins)? {
+            if self.settings.start_pinned.is_none() {
+                self.set_start_pins(if found.is_empty() { self.settings.pinned.clone() } else { found })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn set_start_pins(&mut self, pins: Vec<String>) -> Result<()> {
+        self.settings.start_pinned = Some(pins);
+        self.save();
+        self.panel.pins_changed(self.settings.start_pinned.as_deref().unwrap_or_default())
+    }
+
+    fn handle_panel(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Option<(Result<()>, Option<Menu>)> {
+        if !self.panel.is_open {
+            return None;
+        }
+        let (x, y) = ((l.0 & 0xFFFF) as i16 as f32, (l.0 >> 16) as i16 as f32);
+        let pins = self.settings.start_pinned.as_deref().unwrap_or_default();
+        let is_down = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0 as i32) } < 0;
+        let wish = match message {
+            WM_KEYDOWN => self.panel.key(VIRTUAL_KEY(w.0 as u16), is_down(VK_SHIFT), is_down(VK_CONTROL), pins),
+            WM_CHAR => self.panel.letter(w.0 as u16, pins).map(|_| None),
+            WM_MOUSEMOVE => {
+                self.watch_for_leaving(self.panel.window);
+                self.panel.mouse_moved(x, y).and_then(|over| self.hover(over.map(Hovered::Panel))).map(|_| None)
+            }
+            WM_MOUSELEAVE => self.panel.mouse_left().and_then(|_| self.hover(None)).map(|_| None),
+            WM_SETCURSOR => {
+                let mouse = self.mouse();
+                let place = self.panel.place();
+                let is_text = self.panel.is_on_text((mouse.0 - place.left) as f32, (mouse.1 - place.top) as f32);
+                unsafe { SetCursor(LoadCursorW(None, if is_text { IDC_IBEAM } else { IDC_ARROW }).unwrap_or_default()) };
+                Ok(None)
+            }
+            WM_MOUSEWHEEL => self.panel.wheel((w.0 >> 16) as i16 as f32 / WHEEL_DELTA as f32).map(|_| None),
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                if self.test.is_none() {
+                    unsafe { SetCapture(self.panel.window) };
+                }
+                self.panel.press(x, y, message == WM_LBUTTONDBLCLK).map(|_| None)
+            }
+            WM_LBUTTONUP => {
+                let wish = self.panel.release(x, y);
+                if self.test.is_none() {
+                    let _ = unsafe { ReleaseCapture() };
+                }
+                Ok(wish)
+            }
+            WM_RBUTTONUP => {
+                let entries = self.panel.right_click(x, y, pins, &self.settings.pinned);
+                let mouse = self.mouse();
+                let place = RECT { left: mouse.0, top: mouse.1, right: mouse.0, bottom: mouse.1 };
+                return Some((Ok(()), entries.map(|entries| Menu { edge: DockEdge::Top, owner: self.panel.window, ..self.menu(place, entries) })));
+            }
+            WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => { self.dismiss_panel(false); Ok(None) }
+            WM_CLOSE => Ok(Some(Wish::Dismiss)),
+            _ => return None,
+        };
+        Some(match wish {
+            Err(problem) => (Err(problem), None),
+            Ok(None) => (Ok(()), None),
+            Ok(Some(Wish::Dismiss)) => { self.dismiss_panel(true); (Ok(()), None) }
+            Ok(Some(Wish::Act(action))) => { self.act(action); (Ok(()), None) }
+            Ok(Some(Wish::Menu(place, entries))) => (Ok(()), Some(Menu { edge: DockEdge::Bottom, owner: self.panel.window, ..self.menu(place, entries) })),
+        })
     }
 
     // Dragging.
@@ -568,7 +648,8 @@ impl Dock {
             self.reachable.clear();
             self.hover(None)?;
             self.tray_list.hide();
-            self.let_scenery_move(false)?;
+            self.dismiss_panel(true);
+            self.scenery.set_moving(false);
             self.hold_from(mouse);
         }
         self.change_edge_near(mouse)
@@ -610,8 +691,8 @@ impl Dock {
         self.settings.edge = edge;
         self.save();
         self.scenery_away = true; // It grows back when the dock has settled in its new place.
-        self.view.show_scenery(false)?;
-        self.growth = 0.0;
+        self.scenery.visual.SetIsVisible(false)?;
+        self.scenery.grow_from(0.0)?;
         (self.facts.time, self.facts.date) = clock(is_upright(edge));
         self.view.show(&self.facts, edge)?;
         self.put_in_place(Some(from))
@@ -691,6 +772,7 @@ impl Dock {
         let track = || facts.track.as_ref().map(|track| track.label.clone());
         Some(match over {
             Hovered::TrayIcon(i) => self.tray_icons.get(i)?.tip.clone(),
+            Hovered::Panel(i) => self.panel.tip(i)?.0,
             Hovered::Part(Part::Start) => "Start".into(),
             Hovered::Part(Part::Search) => "Search".into(),
             Hovered::Part(Part::App(i)) => facts.apps.get(i)?.name.clone(),
@@ -714,6 +796,7 @@ impl Dock {
     /// Where the thing under the mouse is on the screen.
     fn hovered_place(&self, over: Hovered) -> Option<RECT> {
         let (origin, place) = match over {
+            Hovered::Panel(i) => return self.panel.tip(i).map(|(_, place)| place),
             Hovered::Part(part) => (self.place(), self.view.place_of(part)?),
             Hovered::TrayIcon(i) => {
                 let mut list = RECT::default();
@@ -769,6 +852,7 @@ impl Dock {
             return Ok(());
         }
         if self.test.is_none() {
+            self.dismiss_panel(false);
             let _ = unsafe { SetForegroundWindow(self.input) }; // Without focus, the list would not notice a click elsewhere.
         }
         self.tip.hide();
@@ -898,6 +982,7 @@ impl Dock {
             test.log(&format!("{action:?}"));
         }
         let is_real = self.test.is_none();
+        let leaves_panel = matches!(action, Action::Run(_) | Action::RunAsAdministrator(_) | Action::ShowInFolder(_));
         match action {
             Action::Pin(key, pinned) => {
                 self.settings.pinned.retain(|known| known.to_lowercase() != key.to_lowercase());
@@ -910,7 +995,7 @@ impl Dock {
             Action::Scene(kind) => {
                 self.settings.scene = kind;
                 self.save();
-                self.put_in_place(None).and_then(|_| self.regrow()).expect("the dock could not draw");
+                self.put_in_place(None).and_then(|_| self.scenery.regrow()).expect("the dock could not draw");
             }
             Action::WindowsKeyOpensPanel => {
                 self.settings.windows_key_opens_panel ^= true;
@@ -920,6 +1005,8 @@ impl Dock {
                 self.settings.alt_tab_opens_switcher ^= true;
                 self.save();
             }
+            Action::Start => self.toggle_panel().expect("the dock could not draw"),
+            Action::PinInStart(pins) => self.set_start_pins(pins).expect("the dock could not draw"),
             Action::Tray => self.toggle_tray_list().expect("the dock could not draw"),
             Action::Quit => unsafe { PostQuitMessage(0) },
             _ if !is_real => (),
@@ -930,9 +1017,15 @@ impl Dock {
             Action::Previous => self.watch.ask(Ask::Previous),
             Action::PlayOrPause => self.watch.ask(Ask::PlayOrPause),
             Action::Next => self.watch.ask(Ask::Next),
-            Action::Start => input::press(&[VK_CONTROL, VK_ESCAPE]), // Until the dock has its own.
+            Action::Run(target) => { target.open(); self.watch.ask(Ask::LookAgainSoon) }
+            Action::RunAsAdministrator(key) => apps::launch(&key, true),
+            Action::ShowInFolder(path) => search::show_in_folder(&path),
+            Action::Power(power) => power.run(),
             Action::QuickSettings => input::press(&[VK_LWIN, VK_A]),
             Action::Notifications => input::press(&[VK_LWIN, VK_N]),
+        }
+        if leaves_panel {
+            self.dismiss_panel(false);
         }
     }
 
@@ -948,11 +1041,19 @@ impl Dock {
             Test::SET_MENU_CHOICE => { test.menu_choice = Some(l as usize); 0 }
             Test::OFFSET => self.view.root.Offset().map(|offset| pair(offset.X as i32, offset.Y as i32)).ok()?,
             Test::STATE => {
-                let flags = [self.is_away, self.hiding.is_shown, self.motion.is_moving(), self.scenery_away, self.is_calm, self.is_dragging];
+                let flags = [self.is_away, self.hiding.is_shown, self.motion.is_moving(), self.scenery_away, self.scenery.is_calm, self.is_dragging];
                 let edge = [DockEdge::Bottom, DockEdge::Top, DockEdge::Left, DockEdge::Right].iter().position(|edge| *edge == self.settings.edge)?;
                 flags.iter().enumerate().map(|(i, on)| (*on as isize) << i).sum::<isize>() | (edge as isize) << 8 | (count as isize) << 16
             }
-            Test::GROWTH => (self.growth * 1000.0) as isize,
+            Test::GROWTH => (self.scenery.growth() * 1000.0) as isize,
+            Test::PANEL => {
+                let (results, tiles) = self.panel.counts();
+                self.panel.is_open as isize | (self.panel.motion.is_moving() as isize) << 1 | (results as isize) << 8 | (tiles as isize) << 16
+            }
+            Test::PANEL_PART.. => {
+                let ((x, y), panel) = (middle(self.panel.tile_place(w - Test::PANEL_PART)?), self.panel.place());
+                pair(x - panel.left, y - panel.top)
+            }
             Test::PART.. => {
                 let (_, place) = self.view.layout.places.get(w - Test::PART)?;
                 let middle = |at: f32, long: f32| ((at + long / 2.0) * self.scale) as i32;
@@ -968,14 +1069,19 @@ impl Dock {
         if window == self.tray_list.window {
             return self.handle_tray_list(message, x, y).map(|done| (done, None));
         }
+        if window == self.panel.window {
+            return self.handle_panel(message, w, l);
+        }
         let done = match message {
+            PANEL_NEWS => self.read_panel_news(),
+            WM_TIMER if w.0 == PANEL_SCENE_TIMER => self.panel.scenery.step(),
             TRAY_CHANGED => if self.tray_list.is_open { self.show_tray_list() } else { Ok(()) },
             WM_TIMER if w.0 == TIP_TIMER => self.show_tip(),
             WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => { self.tray_list.hide(); Ok(()) }
             FACTS_READY => self.update_facts(),
             FRAME => self.step_motion(),
             SCREEN_CHANGED => self.screen_changed(),
-            WM_TIMER if w.0 == SCENE_TIMER => self.step_scene(),
+            WM_TIMER if w.0 == SCENE_TIMER => self.scenery.step(),
             WM_TIMER if w.0 == LOOK_TIMER => self.look_around(),
             WM_MOUSEMOVE => self.mouse_moved(x, y),
             WM_MOUSELEAVE => self.hover(None),
@@ -1048,7 +1154,7 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
             }
             LRESULT(answer)
         }
-        None if message == WM_CLOSE => {
+        None if message == WM_CLOSE && Window(window.0 as isize).title() == "Dockcraft" => {
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }

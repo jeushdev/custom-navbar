@@ -188,3 +188,55 @@ fn says_what_is_under_the_mouse() {
     dock.send(windows::Win32::UI::Controls::WM_MOUSELEAVE, 0, 0);
     assert!(!dock.sees("Dockcraft tooltip"));
 }
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn opens_the_start_panel_and_searches() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut dock = start("panel", 0);
+    let start_button = dock.part(0);
+    dock.click(start_button, WM_LBUTTONDOWN, WM_LBUTTONUP);
+    dock.until("the panel opens", |dock| dock.panel().open && !dock.panel().moving && dock.panel().tiles > 20);
+    let (panel, around) = (dock.window("Dockcraft Start"), dock.place());
+    let mut place = RECT::default();
+    unsafe { GetWindowRect(panel, &mut place).unwrap() };
+    assert!(place.bottom < around.top && place.top > dock.area[1] && dock.settings().start_pinned.unwrap().len() == 8, "{place:?}");
+    let press = |dock: &Driver, key: VIRTUAL_KEY| dock.tell_panel(WM_KEYDOWN, key.0 as usize, (0, 0));
+
+    // With the keyboard: the second app in the first row.
+    press(&dock, VK_DOWN);
+    press(&dock, VK_RIGHT);
+    press(&dock, VK_RETURN);
+    assert!(dock.log().contains("Run(App("), "{}", dock.log());
+    dock.until("the panel closes", |dock| !dock.panel().open && !dock.panel().moving && !dock.sees("Dockcraft Start"));
+
+    // Searching. Files come in a little later.
+    dock.click(start_button, WM_LBUTTONDOWN, WM_LBUTTONUP);
+    dock.type_text("notes");
+    assert_eq!(dock.panel().results, 1, "only the web");
+    dock.until("the file is found", |dock| dock.panel().results == 2);
+    dock.type_text("x");
+    press(&dock, VK_BACK);
+    dock.until("it is found again", |dock| dock.panel().results == 2);
+    press(&dock, VK_RETURN);
+    let log = dock.log();
+    assert!(log.lines().last().unwrap().contains("Notes.txt"), "{log}");
+    dock.until("the panel closes", |dock| !dock.panel().moving);
+
+    // With the mouse: an app's menu, and unpinning it.
+    dock.click(start_button, WM_LBUTTONDOWN, WM_LBUTTONUP);
+    let first = dock.pair(Test::PANEL_PART);
+    dock.ask(Test::SET_MENU_CHOICE, 2);
+    dock.tell_panel(WM_RBUTTONUP, 0, first);
+    assert_eq!(dock.settings().start_pinned.unwrap().len(), 7, "{}", dock.log());
+    dock.until("it stands still", |dock| !dock.panel().moving);
+    let last = dock.pair(Test::PANEL_PART + dock.panel().tiles - 1);
+    dock.tell_panel(WM_MOUSEMOVE, 0, last);
+    dock.until("it says what the button is", |dock| dock.sees("Dockcraft tooltip"));
+    dock.ask(Test::SET_MENU_CHOICE, 0);
+    dock.tell_panel(WM_LBUTTONDOWN, 0, last);
+    dock.tell_panel(WM_LBUTTONUP, 0, last);
+    assert!(dock.log().contains("Power(Sleep)"));
+    press(&dock, VK_ESCAPE);
+    assert!(!dock.panel().open);
+}
