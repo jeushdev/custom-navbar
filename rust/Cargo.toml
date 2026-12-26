@@ -1,0 +1,12 @@
+[package]
+name = "dockcraft"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+exclude = ["trial"]
+
+[profile.release]
+lto = "thin"
+panic = "abort"
+strip = true
