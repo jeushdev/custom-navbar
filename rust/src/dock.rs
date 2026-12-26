@@ -16,7 +16,7 @@ use crate::power::Power;
 use crate::scene::{DockEdge, SceneKind};
 use crate::scenery::Scenery;
 use crate::search::{self, Target};
-use crate::settings::Settings;
+use crate::settings::{BarSpot, Settings};
 use crate::switch_scene::Sign;
 use crate::switcher::{self, Switcher};
 use crate::taskbar::Taskbar;
@@ -25,6 +25,8 @@ use crate::tray::{Tray, TrayIcon};
 use crate::view::{corner_in, Facts, View, HOVERED};
 use crate::watch::{self, clock, Ask, Watch};
 use crate::windows_list::{is_covered, Window};
+use self::status_area::StatusArea;
+pub use self::status_area::BarChange;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,6 +47,8 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 
+mod status_area;
+
 const FACTS_READY: u32 = WM_APP + 1;
 const FRAME: u32 = WM_APP + 2;
 const SCREEN_CHANGED: u32 = WM_APP + 3;
@@ -54,6 +58,7 @@ const PANEL_NEWS: u32 = WM_APP + 6;
 const START_KEY: u32 = WM_APP + 7;
 const SWITCH_STEP: u32 = WM_APP + 8;
 const SWITCH_FINISH: u32 = WM_APP + 9;
+const RADIO_NEWS: u32 = WM_APP + 10;
 
 const SCENE_TIMER: usize = 1;
 const LOOK_TIMER: usize = 2;
@@ -61,6 +66,7 @@ const TIP_TIMER: usize = 3;
 const PANEL_SCENE_TIMER: usize = 4;
 const REVEAL_TIMER: usize = 5;
 const ALT_TIMER: usize = 6;
+const STATUS_TIMER: usize = 7;
 const LOOK_STEP: u32 = 100;
 const TIP_DELAY: u32 = 600;
 
@@ -88,6 +94,9 @@ pub enum Action {
     Tray,
     QuickSettings,
     Notifications,
+    StatusBar(BarChange),
+    /// Opens or closes the battery panel of the status bar.
+    StatusPanel,
     WindowsKeyOpensPanel,
     AltTabOpensSwitcher,
     HideTaskbar(bool),
@@ -119,7 +128,9 @@ pub struct Dock {
     scale: f32, // Of the dock, which the person can make smaller or larger.
     screen_scale: f32,
     watch: Watch,
-    facts: Facts,
+    latest: Facts, // Everything that is known.
+    facts: Facts,  // What the dock itself shows.
+    status: StatusArea,
     motion: Motion,
     frames: Frames,
     last_frame: Instant,
@@ -143,13 +154,13 @@ pub struct Dock {
     customize: Customize,
     taskbar: Taskbar,
     looks: u32,
-    had_focus: bool, // The panel or the list of tray icons, so losing it closes them.
+    had_focus: bool, // A panel or the list of tray icons, so losing it closes them.
     keys_allowed: Arc<Allowed>,
     _target: DesktopWindowTarget,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Hovered { Part(Part), TrayIcon(usize), Panel(usize) }
+enum Hovered { Part(Part), TrayIcon(usize), Panel(usize), Bar(usize) }
 
 // The list of tray icons.
 const TRAY_CELL: f32 = 36.0;
@@ -269,6 +280,7 @@ impl Dock {
         let quiet = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         let panel_class = panel::CLASS;
         RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(on_message), hInstance: module.into(), lpszClassName: panel_class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+        status_area::register_classes()?;
         let input = CreateWindowExW(quiet, class, w!("Dockcraft"), WS_POPUP, 0, 0, 0, 0, None, None, module, None)?;
         let seen = CreateWindowExW(quiet | WS_EX_LAYERED | WS_EX_TRANSPARENT, class, w!("Dockcraft picture"), WS_POPUP, area.0, area.1, area.2 - area.0, area.3 - area.1, input, None, module, None)?;
         SetLayeredWindowAttributes(seen, COLORREF(0), 255, LWA_ALPHA)?;
@@ -313,7 +325,9 @@ impl Dock {
             settings, settings_file, view, scenery, seen, input, area, scale, watch, motion,
             screen: test_area.unwrap_or_else(main_screen),
             corner: (0, 0),
+            latest: Facts::default(),
             facts: Facts::default(),
+            status: StatusArea::default(),
             frames: Frames::new(tell),
             last_frame: now,
             hiding: Hiding::default(),
@@ -357,12 +371,18 @@ impl Dock {
     // What it shows.
 
     fn update_facts(&mut self) -> Result<()> {
+        self.latest = self.watch.latest().unwrap_or_else(|| std::mem::take(&mut self.latest));
+        (self.latest.time, self.latest.date) = clock(false);
+        let bar_moved = self.update_bar()?;
         if self.motion.is_moving() && self.has_content() {
+            self.place_after_motion |= bar_moved;
             return Ok(()); // It looks again when everything is still.
         }
-        let upright = is_upright(self.settings.edge);
-        let mut facts = self.watch.latest().unwrap_or_else(|| self.facts.clone());
-        (facts.time, facts.date) = clock(upright);
+        if bar_moved && self.has_content() {
+            self.draw_dock()?;
+            self.put_in_place(None)?;
+        }
+        let facts = self.latest.for_dock(self.settings.show_status_bar, clock(is_upright(self.settings.edge)));
         if facts == self.facts && self.has_content() {
             return Ok(());
         }
@@ -394,7 +414,7 @@ impl Dock {
             self.view.set_scale(self.scale);
             self.view.show(&self.facts, self.settings.edge, &self.settings.look)?;
             let (width, height) = self.view.size();
-            let (long, room) = (if upright { height } else { width } as f32, screen - 2.0 * GAP_TO_EDGE * self.scale);
+            let (long, room) = (if upright { height } else { width } as f32, screen - self.taken_by_bar() as f32 - 2.0 * GAP_TO_EDGE * self.scale);
             if long <= room {
                 break;
             }
@@ -410,7 +430,7 @@ impl Dock {
             return Ok(());
         }
         let (edge, size) = (self.settings.edge, self.view.size());
-        self.corner = corner_in(self.area, edge, self.settings.look.along, size, self.scale);
+        self.corner = self.beside_bar(corner_in(self.area, edge, self.settings.look.along, size, self.scale), size);
         let (left, top) = self.corner;
         self.view.place(left, top)?;
         self.scenery.surround(RECT { left, top, right: left + size.0, bottom: top + size.1 }, self.settings.scene, edge, self.scale)?;
@@ -441,6 +461,7 @@ impl Dock {
         (self.screen, self.area) = (screen, area);
         unsafe { SetWindowPos(self.seen, None, area.0, area.1, area.2 - area.0, area.3 - area.1, SWP_NOACTIVATE | SWP_NOZORDER)? };
         self.screen_scale = scale;
+        self.arrange_bar()?;
         self.draw_dock()?;
         self.put_in_place(None)
     }
@@ -453,11 +474,12 @@ impl Dock {
             self.taskbar.keep_hidden();
         }
         // Windows tells about this too, but not while the dock itself is what brings another window up.
-        if self.had_focus && (self.panel.is_open || self.tray_list.is_open) {
+        if self.had_focus && (self.panel.is_open || self.tray_list.is_open || self.status.panel_is_open()) {
             let front = Window::foreground().process();
             if front != 0 && front != std::process::id() {
                 self.had_focus = false;
                 self.dismiss_panel(false);
+                self.dismiss_status_panel(false);
                 self.tray_list.hide();
             }
         }
@@ -477,6 +499,9 @@ impl Dock {
             }
         };
         let change = self.hiding.update(&now);
+        if self.looks % 3 == 0 || self.hiding.in_full_screen == self.status.bar.as_ref().is_some_and(|bar| bar.card.is_shown) {
+            self.look_at_bar()?;
+        }
         if self.hiding.is_shown {
             let calm = if self.test.is_some() { now.covered } else { is_covered(self.scenery_place()) };
             self.scenery.set_calm(calm)?;
@@ -572,6 +597,7 @@ impl Dock {
             return Ok(());
         }
         self.hover(None)?;
+        self.dismiss_status_panel(false);
         self.tray_list.hide();
         self.panel.previous = self.front();
         let is_test_covered = self.test.as_ref().map(|test| test.situation & Test::COVERED != 0);
@@ -810,7 +836,8 @@ impl Dock {
         self.scenery_away = true; // It grows back when the dock has settled in its new place.
         self.scenery.visual.SetIsVisible(false)?;
         self.scenery.grow_from(0.0)?;
-        (self.facts.time, self.facts.date) = clock(is_upright(edge));
+        self.facts = self.latest.for_dock(self.settings.show_status_bar, clock(is_upright(edge)));
+        self.arrange_bar()?; // It may have to leave the top to the dock.
         self.draw_dock()?;
         self.put_in_place(Some(from))
     }
@@ -879,6 +906,9 @@ impl Dock {
             if over.is_some() { SetTimer(self.input, TIP_TIMER, TIP_DELAY, None); } else { let _ = KillTimer(self.input, TIP_TIMER); }
         }
         self.view.hover(if let Some(Hovered::Part(part)) = over { Some(part) } else { None })?;
+        if let Some(bar) = &mut self.status.bar {
+            bar.hover(if let Some(Hovered::Bar(i)) = over { Some(i) } else { None })?;
+        }
         if self.tray_list.is_open && (was_over_list || matches!(over, Some(Hovered::TrayIcon(_)))) {
             self.show_tray_list()?;
         }
@@ -891,6 +921,7 @@ impl Dock {
         Some(match over {
             Hovered::TrayIcon(i) => self.tray_icons.get(i)?.tip.clone(),
             Hovered::Panel(i) => self.panel.tip(i)?.0,
+            Hovered::Bar(i) => self.status.bar.as_ref()?.tip(i)?,
             Hovered::Part(Part::Start) => "Start".into(),
             Hovered::Part(Part::Search) => "Search".into(),
             Hovered::Part(Part::App(i)) => facts.apps.get(i)?.name.clone(),
@@ -915,6 +946,7 @@ impl Dock {
     fn hovered_place(&self, over: Hovered) -> Option<RECT> {
         let (origin, place) = match over {
             Hovered::Panel(i) => return self.panel.tip(i).map(|(_, place)| place),
+            Hovered::Bar(i) => return self.status.bar.as_ref()?.place_of(i),
             Hovered::Part(part) => (self.place(), self.view.place_of(part)?),
             Hovered::TrayIcon(i) => {
                 let mut list = RECT::default();
@@ -928,15 +960,19 @@ impl Dock {
 
     fn show_tip(&mut self) -> Result<()> {
         let _ = unsafe { KillTimer(self.input, TIP_TIMER) };
-        let Some(over) = self.hovered.filter(|_| !self.menu_open && !self.is_away) else { return Ok(()) };
+        let Some(over) = self.hovered.filter(|over| !self.menu_open && (!self.is_away || matches!(over, Hovered::Bar(_)))) else { return Ok(()) };
         let (Some(text), Some(place)) = (self.tip_text(over), self.hovered_place(over)) else { return Ok(()) };
         let scale = self.scale;
         let lines = text.lines().map(|line| self.view.graphics().text(line, Font::Text, 12.0 * scale, 420.0 * scale)).collect::<Result<Vec<Text>>>()?;
         let (pad_x, pad_y) = (10.0 * scale, 6.0 * scale);
         let width = (lines.iter().map(|line| line.width).fold(0.0, f32::max) + 2.0 * pad_x).ceil();
         let height = (lines.iter().map(|line| line.height).sum::<f32>() + 2.0 * pad_y).ceil();
-        let clear = if let Hovered::Part(_) = over { self.place() } else { place }; // It stays off the whole dock.
-        let place = self.beside(place, clear, (width as i32, height as i32), 8.0);
+        let (clear, edge) = match (over, &self.status.bar) {
+            (Hovered::Part(_), _) => (self.place(), self.settings.edge), // It stays off the whole dock.
+            (Hovered::Bar(_), Some(bar)) => (bar.card.place, if place.top < (self.area.1 + self.area.3) / 2 { DockEdge::Top } else { DockEdge::Bottom }),
+            _ => (place, self.settings.edge),
+        };
+        let place = self.beside(edge, place, clear, (width as i32, height as i32), 8.0);
         self.tip.show(place, |pen, whole| {
             pen.fill(whole, 6.0 * scale, BACK)?;
             pen.outline(whole, 6.0 * scale, scale.round().max(1.0), 0x40FFFFFF)?;
@@ -949,11 +985,11 @@ impl Dock {
         })
     }
 
-    /// A place of this size at the side of the dock where there is room, centered on this part of it.
-    fn beside(&self, part: RECT, clear: RECT, (width, height): (i32, i32), gap: f32) -> RECT {
+    /// A place of this size where there is room next to something at this edge, centered on this part of it.
+    fn beside(&self, edge: DockEdge, part: RECT, clear: RECT, (width, height): (i32, i32), gap: f32) -> RECT {
         let gap = (gap * self.scale).round() as i32;
         let (x, y) = middle(part);
-        let (left, top) = match self.settings.edge {
+        let (left, top) = match edge {
             DockEdge::Bottom => (x - width / 2, clear.top - gap - height),
             DockEdge::Top => (x - width / 2, clear.bottom + gap),
             DockEdge::Left => (clear.right + gap, y - height / 2),
@@ -971,6 +1007,7 @@ impl Dock {
         }
         if self.test.is_none() {
             self.dismiss_panel(false);
+            self.dismiss_status_panel(false);
             let _ = unsafe { SetForegroundWindow(self.input) }; // Without focus, the list would not notice a click elsewhere.
             self.had_focus = Window::foreground().process() == std::process::id();
         }
@@ -998,7 +1035,7 @@ impl Dock {
         let Some(button) = self.view.place_of(Part::Tray) else { return Ok(()) };
         let dock = self.place();
         let button = RECT { left: dock.left + button.x as i32, top: dock.top + button.y as i32, right: dock.left + (button.x + button.width) as i32, bottom: dock.top + (button.y + button.height) as i32 };
-        let place = self.beside(button, dock, (size(columns), size(rows)), 8.0);
+        let place = self.beside(self.settings.edge, button, dock, (size(columns), size(rows)), 8.0);
         let cells: Vec<Place> = (0..icons.len()).map(|i| self.tray_cell(i)).collect();
         let hovered = self.hovered;
         self.tray_list.show(place, |pen, whole| {
@@ -1079,6 +1116,7 @@ impl Dock {
             Entry::checked("Windows key opens this Start", self.settings.windows_key_opens_panel, Action::WindowsKeyOpensPanel),
             Entry::checked("Alt+Tab opens the dock's switcher", self.settings.alt_tab_opens_switcher, Action::AltTabOpensSwitcher),
             Entry::new(if self.settings.hide_taskbar { "Show Windows taskbar" } else { "Hide Windows taskbar" }, Action::HideTaskbar(!self.settings.hide_taskbar)),
+            Entry::More("Status bar".into(), self.bar_entries()),
             Entry::new("Customize…", Action::Customize),
             Entry::new("Close dock", Action::Quit),
         ]
@@ -1116,6 +1154,7 @@ impl Dock {
             Action::Scene(kind) => {
                 self.settings.scene = kind;
                 self.save();
+                self.arrange_bar()?;
                 self.put_in_place(None).and_then(|_| self.scenery.regrow())?;
             }
             Action::WindowsKeyOpensPanel => {
@@ -1133,6 +1172,8 @@ impl Dock {
             Action::Start => self.toggle_panel()?,
             Action::PinInStart(pins) => self.set_start_pins(pins)?,
             Action::Tray => self.toggle_tray_list()?,
+            Action::StatusBar(change) => self.change_bar(change)?,
+            Action::StatusPanel => self.toggle_status_panel()?,
             Action::Quit => unsafe { PostQuitMessage(0) },
             _ if !is_real => (),
             Action::Open(key) => { apps::launch(&key, false); self.watch.ask(Ask::LookAgainSoon) }
@@ -1179,6 +1220,7 @@ impl Dock {
             Change::Scenery(Some(kind)) => self.settings.scene = kind,
             Change::Original => {
                 self.settings.scene = SceneKind::Snow;
+                (self.settings.big_status_bar, self.settings.status_bar_spot) = (false, BarSpot::BottomRight);
                 if self.settings.edge != DockEdge::Bottom {
                     self.move_to_edge(DockEdge::Bottom)?;
                     self.keep_moving();
@@ -1195,6 +1237,7 @@ impl Dock {
         self.view.graphics().set_style(look.style());
         (self.scenery.is_off, self.panel.scenery.is_off) = (look.no_scenery, look.no_scenery);
         let from = middle(self.place());
+        self.arrange_bar()?;
         self.draw_dock()?;
         if let Change::Along(_) = change {
             self.put_in_place(Some(from))?; // It glides over.
@@ -1260,6 +1303,16 @@ impl Dock {
                 let (results, tiles) = self.panel.counts();
                 self.panel.is_open as isize | (self.panel.motion.is_moving() as isize) << 1 | (results as isize) << 8 | (tiles as isize) << 16
             }
+            Test::BAR => self.bar_state(),
+            Test::STATUS_PANEL_PART.. => {
+                let (x, y) = self.status.panel.as_ref()?.middle_of(w - Test::STATUS_PANEL_PART)?;
+                pair(x, y)
+            }
+            Test::BAR_PART.. => {
+                let bar = self.status.bar.as_ref()?;
+                let (x, y) = middle(bar.place_of(w - Test::BAR_PART)?);
+                pair(x - bar.card.place.left, y - bar.card.place.top)
+            }
             Test::CUSTOMIZE_PART.. => {
                 let (x, y) = self.customize.spot(w - Test::CUSTOMIZE_PART)?;
                 pair(x, y)
@@ -1296,6 +1349,12 @@ impl Dock {
         if window == self.switcher.window {
             return self.handle_switcher(message, (x, y)).map(|done| (done, None));
         }
+        if self.status.bar.as_ref().is_some_and(|bar| bar.card.window == window) {
+            return self.handle_bar(message, w, l);
+        }
+        if self.status.panel.as_ref().is_some_and(|panel| panel.card.window == window) {
+            return self.handle_status_panel(message, w, l).map(|done| (done, None));
+        }
         let done = match message {
             START_KEY => self.toggle_panel(),
             SWITCH_STEP => self.switch_step(w.0 as isize),
@@ -1307,6 +1366,8 @@ impl Dock {
             }
             WM_TIMER if w.0 == ALT_TIMER => if self.test.is_none() && !switcher::is_alt_down() { self.switch_finish(true) } else { Ok(()) },
             PANEL_NEWS => self.read_panel_news(),
+            RADIO_NEWS => self.read_radios(),
+            WM_TIMER if w.0 == STATUS_TIMER => self.step_bar(),
             WM_TIMER if w.0 == PANEL_SCENE_TIMER => self.panel.scenery.step(),
             TRAY_CHANGED => if self.tray_list.is_open { self.show_tray_list() } else { Ok(()) },
             WM_TIMER if w.0 == TIP_TIMER => self.show_tip(),

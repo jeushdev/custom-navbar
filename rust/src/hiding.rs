@@ -27,6 +27,8 @@ pub struct Situation {
 
 pub struct Hiding {
     pub is_shown: bool,
+    /// An app fills the screen, and the person has not gone back to the desktop in the meantime.
+    pub in_full_screen: bool,
     ticks_at_edge: i32,
     ticks_unneeded: i32,
     ticks_to_ignore_use: i32,
@@ -36,7 +38,7 @@ pub struct Hiding {
 
 impl Default for Hiding {
     fn default() -> Self {
-        Hiding { is_shown: true, ticks_at_edge: 0, ticks_unneeded: 0, ticks_to_ignore_use: 0, on_desktop: false, sent_away: false }
+        Hiding { is_shown: true, in_full_screen: false, ticks_at_edge: 0, ticks_unneeded: 0, ticks_to_ignore_use: 0, on_desktop: false, sent_away: false }
     }
 }
 
@@ -57,6 +59,7 @@ impl Hiding {
             self.on_desktop = !app;
         }
         let full_screen = now.full_screen && !self.on_desktop;
+        self.in_full_screen = full_screen;
         let in_use = mouse_on_dock || now.menu_open;
         // A click on the dock or its menu can end just after the mouse left it or the menu closed.
         self.ticks_to_ignore_use = if now.menu_open { 3 } else { (mouse_on_dock as i32).max(self.ticks_to_ignore_use - 1) };

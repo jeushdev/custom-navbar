@@ -6,7 +6,8 @@ use crate::graphics::{paint, Font, Graphics, Pen, Place, Text, LIGHT};
 use crate::layout::is_upright;
 use crate::look::*;
 use crate::scene::{DockEdge, Scene, SceneKind};
-use crate::settings::Settings;
+use crate::dock::BarChange;
+use crate::settings::{BarSpot, Settings};
 use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Foundation::Numerics::Vector2;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
@@ -76,6 +77,18 @@ pub fn pages(settings: &Settings) -> Vec<Page> {
     let tints = Tint::ALL.map(|tint| (["Charcoal", "Night", "Forest", "Plum", "Cocoa", "Black"][tint as usize], tint));
     let glasses = Glass::ALL.map(|glass| (["Clear", "Frosted", "Solid"][glass as usize], glass));
     let accents = Accent::ALL.map(|accent| (["Grass", "Sky", "Blossom", "Sun", "Fox"][accent as usize], accent));
+    let bar = |name, is_chosen, change| Choice { name, face: Face::Words, is_chosen, action: Action::StatusBar(change) };
+    let spots = [("Bottom right", BarSpot::BottomRight), ("Top right", BarSpot::TopRight), ("Top middle", BarSpot::TopMiddle)];
+    let mut pieces = vec![
+        show("Search", "Start opens the same search", Piece::Search),
+        show("Music", "What plays now, with its buttons", Piece::Music),
+        show("Background apps", "The icons of apps that run unseen", Piece::Tray),
+    ];
+    if !settings.show_status_bar { // Else that shows these.
+        pieces.insert(2, show("Claude usage", "How much of the 5-hour limit is used", Piece::Usage));
+        pieces.push(show("Network and battery", "Opens the quick settings", Piece::Status));
+        pieces.push(show("Clock", "Opens notifications and the calendar", Piece::Clock));
+    }
     vec![
         Page { name: "Place and size", symbol: "\u{E7F4}", rows: vec![
             Row::Choice { name: "Side of the screen", options: sides.map(|(name, side)| choice(name, Face::Screen(side, look.along), side == edge, Change::Edge(side))).into() },
@@ -91,18 +104,16 @@ pub fn pages(settings: &Settings) -> Vec<Page> {
         Page { name: "Scenery", symbol: "\u{E8BA}", rows: vec![
             Row::Choice { name: "Around the dock", options: scenes.map(|(name, kind)| choice(name, Face::Scenery(kind), kind == scene, Change::Scenery(kind))).into() },
         ] },
-        Page { name: "What to show", symbol: "\u{E7B3}", rows: vec![
-            show("Search", "Start opens the same search", Piece::Search),
-            show("Music", "What plays now, with its buttons", Piece::Music),
-            show("Claude usage", "How much of the 5-hour limit is used", Piece::Usage),
-            show("Background apps", "The icons of apps that run unseen", Piece::Tray),
-            show("Network and battery", "Opens the quick settings", Piece::Status),
-            show("Clock", "Opens notifications and the calendar", Piece::Clock),
-        ] },
+        Page { name: "What to show", symbol: "\u{E7B3}", rows: pieces },
         Page { name: "Keys and taskbar", symbol: "\u{E765}", rows: vec![
             Row::Switch { name: "Windows key opens this Start", about: "Else it opens the one of Windows", is_on: settings.windows_key_opens_panel, action: Action::WindowsKeyOpensPanel },
             Row::Switch { name: "Alt+Tab opens the dock's switcher", about: "With the scenery you chose", is_on: settings.alt_tab_opens_switcher, action: Action::AltTabOpensSwitcher },
             Row::Switch { name: "Hide the Windows taskbar", about: "Ctrl+Alt+B always brings it back", is_on: settings.hide_taskbar, action: Action::HideTaskbar(!settings.hide_taskbar) },
+        ] },
+        Page { name: "Status bar", symbol: "\u{E823}", rows: vec![
+            Row::Switch { name: "Show the status bar", about: "Always there, with the readings and the time of the dock", is_on: settings.show_status_bar, action: Action::StatusBar(BarChange::Show(!settings.show_status_bar)) },
+            Row::Choice { name: "Size of the status bar", options: vec![bar("Small", !settings.big_status_bar, BarChange::Big(false)), bar("Big", settings.big_status_bar, BarChange::Big(true))] },
+            Row::Choice { name: "Place of the status bar", options: spots.map(|(name, spot)| bar(name, settings.status_bar_spot == spot, BarChange::Spot(spot))).into() },
         ] },
     ]
 }

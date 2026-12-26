@@ -5,7 +5,13 @@ use windows::Networking::Connectivity::NetworkInformation;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Battery { pub percent: u8, pub plugged_in: bool }
+pub struct Battery {
+    pub percent: u8,
+    pub plugged_in: bool,
+    pub saver_on: bool,
+    /// Until it is empty, if Windows knows.
+    pub minutes_left: Option<u32>,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Network { pub name: String, pub bars: u8, pub is_wifi: bool }
@@ -17,7 +23,12 @@ pub struct Track { pub label: String, pub is_playing: bool }
 pub fn battery() -> Option<Battery> {
     let mut power = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut power) }.ok()?;
-    (power.BatteryLifePercent <= 100).then_some(Battery { percent: power.BatteryLifePercent, plugged_in: power.ACLineStatus == 1 })
+    (power.BatteryLifePercent <= 100).then_some(Battery {
+        percent: power.BatteryLifePercent,
+        plugged_in: power.ACLineStatus == 1,
+        saver_on: power.SystemStatusFlag == 1,
+        minutes_left: (power.BatteryLifeTime != u32::MAX).then_some(power.BatteryLifeTime / 60),
+    })
 }
 
 /// None without internet, or while the network service restarts, for example after sleep.
