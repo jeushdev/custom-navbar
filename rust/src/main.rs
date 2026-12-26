@@ -1,10 +1,13 @@
 //! --claude-statusline [next command]  saves the plan usage that Claude Code sends, instead of showing a dock
+//! --uninstall                         asks whether to remove the installed dock
 //! --guard process                     waits for that dock to end and brings the taskbar back
 //! For tests: --settings file  --area left,top,right,bottom  --edge 0 to 3  --scene 0 to 2
 //! With an area, the dock stays there and leaves the mouse, the taskbar and other programs alone.
 #![windows_subsystem = "windows"]
 use dockcraft::dock::{self, Options};
 use dockcraft::settings::{self, Settings};
+use dockcraft::install::Places;
+use dockcraft::install_window::{self, Job};
 use dockcraft::{taskbar, usage};
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
@@ -25,6 +28,12 @@ fn main() -> Result<()> {
         let sides: Vec<i32> = text.split(',').filter_map(|side| side.parse().ok()).collect();
         <[i32; 4]>::try_from(sides).ok().map(|[left, top, right, bottom]| (left, top, right, bottom))
     });
+    if has("--uninstall") {
+        // A test gives the folder that it installed to.
+        let places = option("--places").map_or_else(Places::usual, |folder| Places::pretended(folder.as_ref()));
+        let area = dock::rect(test_area.unwrap_or_else(dock::free_area));
+        return install_window::run(Job::Remove, places, area, dock::scale_at((area.left, area.top, area.right, area.bottom)), test_area.is_some());
+    }
     let usual = if test_area.is_some() { std::env::temp_dir().join("dockcraft-test") } else { settings::folder() };
     let settings_file = option("--settings").map_or_else(|| usual.join("settings.json"), Into::into);
     if let Some(dock) = option("--guard").and_then(|id| id.parse().ok()) {

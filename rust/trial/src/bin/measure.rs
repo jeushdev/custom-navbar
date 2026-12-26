@@ -510,6 +510,29 @@ unsafe fn setup(args: &[String], mut screen: RECT, backdrop: HWND, started: u32)
     }
 }
 
+/// Takes pictures of the windows that install and remove the dock. Nothing is installed.
+/// Usage: measure installer <folder> [where to end at the right]
+unsafe fn installer(args: &[String], mut screen: RECT, backdrop: HWND, started: u32) {
+    use dockcraft::install::Places;
+    use dockcraft::install_window::{self, Job};
+    screen.right = args.get(1).map_or(screen.right, |right| right.parse().expect("a number of pixels"));
+    let area = RECT { top: screen.top + 1, ..screen };
+    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(backdrop);
+    for (name, job) in [("install", Job::Install(b"")), ("remove", Job::Remove)] {
+        let places = Places::pretended(&std::env::temp_dir().join("dockcraft-test-pictures"));
+        let window = thread::spawn(move || {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            install_window::run(job, places, area, dpi as f32 / 96.0, true).unwrap();
+        });
+        let end = now() + 2.0;
+        while now() < end && last_input() == started { thread::sleep(Duration::from_millis(20)); }
+        println!("{name}: {}", last_input() == started && picture(&format!("{}/{name}.bmp", args[0]), backdrop, &[std::process::id()], area));
+        let shown = dockcraft::testing::window_of(std::process::id(), "Dockcraft installer");
+        let _ = SendMessageW(shown, WM_CLOSE, WPARAM(0), LPARAM(0));
+        window.join().unwrap();
+    }
+}
+
 unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     let (on, stop, frames) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(vec![])));
     let watcher = { let (on, stop, frames) = (on.clone(), stop.clone(), frames.clone()); thread::spawn(move || watch(screen, on, stop, frames)) };
@@ -530,6 +553,10 @@ unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     }
     if args[0] == "panel" {
         panels(&args[1..], screen, backdrop, started);
+        return;
+    }
+    if args[0] == "installer" {
+        installer(&args[1..], screen, backdrop, started);
         return;
     }
     if args[0] == "setup" {

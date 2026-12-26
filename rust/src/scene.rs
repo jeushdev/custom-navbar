@@ -45,6 +45,29 @@ fn color(c: u8) -> u32 {
     }
 }
 
+/// The icon of the program: the snowman on a piece of the dock. Returns how many pixels it has on each side, and the pixels.
+pub fn emblem() -> (i32, Vec<u32>) {
+    const SIDE: i32 = 16;
+    let mut pixels = vec![0; (SIDE * SIDE) as usize];
+    let mut dot = |x: i32, y: i32, argb: u32| pixels[(y * SIDE + x) as usize] = argb;
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let is_corner = (x == 0 || x == SIDE - 1) && (y == 0 || y == SIDE - 1);
+            if !is_corner {
+                let ground = 13 - (4..12).contains(&x) as i32;
+                dot(x, y, if y > ground { color(b'w') } else { 0xFF2A4A7F });
+            }
+        }
+    }
+    [(2, 3), (13, 2), (1, 8), (14, 9), (12, 6)].into_iter().for_each(|(x, y)| dot(x, y, color(b'w')));
+    for (y, row) in SNOWMAN.iter().enumerate() {
+        for (x, letter) in row.bytes().enumerate().filter(|(_, letter)| *letter != b'.') {
+            dot(x as i32 + 3, y as i32 + 1, color(letter));
+        }
+    }
+    (SIDE, pixels)
+}
+
 /// Pixels as 0xAARRGGBB, either fully opaque or empty.
 struct Picture {
     width: i32,

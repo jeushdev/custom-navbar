@@ -377,7 +377,7 @@ pub fn weather(on: &mut Canvas, look: &Look, sky: Option<Sky>, shaking: i32) {
     let (center_x, center_y, t) = (31, 20, look.t());
     let in_jar = look.scene == Grass;
     let inside = |x: i32, y: i32| if in_jar {
-        x > 14 && x < 48 && y > 6 && y < 40 && !((x < 17 || x > 45) && !(9..=37).contains(&y))
+        x > 14 && x < 48 && y > 6 && y < 40 && !(!(17..=45).contains(&x) && !(9..=37).contains(&y))
     } else {
         (x - center_x).pow(2) + (y - center_y).pow(2) <= 18 * 18
     };

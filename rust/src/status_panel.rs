@@ -68,6 +68,7 @@ impl StatusPanel {
     }
 
     /// Opens next to the status bar, with the parts this PC has.
+    #[allow(clippy::too_many_arguments)]
     pub fn open(&mut self, facts: &Facts, brightness: Option<f64>, settings: &Settings, spot: BarSpot, bar: RECT, area: RECT, scale: f32) -> Result<()> {
         let big = settings.big_status_bar;
         let sizes = Sizes { scene: settings.scene, big, scale, cell: (3.0 * scale).round() as i32, columns: if big { 81 } else { 63 }, font: if big { 14.0 } else { 12.0 } };

@@ -1,11 +1,12 @@
 //! Claude Code sends plan usage to its status line command, which saves the last reading in a file.
 use serde::{Deserialize, Serialize};
+use crate::claude_code;
 use crate::dates::{date_of, day_number};
 use crate::watch::local_time;
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
@@ -34,23 +35,47 @@ fn parse(text: &[u8]) -> Option<Usage> {
     Some(Usage { used_percent: saved.used_percent, resets_at: seconds(&saved.resets_at)? })
 }
 
-/// Claude Code allows one status line command, so this also runs the one that was there before, if given.
+/// Claude Code allows one status line command, so this also runs the one that was there before: the given one, or the one
+/// that was kept when the person connected the dock.
 pub fn save_from_status_line(next: Option<&str>, file: &Path) {
     let mut text = vec![];
     let _ = std::io::stdin().read_to_end(&mut text);
     if let Some(next) = next {
         pass_on(next, &text);
     }
+    let kept = if next.is_some() { None } else { file.parent().and_then(claude_code::kept_command) };
+    if let Some(kept) = &kept {
+        run(shell(kept), &text);
+    }
     let Some(usage) = parse_status_line(&text) else { return };
     let saved = Saved { used_percent: usage.used_percent, resets_at: written(usage.resets_at) };
     if let (Some(folder), Ok(text)) = (file.parent(), serde_json::to_vec(&saved)) {
         let _ = std::fs::create_dir_all(folder).and_then(|_| std::fs::write(file, text)); // The next reading comes soon.
     }
+    if kept.is_some() {
+        return; // The person's own status line stays as they made it.
+    }
     let _ = write!(std::io::stdout(), "5-hour limit: {:.0}% used, resets {}", usage.used_percent, local_time(usage.resets_at));
 }
 
 fn pass_on(command: &str, text: &[u8]) {
-    let started = Command::new("cmd.exe").arg("/c").arg(command.replace('/', "\\")).stdin(Stdio::piped()).creation_flags(CREATE_NO_WINDOW.0).spawn();
+    let mut cmd = Command::new("cmd.exe");
+    cmd.arg("/c").arg(command.replace('/', "\\"));
+    run(cmd, text);
+}
+
+/// The one that Claude Code would use for a status line: Git Bash, or PowerShell without it.
+fn shell(command: &str) -> Command {
+    let under = |name: &str, path: &str| std::env::var_os(name).map(|folder| PathBuf::from(folder).join(path));
+    let places = [std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from), under("ProgramFiles", r"Git\bin\bash.exe"), under("LOCALAPPDATA", r"Programs\Git\bin\bash.exe")];
+    let bash = places.into_iter().flatten().find(|path| path.is_file());
+    let mut shell = Command::new(bash.as_deref().unwrap_or(Path::new("powershell.exe")));
+    if bash.is_some() { shell.args(["-c", command]) } else { shell.args(["-NoProfile", "-Command", command]) };
+    shell
+}
+
+fn run(mut command: Command, text: &[u8]) {
+    let started = command.stdin(Stdio::piped()).creation_flags(CREATE_NO_WINDOW.0).spawn();
     let Ok(mut process) = started else { return };
     if let Some(mut input) = process.stdin.take() {
         let _ = input.write_all(text); // The command may finish without reading it.

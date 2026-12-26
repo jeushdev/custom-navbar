@@ -6,6 +6,7 @@ use crate::hiding::{Hiding, Situation};
 use crate::input::{self, animates, InputWatch};
 use crate::keys::{self, Allowed, Messages};
 use crate::layout::{is_upright, Part, GAP_TO_EDGE};
+use crate::install::Places;
 use crate::look::Change;
 use crate::lookup::Pretend;
 use crate::newcomer::{self, FoundApp};
@@ -31,7 +32,7 @@ use crate::windows_list::{is_covered, Window};
 use self::status_area::StatusArea;
 pub use self::status_area::BarChange;
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
@@ -111,6 +112,8 @@ pub enum Action {
     /// Opens the Customize window.
     Customize,
     Change(Change),
+    StartWithWindows(bool),
+    ReadClaude(bool),
     /// Opens something from the Start panel.
     Run(Target),
     RunAsAdministrator(String),
@@ -162,6 +165,7 @@ pub struct Dock {
     customize: Customize,
     looking: Option<Receiver<Vec<FoundApp>>>, // For what someone new could want on the dock.
     found_apps: Vec<FoundApp>,
+    installed: Option<Places>, // None if it was only started from some folder.
     taskbar: Taskbar,
     looks: u32,
     had_focus: bool, // A panel or the list of tray icons, so losing it closes them.
@@ -222,7 +226,15 @@ unsafe fn edge_message(message: u32, window: HWND) {
     SHAppBarMessage(message, &mut data);
 }
 
-fn free_area() -> Area {
+/// A test gets places of its own, if it has put a program there.
+fn installed_places(settings_file: &Path, is_test: bool) -> Option<Places> {
+    if is_test {
+        return settings_file.parent().map(Places::pretended).filter(|places| places.program().exists());
+    }
+    Some(Places::usual()).filter(Places::is_this_program)
+}
+
+pub fn free_area() -> Area {
     let mut area = RECT::default();
     let _ = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as _), Default::default()) };
     (area.left, area.top, area.right, area.bottom)
@@ -232,13 +244,13 @@ fn main_screen() -> Area {
     unsafe { (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
 }
 
-fn scale_at(area: Area) -> f32 {
+pub fn scale_at(area: Area) -> f32 {
     let (mut dpi, mut dpi_y) = (96, 96);
     let _ = unsafe { GetDpiForMonitor(MonitorFromPoint(POINT { x: area.0, y: area.1 }, MONITOR_DEFAULTTOPRIMARY), MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y) };
     dpi as f32 / 96.0
 }
 
-fn rect((left, top, right, bottom): Area) -> RECT {
+pub fn rect((left, top, right, bottom): Area) -> RECT {
     RECT { left, top, right, bottom }
 }
 
@@ -331,6 +343,7 @@ impl Dock {
             keys::listen(tell, Messages { start: START_KEY, step: SWITCH_STEP, finish: SWITCH_FINISH }, keys_allowed.clone());
         }
         Ok(Dock {
+            installed: installed_places(&settings_file, test_area.is_some()),
             taskbar: Taskbar::new(&settings_file, test_area.is_some()), looks: 0, had_focus: false,
             looking: is_new.then(|| newcomer::look(tell, NEWCOMER_READY, test_area.is_some())), found_apps: vec![],
             panel, switcher, customize, keys_allowed, screen_scale: scale,
@@ -1188,6 +1201,9 @@ impl Dock {
             Action::HideTaskbar(false) => self.taskbar.show(&mut self.settings, false),
             Action::Customize => self.open_customize(false)?,
             Action::Change(change) => self.change_look(change)?,
+            // If it fails, the switch stays as it was.
+            Action::StartWithWindows(on) => { let _ = self.installed.as_ref().map(|places| places.set_starts_with_windows(on)); }
+            Action::ReadClaude(on) => { let _ = self.installed.as_ref().and_then(Places::claude).map(|connection| connection.set(on)); }
             Action::Start => self.toggle_panel()?,
             Action::PinInStart(pins) => self.set_start_pins(pins)?,
             Action::Tray => self.toggle_tray_list()?,
@@ -1231,7 +1247,11 @@ impl Dock {
     }
 
     fn customize_pages(&self, is_setup: bool) -> Vec<customize::Page> {
-        if is_setup { customize::setup_pages(&self.settings, &self.found_apps) } else { customize::pages(&self.settings) }
+        let extras = customize::Extras {
+            starts_with_windows: self.installed.as_ref().map(Places::starts_with_windows),
+            reads_claude: self.installed.as_ref().and_then(Places::claude).map(|connection| connection.is_on()),
+        };
+        if is_setup { customize::setup_pages(&self.settings, extras, &self.found_apps) } else { customize::pages(&self.settings, extras) }
     }
 
     fn open_customize(&mut self, is_setup: bool) -> Result<()> {

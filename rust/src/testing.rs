@@ -1,12 +1,13 @@
 //! Stands in for the mouse, the windows and the apps of the person, so tests never touch the real ones. Another program
 //! sends messages to the dock to say where the mouse is and what is going on, and to ask what the dock did.
 use crate::hiding::Situation;
+use crate::install::Places;
 use crate::settings::Settings;
 use crate::tray::TrayMessage;
 use crate::widget_state::{self, Kind};
 use crate::windows_list::{windows_of_class, Window};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -161,7 +162,15 @@ impl Driver {
 
     /// Without settings, it starts as for someone new.
     pub fn start_with(program: &str, name: &str, area: [i32; 4], edge: i32, scene: i32, settings: Option<&str>) -> Self {
-        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }; // Else places are not in real pixels.
+        let folder = Self::new_folder(name);
+        if let Some(settings) = settings {
+            std::fs::write(folder.join("settings.json"), settings).unwrap();
+        }
+        Self::start_in(folder, program.as_ref(), area, edge, scene)
+    }
+
+    /// An empty folder for a test, with some files for the Start panel to find.
+    pub fn new_folder(name: &str) -> PathBuf {
         // Another run of the tests, maybe of another copy of the code, must not take this one's files away.
         let folder = std::env::temp_dir().join(format!("dockcraft-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
@@ -169,9 +178,12 @@ impl Driver {
         for file in ["Holiday plans.txt", "Notes.txt", "Recipe ideas.txt", "Shopping list.txt"] {
             std::fs::write(folder.join("files").join(file), "").unwrap(); // What the Start panel finds.
         }
-        if let Some(settings) = settings {
-            std::fs::write(folder.join("settings.json"), settings).unwrap();
-        }
+        folder
+    }
+
+    /// Starts this program with whatever settings are in the folder, which is deleted at the end.
+    pub fn start_in(folder: PathBuf, program: &Path, area: [i32; 4], edge: i32, scene: i32) -> Self {
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }; // Else places are not in real pixels.
         let process = Command::new(program).env(Test::RUN, std::process::id().to_string())
             .args(["--area", &area.map(|side| side.to_string()).join(","), "--edge", &edge.to_string(), "--scene", &scene.to_string()])
             .arg("--settings").arg(folder.join("settings.json"))
@@ -330,6 +342,31 @@ impl Drop for Driver {
     fn drop(&mut self) {
         let _ = self.process.kill();
         let _ = self.process.wait();
+        Places::forget_pretended(&self.folder);
         let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// Starts the window that installs or removes the dock, for a test's folder, and presses these keys in it.
+pub fn use_installer(program: &Path, more: &[&str], folder: &Path, area: [i32; 4], keys: &[u16]) -> Child {
+    let process = Command::new(program).args(more).arg("--places").arg(folder).args(["--area", &area.map(|side| side.to_string()).join(",")]).spawn().unwrap();
+    let window = installer_of(process.id());
+    for key in keys {
+        // Posted like real keys: during a sent message, Windows refuses some of what installing needs.
+        unsafe { PostMessageW(window, WM_KEYDOWN, WPARAM(*key as usize), LPARAM(0)) }.unwrap();
+    }
+    process
+}
+
+/// The window that installs or removes, as soon as it listens.
+pub fn installer_of(process: u32) -> HWND {
+    let start = Instant::now();
+    loop {
+        let window = window_of(process, "Dockcraft installer");
+        if !window.is_invalid() && ["Install Dockcraft", "Remove Dockcraft"].contains(&crate::windows_list::Window(window.0 as isize).title().as_str()) {
+            return window;
+        }
+        assert!(start.elapsed() < Duration::from_secs(8), "the installer does not show");
+        sleep(Duration::from_millis(15));
     }
 }

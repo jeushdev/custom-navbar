@@ -666,3 +666,86 @@ fn welcomes_someone_new() {
     dock.customize(FIRST + 1);
     assert_eq!(dock.settings().scene, dockcraft::scene::SceneKind::Grass);
 }
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn starts_with_windows_reads_claude_and_goes_away_again() {
+    use dockcraft::install::Places;
+    use dockcraft::testing::{installer_of, use_installer};
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let folder = Driver::new_folder("installed");
+    let places = Places::pretended(&folder);
+    std::fs::create_dir(folder.join("claude")).unwrap();
+    std::fs::write(folder.join("settings.json"), "{}").unwrap();
+    unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) }.unwrap(); // For the shortcut.
+    places.install(&std::fs::read(env!("CARGO_BIN_EXE_dockcraft")).unwrap()).unwrap();
+    let mut dock = Driver::start_in(folder.clone(), &places.program(), Driver::usual_area(), 0, 0);
+
+    let (x, y) = dock.part(0);
+    dock.ask(Test::SET_MENU_CHOICE, 28);
+    dock.send(WM_RBUTTONUP, x, y);
+    assert!(dock.sees("Dockcraft Customize"));
+    const FIRST: usize = 9; // After seven pages and two buttons.
+    dock.customize(4);
+    dock.customize(FIRST + 3);
+    assert!(places.starts_with_windows());
+    dock.customize(FIRST + 3);
+    assert!(!places.starts_with_windows());
+    dock.customize(FIRST + 3);
+    dock.customize(5);
+    dock.customize(FIRST + 6);
+    assert!(places.claude().unwrap().is_on());
+
+    // Enter alone removes nothing. Then with the settings: the switch, and on to the button.
+    let keys = [VK_RETURN, VK_TAB, VK_SPACE, VK_TAB, VK_TAB, VK_RETURN];
+    let mut remover = use_installer(&places.program(), &["--uninstall"], &folder, dock.area, &[]);
+    let window = installer_of(remover.id());
+    unsafe { SendMessageW(window, WM_KEYDOWN, WPARAM(keys[0].0 as usize), LPARAM(0)) };
+    assert!(places.program().exists());
+    for key in &keys[1..] {
+        unsafe { SendMessageW(window, WM_KEYDOWN, WPARAM(key.0 as usize), LPARAM(0)) };
+    }
+    assert!(!places.folder.exists() && !folder.join("settings.json").exists() && !places.starts_with_windows() && !places.claude().unwrap().is_on());
+    assert!(dock.process.try_wait().unwrap().is_some(), "the dock has closed by itself");
+    unsafe { SendMessageW(window, WM_KEYDOWN, WPARAM(VK_ESCAPE.0 as usize), LPARAM(0)) };
+    remover.wait().unwrap();
+    for file in std::fs::read_dir(std::env::temp_dir()).unwrap().flatten() {
+        if file.file_name().to_string_lossy().starts_with(&format!("dockcraft-old-{}-", remover.id())) {
+            std::fs::remove_file(file.path()).unwrap(); // Windows would clean it up much later.
+        }
+    }
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn installs_with_one_click() {
+    use dockcraft::install::Places;
+    use dockcraft::install_window::{self, Job};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    let folder = Driver::new_folder("install-window");
+    let places = Places::pretended(&folder);
+    let [left, top, right, bottom] = Driver::usual_area();
+    let window = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            use windows::Win32::UI::HiDpi::*;
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }; // As the installer does, or Windows moves the clicks.
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.unwrap();
+            install_window::run(Job::Install(b"not a real program"), places, RECT { left, top, right, bottom }, 1.25, true).unwrap();
+        })
+    };
+    let shown = dockcraft::testing::installer_of(std::process::id());
+    let at = |x: f32, y: f32| LPARAM(((y * 1.25) as isize) << 16 | (x * 1.25) as isize);
+    unsafe { SendMessageW(shown, WM_LBUTTONUP, WPARAM(0), at(100.0, 80.0)) }; // The text does nothing.
+    assert!(!places.program().exists());
+    unsafe { PostMessageW(shown, WM_LBUTTONUP, WPARAM(0), at(350.0, 195.0)) }.unwrap();
+    let start = std::time::Instant::now();
+    while !window.is_finished() {
+        assert!(start.elapsed() < Duration::from_secs(8), "the installer does not close");
+        sleep(Duration::from_millis(15));
+    }
+    window.join().unwrap();
+    assert_eq!(std::fs::read(places.program()).unwrap(), b"not a real program");
+    Places::forget_pretended(&folder);
+    std::fs::remove_dir_all(folder).unwrap();
+}

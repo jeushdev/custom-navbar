@@ -70,7 +70,11 @@ fn choice(name: &'static str, face: Face, is_chosen: bool, change: Change) -> Ch
     Choice { name, face, is_chosen, action: Action::Change(change) }
 }
 
-pub fn pages(settings: &Settings) -> Vec<Page> {
+/// What only an installed dock can do. None if it can't.
+#[derive(Clone, Copy, Default)]
+pub struct Extras { pub starts_with_windows: Option<bool>, pub reads_claude: Option<bool> }
+
+pub fn pages(settings: &Settings, extras: Extras) -> Vec<Page> {
     let (look, edge) = (&settings.look, settings.edge);
     let sides = [("Bottom", DockEdge::Bottom), ("Top", DockEdge::Top), ("Left", DockEdge::Left), ("Right", DockEdge::Right)];
     let scenes = [("Snow", Some(SceneKind::Snow)), ("Grass", Some(SceneKind::Grass)), ("Cherry blossom", Some(SceneKind::CherryBlossom)), ("None", None)];
@@ -93,7 +97,9 @@ pub fn pages(settings: &Settings) -> Vec<Page> {
         pieces.push(show("Network and battery", "Opens the quick settings", Piece::Status));
         pieces.push(show("Clock", "Opens notifications and the calendar", Piece::Clock));
     }
-    vec![
+    let start = extras.starts_with_windows.map(|is_on| Row::Switch { name: "Start with Windows".into(), about: "Opens the dock when you sign in", is_on, action: Action::StartWithWindows(!is_on) });
+    let claude = extras.reads_claude.map(|is_on| Row::Switch { name: "Read the usage of Claude Code".into(), about: "Adds the dock to its status line. What you have there stays", is_on, action: Action::ReadClaude(!is_on) });
+    let mut all = vec![
         Page { name: "Place and size", symbol: "\u{E7F4}", rows: vec![
             Row::Choice { name: "Side of the screen", options: sides.map(|(name, side)| choice(name, Face::Screen(side, look.along), side == edge, Change::Edge(side))).into() },
             Row::Choice { name: "Where along it", options: Along::ALL.map(|along| choice(along.name(edge), Face::Words, along == look.along, Change::Along(along))).into() },
@@ -123,17 +129,23 @@ pub fn pages(settings: &Settings) -> Vec<Page> {
             Row::Choice { name: "On the desktop. Drag one anywhere, right-click it for more", options: widgets::choices().into_iter().map(|(kind, is_chosen)| Choice { name: kind.name(), face: Face::Words, is_chosen, action: Action::Widget(kind) }).collect() },
             Row::Switch { name: "Widgets may move".into(), about: "They keep still behind apps in any case", is_on: widgets::may_move(), action: Action::MoveWidgets },
         ] },
-    ]
+    ];
+    for (name, row) in [("Keys and taskbar", start), ("Status bar", claude)] {
+        if let Some(page) = all.iter_mut().find(|page| page.name == name) {
+            page.rows.extend(row);
+        }
+    }
+    all
 }
 
 /// The pages for someone new, with the apps that were found.
-pub fn setup_pages(settings: &Settings, found: &[FoundApp]) -> Vec<Page> {
+pub fn setup_pages(settings: &Settings, extras: Extras, found: &[FoundApp]) -> Vec<Page> {
     let rows = found.iter().map(|app| {
         let is_on = settings.pinned.iter().any(|key| key.to_lowercase() == app.key.to_lowercase());
         Row::Switch { name: app.name.clone().into(), about: app.about, is_on, action: Action::Pin(app.key.clone(), !is_on) }
     }).collect();
     let mut all = vec![Page { name: "Your apps", symbol: "\u{E71D}", rows }];
-    all.extend(pages(settings).into_iter().filter(|page| page.name != "Colors")); // The setup stays short.
+    all.extend(pages(settings, extras).into_iter().filter(|page| page.name != "Colors")); // The setup stays short.
     all
 }
 
@@ -529,8 +541,9 @@ mod tests {
     #[test]
     fn every_page_fits_and_shows_one_choice_per_row() {
         let app = |i: i32| FoundApp { key: i.to_string(), name: i.to_string(), about: "" };
-        let setup = setup_pages(&Settings::default(), &(0..6).map(app).collect::<Vec<_>>());
-        for (page, most) in pages(&Settings::default()).into_iter().map(|page| (page, HEIGHT)).chain(setup.into_iter().map(|page| (page, HEIGHT - 50.0))) {
+        let extras = Extras { starts_with_windows: Some(false), reads_claude: Some(true) };
+        let setup = setup_pages(&Settings::default(), extras, &(0..6).map(app).collect::<Vec<_>>());
+        for (page, most) in pages(&Settings::default(), extras).into_iter().map(|page| (page, HEIGHT)).chain(setup.into_iter().map(|page| (page, HEIGHT - 50.0))) {
             let mut y = HEADER + 8.0;
             for row in &page.rows {
                 y += match row {

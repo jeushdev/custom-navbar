@@ -21,8 +21,6 @@ Easy to change later. Newest last.
 - Apps from the Microsoft Store that are pinned to the Windows taskbar have no shortcut to read, so they aren't found.
 - The web search asks the default browser, which uses the person's own search engine. For browsers without a known way to
   ask, it opens Google.
-- Still missing for other people: connecting Claude Code's status line and starting with Windows. Both need the place where
-  the installer puts the program.
 - The status bar is on by default. While it is on, the dock leaves out Claude usage, network, battery and time.
 - Windows has no official way for programs to switch battery saver, do not disturb or night light. Those open the page in
   Settings.
@@ -40,6 +38,32 @@ Easy to change later. Newest last.
   `widgets.unreadable.json`.
 - "Show desktop" (Windows+D) hides all usual windows. The widgets notice it and come back, but that is not tested, since a
   test would hide the person's own windows.
+- The installer puts the dock in `%LOCALAPPDATA%\Programs\Dockcraft`, for one person and without administrator rights. It
+  adds a Start menu entry and one under Apps in Settings, then starts the dock. Installing again updates it and keeps the
+  choices.
+- "Start with Windows" and "Read the usage of Claude Code" are off until the person turns them on, in the setup or later in
+  Customize. They only show in the installed dock, and the second one only if the person has Claude Code.
+- Reading the usage puts the dock in the `statusLine` of Claude Code's settings. A status line that was there before still
+  runs and shows as it did, and comes back when the switch or the dock goes away. If the settings can't be read, they stay
+  as they are.
+- Removing the dock keeps the person's settings unless they ask to delete them. The program can't delete itself while it
+  runs, so it goes to the folder for temporary files.
+- The finished installer file has not been run yet, not even in a test folder. `installer/tests/whole.rs` does that.
+
+# Signing the installer
+
+It is not signed. Windows then shows an "unknown publisher" warning for a file from the internet, and each new version
+starts without a reputation. As of December 2026, from Microsoft's pages:
+
+- Azure Artifact Signing costs $9.99 a month. People can only use it from the United States or Canada, organizations also
+  from the EU, the UK, Australia, New Zealand, Japan, South Korea, Singapore, Switzerland, Norway and Israel. It needs an
+  Azure account and a check of the person's ID.
+- Certificates from other companies work too. The expensive EV ones no longer skip the warning.
+- A signed file shows who made it, but can still get the warning until enough people have installed it. That takes weeks.
+- Apps in the Microsoft Store are signed by Microsoft and never show the warning. The dock would have to be packaged for it.
+
+Pages: https://learn.microsoft.com/en-us/azure/artifact-signing/faq and
+https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation
 
 # Building on this
 
@@ -65,3 +89,7 @@ the dock's own tests run there too. `measure widgets` in `trial` tells what they
 an example of a larger part with its own window for the mouse and keyboard. `testing.rs` starts a dock with a pretended
 mouse, so tests never touch real apps: `cargo test --test behaviour -- --ignored`. Several copies of the tests can run at
 once, each with files and sample windows of its own.
+
+`installer/build.ps1` builds `installer/out/Dockcraft-Setup-<version>.exe` with nothing but Rust. `pack.rs` in there gives both
+programs their icon and version, since the Rust setup here has no tool for it. `install.rs` does the work, `install_window.rs`
+asks, `claude_code.rs` changes Claude Code's settings. Tests use `Places::pretended`: a folder and a registry key of their own.
