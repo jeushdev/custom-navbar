@@ -1,0 +1,173 @@
+<Window x:Class="CustomDock.DockWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Custom Dock" WindowStyle="None" ResizeMode="NoResize"
+        Background="Transparent"
+        ShowInTaskbar="False" ShowActivated="False" Topmost="True" UseLayoutRounding="True"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="12" Foreground="#F2F2F5">
+  <Window.Resources>
+    <ResourceDictionary>
+    <ResourceDictionary.MergedDictionaries>
+      <ResourceDictionary Source="Styles.xaml" />
+    </ResourceDictionary.MergedDictionaries>
+    <Style x:Key="App" TargetType="Button">
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Width" Value="36" />
+      <Setter Property="Height" Value="38" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid Background="Transparent">
+              <ContentPresenter x:Name="Body" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                <ContentPresenter.RenderTransform>
+                  <TransformGroup>
+                    <ScaleTransform x:Name="Grow" />
+                    <TranslateTransform x:Name="Lift" />
+                  </TransformGroup>
+                </ContentPresenter.RenderTransform>
+              </ContentPresenter>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <EventTrigger RoutedEvent="MouseEnter">
+                <BeginStoryboard>
+                  <Storyboard Duration="0:0:0.15">
+                    <DoubleAnimation Storyboard.TargetName="Grow" Storyboard.TargetProperty="ScaleX" To="1.12" />
+                    <DoubleAnimation Storyboard.TargetName="Grow" Storyboard.TargetProperty="ScaleY" To="1.12" />
+                    <DoubleAnimation Storyboard.TargetName="Lift" Storyboard.TargetProperty="Y" To="-3" />
+                  </Storyboard>
+                </BeginStoryboard>
+              </EventTrigger>
+              <EventTrigger RoutedEvent="MouseLeave">
+                <BeginStoryboard>
+                  <Storyboard Duration="0:0:0.15">
+                    <DoubleAnimation Storyboard.TargetName="Grow" Storyboard.TargetProperty="ScaleX" To="1" />
+                    <DoubleAnimation Storyboard.TargetName="Grow" Storyboard.TargetProperty="ScaleY" To="1" />
+                    <DoubleAnimation Storyboard.TargetName="Lift" Storyboard.TargetProperty="Y" To="0" />
+                  </Storyboard>
+                </BeginStoryboard>
+              </EventTrigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Body" Property="Opacity" Value="0.7" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Line" TargetType="Rectangle">
+      <Setter Property="Width" Value="1.5" />
+      <Setter Property="Height" Value="22" />
+      <Setter Property="Fill" Value="#33FFFFFF" />
+      <Setter Property="Margin" Value="8,0" />
+    </Style>
+    </ResourceDictionary>
+  </Window.Resources>
+
+  <Canvas>
+    <Border x:Name="Dock" CornerRadius="14"
+            Background="#01000000" BorderBrush="#5CFFFFFF" BorderThickness="1.5"
+            SizeChanged="OnDockSizeChanged" MouseRightButtonUp="OnDockRightClick">
+      <StackPanel x:Name="Row" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+        <Button Style="{StaticResource App}" Click="OnStart" ToolTip="Start" AutomationProperties.Name="Start">
+          <Viewbox Width="21" Height="21">
+            <Canvas Width="482" Height="482">
+              <Path Fill="#35bdf5" Data="M30 0h200v230H0V30A30 30 0 0 1 30 0z" />
+              <Path Fill="#0a99e2" Data="M252 0h200a30 30 0 0 1 30 30v200H252z" />
+              <Path Fill="#148ee0" Data="M0 252h230v230H30a30 30 0 0 1-30-30z" />
+              <Path Fill="#0680d8" Data="M252 252h230v200a30 30 0 0 1-30 30H252z" />
+            </Canvas>
+          </Viewbox>
+        </Button>
+        <Button Style="{StaticResource Glyph}" FontSize="15" Content="&#xE721;" Click="OnSearch" VerticalAlignment="Center" HorizontalAlignment="Center"
+                ToolTip="Search" AutomationProperties.Name="Search" />
+        <ItemsControl x:Name="AppList" Focusable="False">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><StackPanel Orientation="{Binding Orientation, ElementName=Row}" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Button Style="{StaticResource App}" Click="OnAppClick" MouseRightButtonUp="OnAppRightClick"
+                      ToolTip="{Binding Name}" AutomationProperties.Name="{Binding Name}">
+                <Grid Width="26" Height="35">
+                  <TextBlock x:Name="Letter" Text="{Binding Letter}" FontSize="18" FontWeight="SemiBold" Foreground="#F2F2F5"
+                             Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <Image Source="{Binding Icon}" Width="24" Height="24" RenderOptions.BitmapScalingMode="HighQuality" />
+                  <Border x:Name="Dot" Width="4" Height="3" CornerRadius="1.5" Background="#F2F2F5"
+                          VerticalAlignment="Bottom" Visibility="Hidden" />
+                </Grid>
+              </Button>
+              <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
+                  <Setter TargetName="Letter" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsOpen}" Value="True">
+                  <Setter TargetName="Dot" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                  <Setter TargetName="Dot" Property="Width" Value="12" />
+                </DataTrigger>
+              </DataTemplate.Triggers>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <Rectangle x:Name="FirstLine" Style="{StaticResource Line}" />
+
+        <StackPanel x:Name="Music" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,10,0" VerticalAlignment="Center">
+          <TextBlock x:Name="MusicGlyph" Text="&#xE8D6;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="4,0,8,0" />
+          <TextBlock x:Name="Track" MaxWidth="150" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,4,0" />
+          <Button Style="{StaticResource Glyph}" Content="&#xE892;" Click="OnPrevious" ToolTip="Previous" AutomationProperties.Name="Previous track" />
+          <Button x:Name="PlayPause" Style="{StaticResource Glyph}" Content="&#xE768;" Click="OnPlayPause" ToolTip="Play or pause" AutomationProperties.Name="Play or pause" />
+          <Button Style="{StaticResource Glyph}" Content="&#xE893;" Click="OnNext" ToolTip="Next" AutomationProperties.Name="Next track" />
+        </StackPanel>
+
+        <StackPanel x:Name="Usage" Width="92" VerticalAlignment="Center" Margin="4,0" Background="Transparent">
+          <TextBlock x:Name="UsageTitle" Text="Claude" FontSize="10" HorizontalAlignment="Center" Visibility="Collapsed" />
+          <TextBlock x:Name="UsageText" Text="Claude" />
+          <Border Height="5" CornerRadius="2.5" Background="#33FFFFFF" Margin="0,3,0,0">
+            <Border x:Name="UsageBar" Width="0" CornerRadius="2.5" HorizontalAlignment="Left" Background="#6CC24A" />
+          </Border>
+        </StackPanel>
+
+        <Rectangle x:Name="SecondLine" Style="{StaticResource Line}" />
+
+        <Button x:Name="TrayButton" Style="{StaticResource Glyph}" FontSize="12" Content="&#xE70E;" Click="OnTray" VerticalAlignment="Center" HorizontalAlignment="Center"
+                ToolTip="Background apps" AutomationProperties.Name="Background apps" />
+        <Popup x:Name="TrayPopup" PlacementTarget="{Binding ElementName=TrayButton}" AllowsTransparency="True">
+          <Border CornerRadius="12" Background="#F0262624" BorderBrush="#5CFFFFFF" BorderThickness="1" Padding="8">
+            <ItemsControl x:Name="TrayList" MaxWidth="200" Focusable="False">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Style="{StaticResource Flat}" Padding="9" ToolTip="{Binding Tip}" AutomationProperties.Name="{Binding Tip}"
+                          PreviewMouseLeftButtonDown="OnTrayLeftDown" MouseRightButtonUp="OnTrayRightClick">
+                    <Image Source="{Binding Image}" Width="18" Height="18" RenderOptions.BitmapScalingMode="HighQuality" />
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Border>
+        </Popup>
+
+        <Button x:Name="Status" Style="{StaticResource Flat}" Click="OnQuickSettings" VerticalAlignment="Center" HorizontalAlignment="Center" AutomationProperties.Name="Quick settings">
+          <StackPanel x:Name="StatusRow" Orientation="Horizontal">
+            <TextBlock x:Name="NetworkGlyph" HorizontalAlignment="Center" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" VerticalAlignment="Center" />
+            <StackPanel x:Name="BatteryPart" Orientation="Horizontal" Margin="10,0,0,0">
+              <TextBlock x:Name="BatteryGlyph" HorizontalAlignment="Center" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="18" VerticalAlignment="Center" Margin="0,0,5,0" />
+              <TextBlock x:Name="BatteryText" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </StackPanel>
+          </StackPanel>
+        </Button>
+        <Button Style="{StaticResource Flat}" x:Name="Clock" Click="OnNotifications" VerticalAlignment="Center" HorizontalAlignment="Center"
+                AutomationProperties.Name="Notifications and calendar">
+          <StackPanel>
+            <TextBlock x:Name="Time" />
+            <TextBlock x:Name="Date" />
+          </StackPanel>
+        </Button>
+      </StackPanel>
+    </Border>
+  </Canvas>
+</Window>

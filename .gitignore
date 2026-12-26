@@ -1,0 +1,15 @@
+# Build output
+bin/
+obj/
+.vs/
+*.user
+
+# Not part of the dock
+smooth-*/
+.claude/
+
+# Pictures stay out unless listed here, because they can show private windows and files
+screenshots/*
+!screenshots/cherry-blossom-options.png
+!screenshots/scenes-on-each-edge.png
+!screenshots/scenery-grows.gif
