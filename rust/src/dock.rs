@@ -8,6 +8,7 @@ use crate::keys::{self, Allowed, Messages};
 use crate::layout::{is_upright, Part, GAP_TO_EDGE};
 use crate::look::Change;
 use crate::lookup::Pretend;
+use crate::newcomer::{self, FoundApp};
 use crate::menu::{self, Entry};
 use crate::motion::Motion;
 use crate::panel::{self, Panel, Wish};
@@ -27,6 +28,7 @@ use crate::watch::{self, clock, Ask, Watch};
 use crate::windows_list::{is_covered, Window};
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, OnceLock};
@@ -57,6 +59,7 @@ const SWITCH_FINISH: u32 = WM_APP + 9;
 
 const SCENE_TIMER: usize = 1;
 const LOOK_TIMER: usize = 2;
+const NEWCOMER_READY: u32 = WM_APP + 10;
 const TIP_TIMER: usize = 3;
 const PANEL_SCENE_TIMER: usize = 4;
 const REVEAL_TIMER: usize = 5;
@@ -141,6 +144,8 @@ pub struct Dock {
     panel: Panel,
     switcher: Switcher,
     customize: Customize,
+    looking: Option<Receiver<Vec<FoundApp>>>, // For what someone new could want on the dock.
+    found_apps: Vec<FoundApp>,
     taskbar: Taskbar,
     looks: u32,
     had_focus: bool, // The panel or the list of tray icons, so losing it closes them.
@@ -157,7 +162,7 @@ const TRAY_ICON: f32 = 18.0;
 const TRAY_PADDING: f32 = 9.0;
 const TRAY_COLUMNS: usize = 5;
 
-pub struct Options { pub settings: Settings, pub settings_file: PathBuf, pub test_area: Option<Area> }
+pub struct Options { pub settings: Settings, pub settings_file: PathBuf, pub test_area: Option<Area>, pub is_new: bool }
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
 thread_local!(static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) });
@@ -259,7 +264,7 @@ struct Menu { place: RECT, edge: DockEdge, owner: HWND, entries: Vec<Entry<Actio
 
 impl Dock {
     unsafe fn open(options: Options) -> Result<Dock> {
-        let Options { settings, settings_file, test_area } = options;
+        let Options { settings, settings_file, test_area, is_new } = options;
         let area = test_area.unwrap_or_else(free_area);
         let scale = scale_at(area);
 
@@ -307,6 +312,7 @@ impl Dock {
         }
         Ok(Dock {
             taskbar: Taskbar::new(&settings_file, test_area.is_some()), looks: 0, had_focus: false,
+            looking: is_new.then(|| newcomer::look(tell, NEWCOMER_READY, test_area.is_some())), found_apps: vec![],
             panel, switcher, customize, keys_allowed, screen_scale: scale,
             hovered: None, tip, tray, tray_list, tray_icons: vec![],
             test: test_area.map(|_| Test::new(settings_file.with_extension("log"))),
@@ -697,7 +703,7 @@ impl Dock {
         self.switcher.go(by, front, |windows| {
             windows.iter().filter_map(|window| {
                 let title = window.title();
-                if title.is_empty() || (is_test && !title.starts_with(Test::SAMPLE)) {
+                if title.is_empty() || (is_test && !Test::is_sample(*window)) {
                     return None;
                 }
                 let known = apps.iter().find(|app| app.windows.iter().any(|open| open.window == *window));
@@ -1128,7 +1134,7 @@ impl Dock {
             }
             Action::HideTaskbar(true) => self.taskbar.hide(&mut self.settings),
             Action::HideTaskbar(false) => self.taskbar.show(&mut self.settings, false),
-            Action::Customize => self.open_customize()?,
+            Action::Customize => self.open_customize(false)?,
             Action::Change(change) => self.change_look(change)?,
             Action::Start => self.toggle_panel()?,
             Action::PinInStart(pins) => self.set_start_pins(pins)?,
@@ -1153,15 +1159,29 @@ impl Dock {
             self.dismiss_panel(false);
         }
         if self.customize.is_open {
-            self.customize.refresh(customize::pages(&self.settings))?;
+            self.customize.refresh(self.customize_pages(self.customize.is_setup))?;
         }
         Ok(())
     }
 
     // The Customize window.
 
-    fn open_customize(&mut self) -> Result<()> {
-        self.customize.open(customize::pages(&self.settings), rect(self.area), self.screen_scale)?;
+    /// Starts with the apps that someone new already has, and lets them choose the rest.
+    fn welcome(&mut self) -> Result<()> {
+        let Some(found) = self.looking.take().and_then(|looking| looking.try_recv().ok()) else { return Ok(()) };
+        self.settings.pinned = found.iter().map(|app| app.key.clone()).collect();
+        self.found_apps = found;
+        self.save(); // From now on, they aren't new.
+        self.watch.ask(Ask::Pinned(self.settings.pinned.clone()));
+        self.open_customize(true)
+    }
+
+    fn customize_pages(&self, is_setup: bool) -> Vec<customize::Page> {
+        if is_setup { customize::setup_pages(&self.settings, &self.found_apps) } else { customize::pages(&self.settings) }
+    }
+
+    fn open_customize(&mut self, is_setup: bool) -> Result<()> {
+        self.customize.open(self.customize_pages(is_setup), is_setup, rect(self.area), self.screen_scale)?;
         if self.test.is_none() {
             input::take_focus(self.customize.window);
         }
@@ -1307,6 +1327,7 @@ impl Dock {
             }
             WM_TIMER if w.0 == ALT_TIMER => if self.test.is_none() && !switcher::is_alt_down() { self.switch_finish(true) } else { Ok(()) },
             PANEL_NEWS => self.read_panel_news(),
+            NEWCOMER_READY => self.welcome(),
             WM_TIMER if w.0 == PANEL_SCENE_TIMER => self.panel.scenery.step(),
             TRAY_CHANGED => if self.tray_list.is_open { self.show_tray_list() } else { Ok(()) },
             WM_TIMER if w.0 == TIP_TIMER => self.show_tip(),

@@ -33,7 +33,7 @@ impl Entry {
     }
 
     pub fn web(text: &str) -> Self {
-        Entry { name: format!("Search the web for “{text}”"), detail: "Opens in Brave".into(), target: Target::Web(text.into()) }
+        Entry { name: format!("Search the web for “{text}”"), detail: "Opens in your browser".into(), target: Target::Web(text.into()) }
     }
 
     /// Shown for things without an icon.
@@ -68,13 +68,26 @@ pub fn show_in_folder(path: &str) {
     let _ = Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
 }
 
+/// Uses the search engine that the person chose in their browser, if there is a known way to ask for it.
 fn search_web(text: &str) {
-    // After a question mark, Brave searches with the person's own search engine. A quote would end the text early.
-    let asked = HSTRING::from(format!("\"? {}\"", text.replace('"', "\\\"")));
     const FAILED: isize = 32;
-    let answer = unsafe { ShellExecuteW(None, h!("open"), h!("brave.exe"), &asked, None, SW_SHOWNORMAL) };
-    if answer.0 as isize <= FAILED {
-        open(&format!("https://search.brave.com/search?q={}", escaped(text))); // Brave is not installed.
+    let asked = apps::default_browser().and_then(|browser| Some((question(&browser, text)?, browser)));
+    let is_open = asked.is_some_and(|(question, browser)| {
+        unsafe { ShellExecuteW(None, h!("open"), &HSTRING::from(browser), &HSTRING::from(question), None, SW_SHOWNORMAL) }.0 as isize > FAILED
+    });
+    if !is_open {
+        open(&format!("https://www.google.com/search?q={}", escaped(text)));
+    }
+}
+
+/// What to start this browser with. A quote or a backslash at the end would end the text early or add to it.
+fn question(browser: &str, text: &str) -> Option<String> {
+    let text = text.replace('"', "\\\"");
+    let text = text.trim_end_matches('\\');
+    match Path::new(browser).file_stem()?.to_str()?.to_lowercase().as_str() {
+        "brave" | "chrome" | "chromium" | "msedge" | "vivaldi" => Some(format!("\"? {text}\"")),
+        "firefox" => Some(format!("-search \"{text}\"")),
+        _ => None,
     }
 }
 
@@ -140,6 +153,13 @@ mod tests {
         let found = find(&apps, "print");
         assert!(found.pages_first && found.pages[0].name == "Printers & scanners");
         assert_eq!(names(&find(&apps, "wallpaper").pages), ["Background"]);
+    }
+
+    #[test]
+    fn asks_browsers_in_their_own_way() {
+        assert_eq!(question(r"C:\Apps\Brave.exe", r#"a "b" c\"#).unwrap(), r#""? a \"b\" c""#);
+        assert_eq!(question(r"C:\Apps\firefox.exe", "cats").unwrap(), r#"-search "cats""#);
+        assert_eq!(question(r"C:\Apps\other.exe", "cats"), None);
     }
 
     #[test]

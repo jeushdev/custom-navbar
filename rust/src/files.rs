@@ -39,7 +39,7 @@ pub fn recent(count: usize) -> Vec<RecentFile> {
     found
 }
 
-fn target_of(link: &Path) -> Result<String> {
+pub fn target_of(link: &Path) -> Result<String> {
     unsafe {
         let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_ALL)?;
         shortcut.cast::<IPersistFile>()?.Load(&HSTRING::from(link), STGM_READ)?;

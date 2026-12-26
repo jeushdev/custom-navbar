@@ -1,9 +1,12 @@
 //! What the person chose, in the same file and format as the C# dock, so that either one can take over from the other.
-use crate::look::Look;
+use crate::look::{Look, Piece};
 use crate::scene::{DockEdge, SceneKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
+
+/// Every Windows has it.
+pub const EXPLORER: &str = "Microsoft.Windows.Explorer";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -18,9 +21,9 @@ pub struct Settings {
     pub hide_taskbar: bool,
     /// The taskbar's own auto-hide setting, kept only while the dock is hiding it.
     pub taskbar_state_before: Option<i32>,
-    /// Settings that only the other dock knows.
     #[serde(deserialize_with = "look_or_original")]
     pub look: Look,
+    /// Settings that only the other dock knows.
     #[serde(flatten)]
     others: Map<String, Value>,
 }
@@ -30,7 +33,7 @@ impl Default for Settings {
         Settings {
             edge: DockEdge::Bottom,
             scene: SceneKind::Snow,
-            pinned: ["Microsoft.Windows.Explorer", "Brave", "Claude_pzs8sxrjxfjjc!Claude"].map(String::from).to_vec(),
+            pinned: vec![EXPLORER.into()],
             start_pinned: None,
             windows_key_opens_panel: true,
             alt_tab_opens_switcher: true,
@@ -52,6 +55,12 @@ pub fn folder() -> PathBuf {
 }
 
 impl Settings {
+    /// Takes no keys from Windows until the person asks for it.
+    pub fn for_new_person(uses_claude: bool) -> Self {
+        let hidden = if uses_claude { vec![] } else { vec![Piece::Usage] };
+        Settings { windows_key_opens_panel: false, alt_tab_opens_switcher: false, look: Look { hidden, ..Look::default() }, ..Settings::default() }
+    }
+
     /// The person's settings, or the usual ones if there is no readable file.
     pub fn load(file: &Path) -> Self {
         std::fs::read(file).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
