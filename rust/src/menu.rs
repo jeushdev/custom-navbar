@@ -8,6 +8,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Entry<T> {
     Line,
     Do { text: String, checked: bool, action: T },
+    /// Opens more entries beside it.
+    More(String, Vec<Entry<T>>),
 }
 
 impl<T> Entry<T> {
@@ -37,16 +39,8 @@ pub fn allow_dark() {
 /// meanwhile, so nothing of the dock may be borrowed.
 pub fn choose<T>(owner: HWND, place: RECT, edge: DockEdge, entries: Vec<Entry<T>>) -> Option<T> {
     unsafe {
-        let menu = CreatePopupMenu().ok()?;
-        for (i, entry) in entries.iter().enumerate() {
-            let _ = match entry {
-                Entry::Line => AppendMenuW(menu, MF_SEPARATOR, 0, None),
-                Entry::Do { text, checked, .. } => {
-                    let flags = MF_STRING | if *checked { MF_CHECKED } else { MF_UNCHECKED };
-                    AppendMenuW(menu, flags, i + 1, &HSTRING::from(text.replace('&', "&&"))) // Else it underlines a letter.
-                }
-            };
-        }
+        let mut actions = vec![];
+        let menu = fill(entries, &mut actions)?;
         let _ = SetForegroundWindow(owner); // Without focus, the menu would not notice a click elsewhere.
         let (x, y, align) = match edge {
             DockEdge::Bottom => (place.left, place.top, TPM_LEFTALIGN | TPM_BOTTOMALIGN),
@@ -56,9 +50,26 @@ pub fn choose<T>(owner: HWND, place: RECT, edge: DockEdge, entries: Vec<Entry<T>
         };
         let chosen = TrackPopupMenuEx(menu, (align | TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON).0, x, y, owner, None).0 as usize;
         let _ = DestroyMenu(menu);
-        match entries.into_iter().nth(chosen.checked_sub(1)?)? {
-            Entry::Do { action, .. } => Some(action),
-            Entry::Line => None,
-        }
+        actions.into_iter().nth(chosen.checked_sub(1)?)
     }
+}
+
+/// Makes Windows' menu, with the entries numbered from 1 in the order of the actions.
+unsafe fn fill<T>(entries: Vec<Entry<T>>, actions: &mut Vec<T>) -> Option<HMENU> {
+    let menu = CreatePopupMenu().ok()?;
+    let shown = |text: String| HSTRING::from(text.replace('&', "&&")); // Else it underlines a letter.
+    for entry in entries {
+        let _ = match entry {
+            Entry::Line => AppendMenuW(menu, MF_SEPARATOR, 0, None),
+            Entry::Do { text, checked, action } => {
+                actions.push(action);
+                AppendMenuW(menu, MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED }, actions.len(), &shown(text))
+            }
+            Entry::More(text, entries) => {
+                let Some(more) = fill(entries, actions) else { continue };
+                AppendMenuW(menu, MF_POPUP, more.0 as usize, &shown(text)) // Closing the menu closes this one too.
+            }
+        };
+    }
+    Some(menu)
 }

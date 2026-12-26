@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod canvas;
 pub mod customize;
 pub mod dock;
 pub mod files;
