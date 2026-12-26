@@ -12,10 +12,10 @@ use serde_json::Value;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
-use windows::core::{Result, HSTRING};
+use windows::core::{w, Error, Result, HSTRING, PCWSTR};
 use windows::Foundation::Uri;
-use windows::Web::Http::HttpClient;
-use windows::Win32::Foundation::FILETIME;
+use windows::Win32::Foundation::{E_FAIL, FILETIME};
+use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
@@ -149,14 +149,47 @@ fn memory() -> f64 {
     memory.dwMemoryLoad as f64 / 100.0
 }
 
-fn get(address: &str) -> Result<Value> {
-    let text = HttpClient::new()?.GetStringAsync(&Uri::CreateUri(&HSTRING::from(address))?)?.get()?;
-    Ok(serde_json::from_str(&text.to_string()).unwrap_or_default())
+/// A connection of WinHTTP, or a part of one.
+struct Handle(*mut std::ffi::c_void);
+
+impl Handle {
+    fn new(handle: *mut std::ffi::c_void) -> Result<Self> {
+        if handle.is_null() { Err(Error::from_win32()) } else { Ok(Handle(handle)) }
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        let _ = unsafe { WinHttpCloseHandle(self.0) };
+    }
+}
+
+/// Windows' other web client, HttpClient, refuses the certificate of Open-Meteo, although it is valid.
+fn get(server: &str, path: &str) -> Result<Value> {
+    const LONGEST_WAIT: i32 = 15_000;
+    unsafe {
+        let session = Handle::new(WinHttpOpen(w!("Dockcraft"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
+        WinHttpSetTimeouts(session.0, LONGEST_WAIT, LONGEST_WAIT, LONGEST_WAIT, LONGEST_WAIT)?;
+        let connection = Handle::new(WinHttpConnect(session.0, &HSTRING::from(server), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
+        let request = Handle::new(WinHttpOpenRequest(connection.0, w!("GET"), &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
+        WinHttpReceiveResponse(request.0, std::ptr::null_mut())?;
+        let (mut status, mut size) = (0u32, size_of::<u32>() as u32);
+        WinHttpQueryHeaders(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut status as *mut _ as _), &mut size, std::ptr::null_mut())?;
+        let (mut text, mut part) = (vec![], [0u8; 4096]);
+        loop {
+            let mut read = 0;
+            WinHttpReadData(request.0, part.as_mut_ptr() as _, part.len() as u32, &mut read)?;
+            if read == 0 { break; }
+            text.extend(&part[..read as usize]);
+        }
+        if status == 200 { serde_json::from_slice(&text).map_err(|_| E_FAIL.into()) } else { Err(E_FAIL.into()) }
+    }
 }
 
 fn find(name: &str) -> Result<Option<Town>> {
     let name = Uri::EscapeComponent(&HSTRING::from(name))?;
-    Ok(first_town(&get(&format!("https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name={name}"))?))
+    Ok(first_town(&get("geocoding-api.open-meteo.com", &format!("/v1/search?count=1&format=json&name={name}"))?))
 }
 
 fn first_town(answer: &Value) -> Option<Town> {
@@ -166,11 +199,11 @@ fn first_town(answer: &Value) -> Option<Town> {
 
 fn weather(town: &Town) -> Result<Weather> {
     let unit = if uses_fahrenheit() { "fahrenheit" } else { "celsius" };
-    let answer = get(&format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto&temperature_unit={unit}",
+    let answer = get("api.open-meteo.com", &format!(
+        "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto&temperature_unit={unit}",
         town.latitude, town.longitude
     ))?;
-    read_weather(&answer).ok_or_else(|| windows::Win32::Foundation::E_UNEXPECTED.into())
+    read_weather(&answer).ok_or_else(|| E_FAIL.into())
 }
 
 fn read_weather(answer: &Value) -> Option<Weather> {
