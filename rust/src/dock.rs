@@ -22,6 +22,8 @@ use crate::testing::Test;
 use crate::tray::{Tray, TrayIcon};
 use crate::view::{corner_in, Facts, View, HOVERED};
 use crate::watch::{self, clock, Ask, Watch};
+use crate::widget_state::Kind;
+use crate::widgets;
 use crate::windows_list::{is_covered, Window};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -89,6 +91,8 @@ pub enum Action {
     WindowsKeyOpensPanel,
     AltTabOpensSwitcher,
     HideTaskbar(bool),
+    /// Shows or hides a widget on the desktop.
+    Widget(Kind),
     /// Opens something from the Start panel.
     Run(Target),
     RunAsAdministrator(String),
@@ -166,6 +170,7 @@ pub fn run(options: Options) -> Result<()> {
             edge_message(ABM_NEW, dock.input);
         }
         let mut dock = dock;
+        widgets::open(dock.view.graphics(), dock.area, dock.scale, dock.settings.scene, dock.settings_file.with_file_name("widgets.json"), dock.test.is_some())?;
         if dock.settings.hide_taskbar {
             dock.taskbar.hide(&mut dock.settings);
         }
@@ -175,6 +180,7 @@ pub fn run(options: Options) -> Result<()> {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        widgets::close();
         if let Some(mut dock) = DOCK.with(|d| d.borrow_mut().take()) {
             dock.taskbar.show(&mut dock.settings, true);
             if dock.test.is_none() {
@@ -411,6 +417,7 @@ impl Dock {
             return Ok(());
         }
         (self.screen, self.area) = (screen, area);
+        widgets::set_area(area, scale)?;
         unsafe { SetWindowPos(self.seen, None, area.0, area.1, area.2 - area.0, area.3 - area.1, SWP_NOACTIVATE | SWP_NOZORDER)? };
         if scale != self.scale {
             self.scale = scale;
@@ -1051,6 +1058,7 @@ impl Dock {
             scene("Grass", SceneKind::Grass),
             scene("Cherry blossom", SceneKind::CherryBlossom),
             Entry::Line,
+            Entry::More("Widgets".into(), widgets::choices().into_iter().map(|(kind, shown)| Entry::checked(kind.name(), shown, Action::Widget(kind))).collect()),
             Entry::checked("Windows key opens this Start", self.settings.windows_key_opens_panel, Action::WindowsKeyOpensPanel),
             Entry::checked("Alt+Tab opens the dock's switcher", self.settings.alt_tab_opens_switcher, Action::AltTabOpensSwitcher),
             Entry::new(if self.settings.hide_taskbar { "Show Windows taskbar" } else { "Hide Windows taskbar" }, Action::HideTaskbar(!self.settings.hide_taskbar)),
@@ -1091,6 +1099,7 @@ impl Dock {
                 self.settings.scene = kind;
                 self.save();
                 self.put_in_place(None).and_then(|_| self.scenery.regrow())?;
+                widgets::set_scene(kind)?;
             }
             Action::WindowsKeyOpensPanel => {
                 self.settings.windows_key_opens_panel ^= true;
@@ -1100,6 +1109,7 @@ impl Dock {
                 self.settings.alt_tab_opens_switcher ^= true;
                 self.save();
             }
+            Action::Widget(kind) => widgets::toggle(kind)?,
             Action::HideTaskbar(true) => self.taskbar.hide(&mut self.settings),
             Action::HideTaskbar(false) => self.taskbar.show(&mut self.settings, false),
             Action::Start => self.toggle_panel()?,
@@ -1261,7 +1271,7 @@ pub const RESTARTED: &str = "--restarted";
 
 /// Drawing fails when the graphics driver is updated or crashes, for example. A new dock then takes over. If that one
 /// fails right away too, there is no use in going on, and the Windows taskbar comes back.
-fn start_over(problem: Error) -> ! {
+pub fn start_over(problem: Error) -> ! {
     let lived = STARTED.get().map_or(Duration::ZERO, Instant::elapsed);
     if let Some(mut dock) = DOCK.with(|cell| cell.try_borrow_mut().ok()?.take()) {
         dock.taskbar.show(&mut dock.settings, true);

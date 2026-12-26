@@ -173,6 +173,18 @@ pub fn app_windows() -> Vec<Window> {
     found
 }
 
+/// The highest window on the screen that is one of these.
+pub fn highest(is_one: impl Fn(Window) -> bool) -> Option<Window> {
+    let mut found = None;
+    each(|window| {
+        if unsafe { IsWindowVisible(window.handle()) }.as_bool() && is_one(window) {
+            found = Some(window);
+        }
+        found.is_none()
+    });
+    found
+}
+
 /// Whether any app window reaches into this part of the screen. "Show desktop" lifts the desktop above the apps, so the
 /// search goes from the top down and ends there.
 pub fn is_covered(place: RECT) -> bool {

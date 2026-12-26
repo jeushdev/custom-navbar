@@ -1,5 +1,6 @@
 pub mod apps;
 pub mod canvas;
+pub mod dates;
 pub mod dock;
 pub mod files;
 pub mod graphics;
@@ -31,4 +32,8 @@ pub mod usage;
 pub mod view;
 pub mod watch;
 pub mod widget_art;
+pub mod widget_cards;
+pub mod widget_readings;
+pub mod widget_state;
+pub mod widgets;
 pub mod windows_list;

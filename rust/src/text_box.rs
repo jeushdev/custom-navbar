@@ -1,15 +1,23 @@
-//! Typing, selecting and moving around in one line of text.
+//! Typing, selecting and moving around in one line of text, or in several.
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// Places are counted in characters. What is selected is between the anchor and the caret.
 #[derive(Default, Debug)]
-pub struct TextBox { letters: Vec<char>, pub caret: usize, pub anchor: usize }
+pub struct TextBox { letters: Vec<char>, pub caret: usize, pub anchor: usize, has_lines: bool }
 
 /// What a key did.
 #[derive(Debug, PartialEq)]
 pub enum Typed { Nothing, Moved, Changed, Copy(String), Cut(String), Paste }
 
 impl TextBox {
+    /// With all of the text selected, or with the caret at the end of a text that may have several lines.
+    pub fn with(text: &str, has_lines: bool) -> Self {
+        let mut new = TextBox { has_lines, ..TextBox::default() };
+        new.insert(text);
+        if !has_lines { new.anchor = 0; }
+        new
+    }
+
     pub fn text(&self) -> String {
         self.letters.iter().collect()
     }
@@ -35,7 +43,7 @@ impl TextBox {
     /// Puts text in place of what is selected.
     pub fn insert(&mut self, text: &str) {
         let (start, end) = self.selection();
-        let new: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
+        let new: Vec<char> = text.chars().filter(|c| !c.is_control() || (self.has_lines && *c == '\n')).collect();
         self.caret = start + new.len();
         self.anchor = self.caret;
         self.letters.splice(start..end, new);
@@ -66,8 +74,16 @@ impl TextBox {
                 self.move_to(to, shift);
                 Typed::Moved
             }
-            VK_HOME => { self.move_to(0, shift); Typed::Moved }
-            VK_END => { self.move_to(usize::MAX, shift); Typed::Moved }
+            VK_HOME => {
+                let start = if control { None } else { self.letters[..self.caret].iter().rposition(|letter| *letter == '\n') };
+                self.move_to(start.map_or(0, |i| i + 1), shift);
+                Typed::Moved
+            }
+            VK_END => {
+                let end = if control { None } else { self.letters[self.caret..].iter().position(|letter| *letter == '\n') };
+                self.move_to(end.map_or(usize::MAX, |i| self.caret + i), shift);
+                Typed::Moved
+            }
             VK_BACK | VK_DELETE => {
                 if !has_selection {
                     let left = key == VK_BACK;
@@ -124,6 +140,19 @@ mod tests {
         assert_eq!(text.press(VK_X, false, true), Typed::Cut("Light ".into()));
         assert_eq!(text.press(VK_BACK, false, false), Typed::Nothing);
         assert!(text.is_empty());
+    }
+
+    #[test]
+    fn keeps_lines_where_they_are_wanted() {
+        let mut text = TextBox::with("one\r\ntwo", true);
+        assert_eq!((text.text().as_str(), text.selection()), ("one\ntwo", (7, 7)));
+        text.press(VK_HOME, false, false);
+        assert_eq!(text.caret, 4);
+        text.press(VK_LEFT, false, false);
+        text.press(VK_HOME, true, false);
+        assert_eq!(text.selection(), (0, 3));
+        let name = TextBox::with("Beach\ntrip", false);
+        assert_eq!((name.text().as_str(), name.selection()), ("Beachtrip", (0, 9)));
     }
 
     #[test]

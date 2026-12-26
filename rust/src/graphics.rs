@@ -6,7 +6,7 @@ use windows::Foundation::Numerics::{Matrix3x2, Vector2, Vector3};
 use windows::Foundation::Size;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::System::DispatcherQueueController;
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{BOOL, POINT};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
@@ -128,6 +128,17 @@ impl Graphics {
         }
     }
 
+    /// The text on as many lines as it needs.
+    pub fn wrapped(&self, text: &str, font: Font, size: f32, width: f32) -> Result<Text> {
+        unsafe {
+            let format = self.format(font, size)?;
+            let layout = self.writer.CreateTextLayout(HSTRING::from(text).as_wide(), &format, width, 100_000.0)?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            Ok(Text { layout, width, height: metrics.height })
+        }
+    }
+
     /// The text on at most two lines, each in the middle of the width.
     pub fn two_lines(&self, text: &str, size: f32, width: f32) -> Result<Text> {
         unsafe {
@@ -154,6 +165,23 @@ impl Text {
         let (mut x, mut y, mut metrics) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
         unsafe { self.layout.HitTestTextPosition(at as u32, false, &mut x, &mut y, &mut metrics)? };
         Ok(x)
+    }
+
+    /// The box around the letter at this place in the text, in pixels.
+    pub fn letter_place(&self, text: &str, letter: usize) -> Result<Place> {
+        let at: usize = text.chars().take(letter).map(char::len_utf16).sum();
+        let (mut x, mut y, mut metrics) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+        unsafe { self.layout.HitTestTextPosition(at as u32, false, &mut x, &mut y, &mut metrics)? };
+        Ok(Place { x, y, width: metrics.width, height: metrics.height })
+    }
+
+    /// The letter whose start is nearest to a point, in pixels.
+    pub fn letter_at(&self, text: &str, x: f32, y: f32) -> Result<usize> {
+        let (mut after, mut inside, mut metrics) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
+        unsafe { self.layout.HitTestPoint(x, y, &mut after, &mut inside, &mut metrics)? };
+        let at = metrics.textPosition as usize + if after.as_bool() { metrics.length as usize } else { 0 };
+        let mut units = 0;
+        Ok(text.chars().take_while(|letter| { units += letter.len_utf16(); units <= at }).count())
     }
 
     /// The start of a letter that is nearest to this many pixels from the start.
@@ -216,6 +244,14 @@ impl Pen {
         let clip = D2D_RECT_F { left: place.x, top: place.y, right: place.x + place.width, bottom: place.y + place.height };
         unsafe { self.0.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
         let done = self.fill(Place { y: place.y - 2.0 * radius, height: place.height + 2.0 * radius, ..place }, radius, argb);
+        unsafe { self.0.PopAxisAlignedClip() };
+        done
+    }
+
+    /// Draws only what is inside the place.
+    pub fn clipped(&self, place: Place, draw: impl FnOnce(&Pen) -> Result<()>) -> Result<()> {
+        unsafe { self.0.PushAxisAlignedClip(&rect(place), D2D1_ANTIALIAS_MODE_ALIASED) };
+        let done = draw(self);
         unsafe { self.0.PopAxisAlignedClip() };
         done
     }

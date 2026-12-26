@@ -1,5 +1,6 @@
 //! Claude Code sends plan usage to its status line command, which saves the last reading in a file.
 use serde::{Deserialize, Serialize};
+use crate::dates::{date_of, day_number};
 use crate::watch::local_time;
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -84,24 +85,14 @@ fn seconds(text: &str) -> Option<i64> {
         }
         _ => return None,
     };
-    // Counts days with years that start in March, so that a leap day comes last.
-    let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
-    let days = 365 * year + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400) + (153 * month + 2) / 5 + day - 1 - 719_468;
+    let days = day_number(year, month, day);
     Some(days * 86_400 + time - offset)
 }
 
 /// Writes a time as 2026-12-26T13:00:00+00:00.
 fn written(seconds: i64) -> String {
-    let (days, time) = (seconds.div_euclid(86_400) + 719_468, seconds.rem_euclid(86_400));
-    // As above, a year starts in March here.
-    let era = days.div_euclid(146_097);
-    let day_of_era = days.rem_euclid(146_097);
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month + 2) / 5 + 1;
-    let year = era * 400 + year_of_era + (month >= 10) as i64;
-    let month = if month < 10 { month + 3 } else { month - 9 };
+    let (year, month, day) = date_of(seconds.div_euclid(86_400));
+    let time = seconds.rem_euclid(86_400);
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}+00:00", time / 3600, time / 60 % 60, time % 60)
 }
 

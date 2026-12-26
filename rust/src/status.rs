@@ -38,18 +38,35 @@ impl Media {
         Ok(Media(Manager::RequestAsync()?.get()?))
     }
 
-    /// None if nothing plays. The player can also exit between finding it and reading it.
+    /// The title, the artist, whether it plays and how far it is, from 0 to 1.
+    pub fn song(&self) -> Option<(String, String, bool, f64)> {
+        let (title, artist, is_playing) = self.playing()?;
+        let at = || -> Result<f64> {
+            let line = self.0.GetCurrentSession()?.GetTimelineProperties()?;
+            // Players only tell now and then, so the time since then counts too. Both are in ticks of 100 ns.
+            let since = if is_playing { crate::usage::now() * 10_000_000 + 116_444_736_000_000_000 - line.LastUpdatedTime()?.UniversalTime } else { 0 };
+            let (start, end) = (line.StartTime()?.Duration, line.EndTime()?.Duration);
+            Ok((line.Position()?.Duration - start + since.max(0)) as f64 / (end - start) as f64)
+        };
+        Some((title, artist, is_playing, at().ok().filter(|at| at.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0)))
+    }
+
+    /// None if nothing plays.
     pub fn track(&self) -> Option<Track> {
+        let (title, artist, is_playing) = self.playing()?;
+        Some(Track { label: if artist.trim().is_empty() { title } else { format!("{title} · {artist}") }, is_playing })
+    }
+
+    /// The player can also exit between finding it and reading it.
+    fn playing(&self) -> Option<(String, String, bool)> {
         let session = self.0.GetCurrentSession().ok()?;
         let media = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
         let (title, artist) = (media.Title().ok()?.to_string(), media.Artist().unwrap_or_default().to_string());
         if title.trim().is_empty() {
             return None;
         }
-        Some(Track {
-            label: if artist.trim().is_empty() { title } else { format!("{title} · {artist}") },
-            is_playing: session.GetPlaybackInfo().and_then(|info| info.PlaybackStatus()).is_ok_and(|status| status == Playback::Playing),
-        })
+        let is_playing = session.GetPlaybackInfo().and_then(|info| info.PlaybackStatus()).is_ok_and(|status| status == Playback::Playing);
+        Some((title, artist, is_playing))
     }
 
     pub fn previous(&self) -> Result<bool> {
