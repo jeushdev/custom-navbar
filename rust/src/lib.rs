@@ -30,4 +30,5 @@ pub mod tray;
 pub mod usage;
 pub mod view;
 pub mod watch;
+pub mod widget_art;
 pub mod windows_list;
