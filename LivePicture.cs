@@ -6,6 +6,7 @@ namespace CustomDock;
 /// A live picture of another window. Windows draws it on top of everything else in the window that shows it.
 public sealed class LivePicture : IDisposable
 {
+    private const int HasVisible = 8;
     private readonly nint _thumbnail;
     private readonly Size _source;
 
@@ -23,7 +24,7 @@ public sealed class LivePicture : IDisposable
     public void Show(Rect place, Rect visible, double opacity)
     {
         if (!IsUsable) return;
-        const int hasPlace = 1, hasSourcePart = 2, hasOpacity = 4, hasVisible = 8;
+        const int hasPlace = 1, hasSourcePart = 2, hasOpacity = 4;
         var scale = Math.Min(place.Width / _source.Width, place.Height / _source.Height);
         var (width, height) = (_source.Width * scale, _source.Height * scale);
         var picture = new Rect(place.X + (place.Width - width) / 2, place.Y + (place.Height - height) / 2, width, height);
@@ -32,13 +33,19 @@ public sealed class LivePicture : IDisposable
         var part = isVisible ? new Rect((shown.X - picture.X) / scale, (shown.Y - picture.Y) / scale, shown.Width / scale, shown.Height / scale) : default;
         var properties = new Properties
         {
-            Flags = isVisible ? hasPlace | hasSourcePart | hasOpacity | hasVisible : hasVisible,
+            Flags = isVisible ? hasPlace | hasSourcePart | hasOpacity | HasVisible : HasVisible,
             Place = isVisible ? ToPixels(shown) : default,
             SourcePart = ToPixels(part),
             Opacity = (byte)(255 * opacity),
             Visible = isVisible ? 1 : 0,
         };
         DwmUpdateThumbnailProperties(_thumbnail, ref properties);
+    }
+
+    public void Hide()
+    {
+        var properties = new Properties { Flags = HasVisible };
+        if (IsUsable) DwmUpdateThumbnailProperties(_thumbnail, ref properties);
     }
 
     public void Dispose()

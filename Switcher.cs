@@ -20,6 +20,7 @@ public sealed class Switcher : Window
     private readonly DispatcherTimer _reveal = new(DispatcherPriority.Send) { Interval = QuickTap };
     private readonly DispatcherTimer _altWatch = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly Dictionary<Sign, LivePicture> _pictures = [];
+    private readonly Dictionary<Sign, int> _framesWithStill = [];
     private readonly Queue<Dictionary<Sign, Rect>> _places = [];
     private SwitchScene _scene = new Trail();
     private List<Sign> _signs = [];
@@ -108,6 +109,7 @@ public sealed class Switcher : Window
         {
             _pictures[sign] = new LivePicture(Handle, sign.Window);
             sign.HasPicture = _pictures[sign].IsUsable && !Native.IsMinimized(sign.Window);
+            if (sign.HasPicture) TakeStill(sign);
         }
         _mouse = null;
         _places.Clear();
@@ -124,6 +126,16 @@ public sealed class Switcher : Window
         StartDrawing();
     }
 
+    private async void TakeStill(Sign sign)
+    {
+        var toPixels = _scene.Zoom * VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var still = await Snapshot.TakeAsync(sign.Window, new(SwitchScene.LargestPicture.Width * toPixels, SwitchScene.LargestPicture.Height * toPixels));
+        if (still == null || !_pictures.ContainsKey(sign)) return; // It may have closed by now.
+        sign.Still = still;
+        _framesWithStill[sign] = 0;
+        StartDrawing();
+    }
+
     private void Dismiss()
     {
         _reveal.Stop();
@@ -131,6 +143,7 @@ public sealed class Switcher : Window
         _signs = [];
         foreach (var picture in _pictures.Values) picture.Dispose();
         _pictures.Clear();
+        _framesWithStill.Clear();
         _scene.Reset([], 0);
         Native.SetVisible(Handle, false);
     }
@@ -158,7 +171,16 @@ public sealed class Switcher : Window
         foreach (var (sign, picture) in _pictures)
         {
             if (!sign.HasPicture) continue;
-            // Only where the sign was in all of these frames, so the picture never sticks out of it.
+            if (_framesWithStill.TryGetValue(sign, out var frames)) _framesWithStill[sign] = ++frames;
+            if (frames > MostLag)
+            {
+                // The still picture moves exactly with the sign. The live one takes over where nothing moves or is dimmed.
+                var rests = _places.Count == MostLag && _places.All(places => places[sign] == sign.Picture);
+                if (rests && sign.Light == 1) picture.Show(Rect.Transform(sign.Picture, toPixels), Rect.Transform(sign.Picture, toPixels), _scene.Presence);
+                else picture.Hide();
+                continue;
+            }
+            // Until there is a still picture: only where the sign was in all of these frames, so it never sticks out.
             var visible = _places.Select(places => places[sign]).Aggregate(Rect.Intersect);
             picture.Show(Rect.Transform(sign.Picture, toPixels), Rect.Transform(visible, toPixels), _scene.Presence * sign.Light);
         }

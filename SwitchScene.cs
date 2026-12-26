@@ -13,6 +13,8 @@ public sealed class Sign(nint window, string title, ImageSource? icon)
     public ImageSource? Icon { get; } = icon;
     /// Without one, the app's icon shows instead.
     public bool HasPicture { get; set; }
+    /// A still picture of the window, which moves together with the sign.
+    public ImageSource? Still { get; set; }
     /// From 0, a small sign, to 1, the chosen one at full size.
     public double Growth { get; set; }
     /// Where the sign and the window's picture on it are drawn, and how bright the picture is, from 0 to 1.
@@ -26,6 +28,8 @@ public abstract class SwitchScene : FrameworkElement
 {
     protected const double ScreenWidth = 960, Cell = 4;
     private const double Gap = 9, BigSign = 250, SmallSign = 122, SideMargin = 20, PictureRatio = 0.625;
+    /// The largest a window's picture gets.
+    public static readonly Size LargestPicture = new(264, 165);
 
     private static readonly Dictionary<char, uint> Palette = new()
     {
@@ -175,11 +179,18 @@ public abstract class SwitchScene : FrameworkElement
         dc.DrawText(text, new(place.X + size + 12, place.Y + (header - text.Height) / 2 + 1));
     }
 
-    /// The place of the live picture, which Windows draws on top.
+    /// The still picture of the window. Windows draws the live one on top.
     protected static void DrawPicture(DrawingContext dc, Sign sign, bool withIcon = true)
     {
         var place = sign.Picture;
         dc.DrawRectangle(NoPicture, null, place);
+        if (sign.Still is { } still)
+        {
+            var scale = Math.Min(place.Width / still.Width, place.Height / still.Height);
+            var (width, height) = (still.Width * scale, still.Height * scale);
+            dc.DrawImage(still, new(place.X + (place.Width - width) / 2, place.Y + (place.Height - height) / 2, width, height));
+            return;
+        }
         if (sign.HasPicture || sign.Icon == null || !withIcon) return;
         var size = place.Height * 0.45;
         dc.DrawImage(sign.Icon, new(Middle(place) - size / 2, place.Y + (place.Height - size) / 2, size, size));
