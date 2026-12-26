@@ -15,6 +15,14 @@ Easy to change later. Newest last.
   under `Look` in the settings file. The C# dock drops them when it saves its own settings.
 - A dock that would be too long for its side of the screen is drawn smaller until it fits.
 - Without scenery, Alt+Tab still uses the scene that was chosen last.
+- Someone new is a person without a settings file. The dock starts with File Explorer, their web browser and what is pinned
+  to their Windows taskbar, takes no keys from Windows, shows Claude usage only if it has been read before, and opens the
+  setup: the same window as Customize, with the pages of `setup_pages`.
+- Apps from the Microsoft Store that are pinned to the Windows taskbar have no shortcut to read, so they aren't found.
+- The web search asks the default browser, which uses the person's own search engine. For browsers without a known way to
+  ask, it opens Google.
+- Still missing for other people: connecting Claude Code's status line and starting with Windows. Both need the place where
+  the installer puts the program.
 - The status bar is on by default. While it is on, the dock leaves out Claude usage, network, battery and time.
 - Windows has no official way for programs to switch battery saver, do not disturb or night light. Those open the page in
   Settings.
@@ -22,6 +30,7 @@ Easy to change later. Newest last.
 - With the dock at the top, "Top middle" puts the status bar at the top right.
 
 # Building on this
+
 
 To add settings, add a page or a row to `pages` in `customize.rs`, with an `Action` for each option. The window shows them,
 handles the mouse and keyboard, and is drawn again after every action. A page has room for about 420 units and doesn't
@@ -36,4 +45,5 @@ scroll yet. Use `Graphics::style()` for the chosen glass color, corners and high
 `popup.rs` is for small windows, `watch.rs` reads apps, battery, network, music and usage on its own thread,
 `motion.rs` slides, `scenery.rs` surrounds something with a scene, and `settings.rs` keeps the choices. `panel.rs` is
 an example of a larger part with its own window for the mouse and keyboard. `testing.rs` starts a dock with a pretended
-mouse, so tests never touch real apps: `cargo test --test behaviour -- --ignored`.
+mouse, so tests never touch real apps: `cargo test --test behaviour -- --ignored`. Several copies of the tests can run at
+once, each with files and sample windows of its own.

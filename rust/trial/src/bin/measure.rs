@@ -453,6 +453,23 @@ unsafe fn customize(args: &[String], mut screen: RECT, backdrop: HWND, started: 
     }
 }
 
+/// Takes pictures of the pages that someone new sees.
+/// Usage: measure setup <folder> <program> [where to end at the right]
+unsafe fn setup(args: &[String], mut screen: RECT, backdrop: HWND, started: u32) {
+    screen.right = args.get(2).map_or(screen.right, |right| right.parse().expect("a number of pixels"));
+    let area = [screen.left, screen.top + 1, screen.right, screen.bottom];
+    let mut dock = Driver::start_with(&args[1], "setup-pictures", area, 0, 0, None);
+    dock.until("the setup opens", |dock| dock.sees("Dockcraft Customize"));
+    const NEXT: usize = 5;
+    for page in 1..=5 {
+        let end = now() + 2.6;
+        while now() < end && last_input() == started { thread::sleep(Duration::from_millis(20)); }
+        if last_input() != started { println!("stopped: someone used the mouse or keyboard"); return; }
+        println!("page {page}: {}", picture(&format!("{}/{page}.bmp", args[0]), backdrop, &[dock.process.id()], RECT { top: screen.top + 1, ..screen }));
+        dock.customize(NEXT);
+    }
+}
+
 unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     let (on, stop, frames) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(vec![])));
     let watcher = { let (on, stop, frames) = (on.clone(), stop.clone(), frames.clone()); thread::spawn(move || watch(screen, on, stop, frames)) };
@@ -469,6 +486,10 @@ unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     }
     if args[0] == "panel" {
         panels(&args[1..], screen, backdrop, started);
+        return;
+    }
+    if args[0] == "setup" {
+        setup(&args[1..], screen, backdrop, started);
         return;
     }
     if args[0] == "customize" {

@@ -51,7 +51,8 @@ impl Test {
     /// The middle of the first thing to click in the Customize window: its pages, the original look, closing, then options.
     pub const CUSTOMIZE_PART: usize = 30_000;
     /// The windows that the switcher shows in a test.
-    pub const SAMPLE: &str = "Dockcraft sample";
+    const RUN: &str = "DOCKCRAFT_TEST_RUN"; // Tells the dock the ID of the tests' process.
+    const SAMPLE: &str = "Dockcraft sample";
     /// The middle of the Start panel's first tile, from the panel's corner. Higher numbers are the tiles after it.
     pub const PANEL_PART: usize = 10_000;
     /// The middle of the first part. Higher numbers are the parts after it.
@@ -64,6 +65,11 @@ impl Test {
 
     pub fn new(log: PathBuf) -> Self {
         Test { mouse: (-1, -1), situation: 0, menu_choice: None, front: Window(0), log }
+    }
+
+    /// Whether this is a window that the same run of the tests opened. Another run may be going on at the same time.
+    pub fn is_sample(window: Window) -> bool {
+        window.title().starts_with(Self::SAMPLE) && std::env::var(Self::RUN).is_ok_and(|run| run == window.process().to_string())
     }
 
     pub fn situation(&mut self, common: Situation) -> Situation {
@@ -145,19 +151,23 @@ impl Driver {
 
     /// A dock without the status bar, unless the settings say otherwise.
     pub fn start(program: &str, name: &str, area: [i32; 4], edge: i32, scene: i32) -> Self {
-        Self::start_with(program, name, area, edge, scene, r#"{"ShowStatusBar":false}"#)
+        Self::start_with(program, name, area, edge, scene, Some(r#"{"ShowStatusBar":false,"Pinned":["Microsoft.Windows.Explorer","Brave","Claude_pzs8sxrjxfjjc!Claude"]}"#))
     }
 
-    pub fn start_with(program: &str, name: &str, area: [i32; 4], edge: i32, scene: i32, settings: &str) -> Self {
+    /// Without settings, it starts as for someone new.
+    pub fn start_with(program: &str, name: &str, area: [i32; 4], edge: i32, scene: i32, settings: Option<&str>) -> Self {
         unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }; // Else places are not in real pixels.
-        let folder = std::env::temp_dir().join(format!("dockcraft-test-{name}"));
+        // Another run of the tests, maybe of another copy of the code, must not take this one's files away.
+        let folder = std::env::temp_dir().join(format!("dockcraft-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join("files")).unwrap();
         for file in ["Holiday plans.txt", "Notes.txt", "Recipe ideas.txt", "Shopping list.txt"] {
             std::fs::write(folder.join("files").join(file), "").unwrap(); // What the Start panel finds.
         }
-        std::fs::write(folder.join("settings.json"), settings).unwrap();
-        let process = Command::new(program)
+        if let Some(settings) = settings {
+            std::fs::write(folder.join("settings.json"), settings).unwrap();
+        }
+        let process = Command::new(program).env(Test::RUN, std::process::id().to_string())
             .args(["--area", &area.map(|side| side.to_string()).join(","), "--edge", &edge.to_string(), "--scene", &scene.to_string()])
             .arg("--settings").arg(folder.join("settings.json"))
             .spawn().unwrap();

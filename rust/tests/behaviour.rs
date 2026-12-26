@@ -279,7 +279,7 @@ fn bar_panel(dock: &Driver) -> Bar<'_> {
 
 /// Beyond the left side of all screens, where nobody sees it.
 fn start_with_bar(name: &str, edge: i32) -> Driver {
-    Driver::start_with(env!("CARGO_BIN_EXE_dockcraft"), name, [-6000, 100, -4550, 800], edge, 0, "{}")
+    Driver::start_with(env!("CARGO_BIN_EXE_dockcraft"), name, [-6000, 100, -4550, 800], edge, 0, Some("{}"))
 }
 
 #[test]
@@ -621,4 +621,44 @@ fn customizes_the_dock() {
     still(&mut dock);
     dock.customize(CLOSE);
     assert!(!dock.sees("Dockcraft Customize"));
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn welcomes_someone_new() {
+    use dockcraft::look::Piece;
+    use dockcraft::settings::EXPLORER;
+    let mut dock = Driver::start_with(env!("CARGO_BIN_EXE_dockcraft"), "new", Driver::usual_area(), 0, 0, None);
+    dock.until("the setup opens", |dock| dock.sees("Dockcraft Customize"));
+    let settings = dock.settings();
+    let count = settings.pinned.len();
+    assert!(count > 1 && settings.pinned[0] == EXPLORER && settings.look.hidden == [Piece::Usage], "{settings:?}");
+    assert!(!settings.windows_key_opens_panel && !settings.alt_tab_opens_switcher && !settings.hide_taskbar, "nothing is taken from Windows");
+
+    // An app can stay off the dock.
+    const NEXT: usize = 6; // After the pages.
+    const FIRST: usize = 8;
+    dock.customize(FIRST + 1);
+    assert_eq!((dock.settings().pinned.len(), dock.settings().pinned.contains(&settings.pinned[1])), (count - 1, false));
+    dock.customize(FIRST + 1);
+    assert_eq!(dock.settings().pinned.len(), count);
+
+    // On to the keys, and to the status bar on the last page. Then it is done.
+    (0..4).for_each(|_| dock.customize(NEXT));
+    dock.customize(FIRST);
+    assert!(dock.settings().windows_key_opens_panel);
+    dock.customize(NEXT);
+    assert!(dock.settings().show_status_bar && dock.sees("Dockcraft status bar"));
+    dock.customize(FIRST);
+    assert!(!dock.settings().show_status_bar && dock.sees("Dockcraft Customize"));
+    dock.customize(NEXT);
+    assert!(!dock.sees("Dockcraft Customize"));
+
+    // From then on, the menu opens the usual window, from its first page.
+    let (x, y) = dock.part(0);
+    dock.ask(Test::SET_MENU_CHOICE, 16);
+    dock.send(WM_RBUTTONUP, x, y);
+    dock.customize(2);
+    dock.customize(FIRST + 1);
+    assert_eq!(dock.settings().scene, dockcraft::scene::SceneKind::Grass);
 }
