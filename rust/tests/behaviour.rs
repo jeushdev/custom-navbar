@@ -1,6 +1,6 @@
 //! Runs the real dock in a corner of the screen with a pretended mouse, and checks what it does. Nothing of the person is
 //! clicked, opened or changed, but the docks can be seen: cargo test --test behaviour -- --ignored
-use dockcraft::testing::{Driver, Test};
+use dockcraft::testing::{open_samples, Driver, Test};
 use std::cell::RefCell;
 use std::thread::sleep;
 use std::time::Duration;
@@ -126,8 +126,9 @@ extern "system" fn hear(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
 #[ignore = "shows docks on the screen"]
 fn lists_tray_icons_and_passes_clicks_on() {
     let mut dock = start("tray", 0);
-    let tray = dock.part(dock.state().parts - 3);
-    dock.click(tray, WM_LBUTTONDOWN, WM_LBUTTONUP);
+    // Found anew each time, because the dock grows when any app opens a window.
+    let click_tray = |dock: &Driver| dock.click(dock.part(dock.state().parts - 3), WM_LBUTTONDOWN, WM_LBUTTONUP);
+    click_tray(&dock);
     assert!(!dock.sees("Dockcraft popup"), "there is nothing to list");
 
     // This test is the app that the icons belong to.
@@ -145,7 +146,7 @@ fn lists_tray_icons_and_passes_clicks_on() {
     }
     dock.send_tray_icon(|icon| (icon.message, icon.window, icon.id, icon.version) = (4, app.0 as u32, 2, 4));
     dock.send_tray_icon(|icon| (icon.message, icon.window, icon.id) = (2, app.0 as u32, 6));
-    dock.click(tray, WM_LBUTTONDOWN, WM_LBUTTONUP);
+    click_tray(&dock);
     dock.until("the list opens", |dock| dock.sees("Dockcraft popup"));
     let list = dock.window("Dockcraft popup");
     let mut place = RECT::default();
@@ -168,7 +169,7 @@ fn lists_tray_icons_and_passes_clicks_on() {
 
     press(1, WM_MOUSEMOVE);
     dock.until("the name of the icon shows", |dock| dock.sees("Dockcraft tooltip"));
-    dock.click(tray, WM_LBUTTONDOWN, WM_LBUTTONUP);
+    click_tray(&dock);
     assert!(!dock.sees("Dockcraft popup") && !dock.sees("Dockcraft tooltip"));
 }
 
@@ -239,4 +240,42 @@ fn opens_the_start_panel_and_searches() {
     assert!(dock.log().contains("Power(Sleep)"));
     press(&dock, VK_ESCAPE);
     assert!(!dock.panel().open);
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn switches_windows() {
+    let mut dock = start("switcher", 0);
+    let [left, top, ..] = dock.area;
+    open_samples(4, (left + 100, top + 100, 500, 320));
+
+    // A quick tap goes to the first window, because none of them is in front, and shows nothing.
+    dock.ask(Test::SWITCH_STEP, 1);
+    dock.ask(Test::SWITCH_FINISH, 1);
+    assert!(!dock.sees("Dockcraft switcher") && dock.log().ends_with("Switch(\"Dockcraft sample 0\")\n"), "{}", dock.log());
+
+    // Held for longer, it shows. Back from the first is the last.
+    dock.ask(Test::SWITCH_STEP, 1);
+    dock.until("it shows", |dock| dock.switcher().0 && dock.sees("Dockcraft switcher"));
+    dock.ask(Test::SWITCH_STEP, -1);
+    assert_eq!(dock.switcher().2, 3);
+    dock.until("it stands still", |dock| !dock.switcher().1);
+    dock.ask(Test::SWITCH_FINISH, 0);
+    assert!(!dock.sees("Dockcraft switcher") && dock.log().lines().count() == 1, "cancelled");
+
+    // A click on the first sign goes there.
+    dock.ask(Test::SWITCH_STEP, 2);
+    dock.until("it shows and stands still", |dock| dock.switcher().0 && !dock.switcher().1);
+    let window = dock.window("Dockcraft switcher");
+    let mut place = RECT::default();
+    unsafe { GetWindowRect(window, &mut place).unwrap() };
+    let (x, y) = dock.pair(Test::SIGN_PART);
+    let at = LPARAM((y as isize) << 16 | x as isize);
+    unsafe {
+        SendMessageW(window, WM_MOUSEMOVE, WPARAM(0), LPARAM(0));
+        SendMessageW(window, WM_MOUSEMOVE, WPARAM(0), at);
+    }
+    assert_eq!((dock.switcher().2, place.bottom - place.top), (0, dock.area[3] - dock.area[1] - 1), "pointing chooses");
+    unsafe { SendMessageW(window, WM_LBUTTONDOWN, WPARAM(0), at) };
+    assert!(!dock.switcher().0 && dock.log().lines().count() == 2 && dock.log().ends_with("sample 0\")\n"), "{}", dock.log());
 }

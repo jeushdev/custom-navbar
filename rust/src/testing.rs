@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::Graphics::Gdi::CreateSolidBrush;
 use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -33,6 +34,13 @@ impl Test {
     pub const STATE: usize = 4;
     pub const GROWTH: usize = 5;
     pub const PANEL: usize = 6;
+    pub const SWITCH_STEP: usize = 7;
+    pub const SWITCH_FINISH: usize = 8;
+    pub const SWITCHER: usize = 9;
+    /// The middle of the first sign in the switcher.
+    pub const SIGN_PART: usize = 20_000;
+    /// The windows that the switcher shows in a test.
+    pub const SAMPLE: &str = "Dockcraft sample";
     /// The middle of the Start panel's first tile, from the panel's corner. Higher numbers are the tiles after it.
     pub const PANEL_PART: usize = 10_000;
     /// The middle of the first part. Higher numbers are the parts after it.
@@ -56,6 +64,32 @@ impl Test {
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&self.log).expect("the test's log");
         writeln!(file, "{line}").expect("the test's log");
     }
+}
+
+/// Opens plain windows of this size for the switcher to show, until the test ends.
+pub fn open_samples(count: usize, (left, top, width, height): (i32, i32, i32, i32)) {
+    let (tell, ready) = std::sync::mpsc::channel();
+    std::thread::spawn(move || unsafe {
+        unsafe extern "system" fn usual(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            DefWindowProcW(window, message, w, l)
+        }
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        const COLORS: [u32; 6] = [0x5B8C3A, 0xC98A2D, 0x3C62C7, 0xE8DCC8, 0x7A4BA0, 0x2F9CB5];
+        for i in 0..count {
+            let class = HSTRING::from(format!("Dockcraft sample {i}"));
+            let class = windows::core::PCWSTR(class.as_ptr());
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(usual), lpszClassName: class, hbrBackground: CreateSolidBrush(COLORREF(COLORS[i % 6])), ..Default::default() });
+            // The style of an app, so that it is listed, but it never takes the focus.
+            let window = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE, class, class, WS_OVERLAPPEDWINDOW, left, top, width, height, None, None, None, None).unwrap();
+            let _ = SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+        tell.send(()).unwrap();
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).into() {
+            DispatchMessageW(&message);
+        }
+    });
+    ready.recv().unwrap();
 }
 
 #[derive(Debug, PartialEq)]
@@ -146,6 +180,12 @@ impl Driver {
     pub fn panel(&self) -> PanelState {
         let bits = self.ask(Test::PANEL, 0);
         PanelState { open: bits & 1 != 0, moving: bits & 2 != 0, results: (bits >> 8 & 0xFF) as usize, tiles: (bits >> 16) as usize }
+    }
+
+    /// Whether the switcher shows and moves, and the number of the chosen window.
+    pub fn switcher(&self) -> (bool, bool, usize) {
+        let bits = self.ask(Test::SWITCHER, 0);
+        (bits & 1 != 0, bits & 2 != 0, (bits >> 8) as usize)
     }
 
     /// Sends a message to the Start panel, at this place in it.

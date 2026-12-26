@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{mem::size_of, process::Command, thread};
-use dockcraft::testing::Driver;
+use dockcraft::testing::{open_samples, Driver, Test};
 use windows::core::*;
 use windows::Media::Control::*;
 use windows::Win32::Foundation::*;
@@ -320,8 +320,9 @@ unsafe fn look(args: &[String], screen: RECT, backdrop: HWND, started: u32) {
 }
 
 /// Opens the Start panel of docks at three edges, one after the other, and searches in the last.
-/// Usage: measure panel <folder> <program>
-unsafe fn panels(args: &[String], screen: RECT, backdrop: HWND, started: u32) {
+/// Usage: measure panel <folder> <program> [where to end at the right, if something else is open there]
+unsafe fn panels(args: &[String], mut screen: RECT, backdrop: HWND, started: u32) {
+    screen.right = args.get(2).map_or(screen.right, |right| right.parse().expect("a number of pixels"));
     let wait = |seconds: f64| {
         let end = now() + seconds;
         while now() < end {
@@ -345,6 +346,36 @@ unsafe fn panels(args: &[String], screen: RECT, backdrop: HWND, started: u32) {
     }
 }
 
+/// Shows the window switcher in all three scenes, moving and still, with windows of its own.
+/// Usage: measure switcher <folder> <program> [where to end at the right]
+unsafe fn switchers(args: &[String], mut screen: RECT, backdrop: HWND, started: u32) {
+    screen.right = args.get(2).map_or(screen.right, |right| right.parse().expect("a number of pixels"));
+    let area = [screen.left, screen.top + 1, screen.right, screen.bottom];
+    open_samples(6, (screen.left + 100, screen.top + 100, 900, 600));
+    let wait = |seconds: f64| {
+        let end = now() + seconds;
+        while now() < end && last_input() == started { thread::sleep(Duration::from_millis(5)); }
+        last_input() == started
+    };
+    for scene in 0..3 {
+        let dock = Driver::start(&args[1], &format!("switch-{scene}"), area, 0, scene);
+        let save = |name: &str| println!("{name}: {}", picture(&format!("{}/{name}-{scene}.bmp", args[0]), backdrop, &[dock.process.id()], RECT { top: screen.top + 1, ..screen }));
+        dock.ask(Test::SWITCH_STEP, 2);
+        if !wait(1.2) { break; }
+        save("still");
+        dock.ask(Test::SWITCH_STEP, 2);
+        if !wait(0.09) { break; }
+        save("moving");
+        let (before, from) = (usage(|pid, _| pid == dock.process.id()), now());
+        for _ in 0..8 {
+            dock.ask(Test::SWITCH_STEP, 1);
+            if !wait(0.25) { break; }
+        }
+        let after = usage(|pid, _| pid == dock.process.id());
+        println!("switching all the time: processor {:.1}% of one core, memory {:.1} MB", (after.cpu - before.cpu) / (now() - from) * 100.0, after.private_ws);
+    }
+}
+
 unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     let (on, stop, frames) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(vec![])));
     let watcher = { let (on, stop, frames) = (on.clone(), stop.clone(), frames.clone()); thread::spawn(move || watch(screen, on, stop, frames)) };
@@ -361,6 +392,10 @@ unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     }
     if args[0] == "panel" {
         panels(&args[1..], screen, backdrop, started);
+        return;
+    }
+    if args[0] == "switcher" {
+        switchers(&args[1..], screen, backdrop, started);
         return;
     }
     let center = (screen.left + screen.right) / 2;

@@ -6,6 +6,8 @@ use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, SetForegroundWindow, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
 
+/// Pressing this does nothing.
+pub const UNUSED_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 /// Marks key presses made by the dock itself.
 pub const OWN_INPUT: usize = 0x444F434B;
 
@@ -35,13 +37,12 @@ pub fn press(keys: &[VIRTUAL_KEY]) {
 /// Gives a window of the dock the focus. Windows only allows this to the program that had the latest input, so if it
 /// refuses, an unused key press counts as that.
 pub fn take_focus(window: HWND) {
-    const UNUSED: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
     for _ in 0..4 {
         let _ = unsafe { SetForegroundWindow(window) };
         if unsafe { GetForegroundWindow() } == window {
             return;
         }
-        press(&[UNUSED]);
+        press(&[UNUSED_KEY]);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }

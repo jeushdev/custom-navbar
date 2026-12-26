@@ -402,7 +402,7 @@ impl Panel {
                 y += 30.0;
             }
             let height = if entry.detail.is_empty() { 38.0 } else { 45.0 };
-            tiles.push(Tile { place: Place { x: 0.0, y, width: LIST_WIDTH + 6.0, height }, what: What::Entry(entry.clone()), look: Look::Result });
+            tiles.push(Tile { place: Place { x: 0.0, y, width: LIST_WIDTH, height }, what: What::Entry(entry.clone()), look: Look::Result });
             y += height;
         }
         self.list_height = y;

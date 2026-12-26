@@ -170,6 +170,10 @@ impl Place {
     pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
+
+    pub fn scaled(self, by: f32) -> Self {
+        Place { x: self.x * by, y: self.y * by, width: self.width * by, height: self.height * by }
+    }
 }
 
 /// What can be drawn on a surface.
@@ -207,7 +211,6 @@ impl Pen {
         Ok(())
     }
 
-    /// A line along the inside of the place's border.
     /// Fills a place that has round corners at its bottom only.
     pub fn fill_below(&self, place: Place, radius: f32, argb: u32) -> Result<()> {
         let clip = D2D_RECT_F { left: place.x, top: place.y, right: place.x + place.width, bottom: place.y + place.height };
@@ -217,12 +220,46 @@ impl Pen {
         done
     }
 
+    /// A line along the inside of the place's border.
     pub fn outline(&self, place: Place, radius: f32, thick: f32, argb: u32) -> Result<()> {
         let half = thick / 2.0;
         let inside = Place { x: place.x + half, y: place.y + half, width: place.width - thick, height: place.height - thick };
         let shape = D2D1_ROUNDED_RECT { rect: rect(inside), radiusX: radius - half, radiusY: radius - half };
         unsafe { self.0.DrawRoundedRectangle(&shape, &self.brush(argb)?, thick, None) };
         Ok(())
+    }
+
+    pub fn line(&self, from: (f32, f32), to: (f32, f32), thick: f32, argb: u32) -> Result<()> {
+        let point = |(x, y)| D2D_POINT_2F { x, y };
+        unsafe { self.0.DrawLine(point(from), point(to), &self.brush(argb)?, thick, None) };
+        Ok(())
+    }
+
+    pub fn circle(&self, (x, y): (f32, f32), radius: f32, argb: u32) -> Result<()> {
+        unsafe { self.0.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x, y }, radiusX: radius, radiusY: radius }, &self.brush(argb)?) };
+        Ok(())
+    }
+
+    /// Draws everything this many times as large.
+    pub fn enlarged(&self, times: f32, draw: impl FnOnce(&Pen) -> Result<()>) -> Result<()> {
+        self.changed(Matrix3x2 { M11: times, M22: times, ..Default::default() }, draw)
+    }
+
+    /// Draws around this point, turned by an angle in radians.
+    pub fn turned(&self, angle: f32, (x, y): (f32, f32), draw: impl FnOnce(&Pen) -> Result<()>) -> Result<()> {
+        let (sin, cos) = angle.sin_cos();
+        self.changed(Matrix3x2 { M11: cos, M12: sin, M21: -sin, M22: cos, M31: x, M32: y }, draw)
+    }
+
+    fn changed(&self, by: Matrix3x2, draw: impl FnOnce(&Pen) -> Result<()>) -> Result<()> {
+        let mut before = Matrix3x2::default();
+        unsafe {
+            self.0.GetTransform(&mut before);
+            self.0.SetTransform(&(by * before));
+        }
+        let done = draw(self);
+        unsafe { self.0.SetTransform(&before) };
+        done
     }
 
     pub fn picture(&self, pixels: &[u32], width: i32, height: i32, place: Place, sharp: bool) -> Result<()> {

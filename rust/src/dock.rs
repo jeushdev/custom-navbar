@@ -3,6 +3,7 @@ use crate::apps::{self, DockItem};
 use crate::graphics::{Font, Graphics, Place, Text, LIGHT};
 use crate::hiding::{Hiding, Situation};
 use crate::input::{self, animates, InputWatch};
+use crate::keys::{self, Allowed, Messages};
 use crate::layout::{is_upright, Part};
 use crate::lookup::Pretend;
 use crate::menu::{self, Entry};
@@ -14,6 +15,8 @@ use crate::scene::{DockEdge, SceneKind};
 use crate::scenery::Scenery;
 use crate::search::{self, Target};
 use crate::settings::Settings;
+use crate::switch_scene::Sign;
+use crate::switcher::{self, Switcher};
 use crate::testing::Test;
 use crate::tray::{Tray, TrayIcon};
 use crate::view::{corner_in, Facts, View, HOVERED};
@@ -45,11 +48,16 @@ const SCREEN_CHANGED: u32 = WM_APP + 3;
 const EDGE_NEWS: u32 = WM_APP + 4;
 const TRAY_CHANGED: u32 = WM_APP + 5;
 const PANEL_NEWS: u32 = WM_APP + 6;
+const START_KEY: u32 = WM_APP + 7;
+const SWITCH_STEP: u32 = WM_APP + 8;
+const SWITCH_FINISH: u32 = WM_APP + 9;
 
 const SCENE_TIMER: usize = 1;
 const LOOK_TIMER: usize = 2;
 const TIP_TIMER: usize = 3;
 const PANEL_SCENE_TIMER: usize = 4;
+const REVEAL_TIMER: usize = 5;
+const ALT_TIMER: usize = 6;
 const LOOK_STEP: u32 = 100;
 const TIP_DELAY: u32 = 600;
 
@@ -123,6 +131,8 @@ pub struct Dock {
     tray_list: Popup,
     tray_icons: Vec<TrayIcon>, // As the open list shows them.
     panel: Panel,
+    switcher: Switcher,
+    keys_allowed: Arc<Allowed>,
     _target: DesktopWindowTarget,
 }
 
@@ -268,8 +278,13 @@ impl Dock {
         let panel = Panel::new(view.graphics(), panel_window, (input, PANEL_SCENE_TIMER), (input, PANEL_NEWS), pretend)?;
         panel.prepare(&settings.start_pinned);
         everything.Children()?.InsertAtBottom(&panel.root)?; // It rises from behind the dock.
+        let switcher = Switcher::new(view.graphics(), input, Some(on_message), (input, REVEAL_TIMER, ALT_TIMER), test_area.is_some())?;
+        let keys_allowed = Arc::new(Allowed::default());
+        if test_area.is_none() {
+            keys::listen(tell, Messages { start: START_KEY, step: SWITCH_STEP, finish: SWITCH_FINISH }, keys_allowed.clone());
+        }
         Ok(Dock {
-            panel,
+            panel, switcher, keys_allowed,
             hovered: None, tip, tray, tray_list, tray_icons: vec![],
             test: test_area.map(|_| Test::new(settings_file.with_extension("log"))),
             settings, settings_file, view, scenery, seen, input, area, scale, watch, motion,
@@ -395,6 +410,7 @@ impl Dock {
     // Showing and hiding.
 
     fn look_around(&mut self) -> Result<()> {
+        self.keys_allowed.update(self.settings.windows_key_opens_panel, self.settings.alt_tab_opens_switcher && !self.full_screen);
         if !self.has_content() {
             return Ok(());
         }
@@ -466,7 +482,8 @@ impl Dock {
                 self.settle_panel()?;
             }
         }
-        if self.motion.is_moving() || panel_moves {
+        let switcher_moves = self.switcher.step(seconds)?;
+        if self.motion.is_moving() || panel_moves || switcher_moves {
             return Ok(());
         }
         self.frames.running.store(false, Ordering::Release);
@@ -618,6 +635,52 @@ impl Dock {
             Ok(Some(Wish::Act(action))) => { self.act(action); (Ok(()), None) }
             Ok(Some(Wish::Menu(place, entries))) => (Ok(()), Some(Menu { edge: DockEdge::Bottom, owner: self.panel.window, ..self.menu(place, entries) })),
         })
+    }
+
+    // The window switcher.
+
+    fn switch_step(&mut self, by: isize) -> Result<()> {
+        let (front, apps) = (self.front(), &self.facts.apps);
+        let is_test = self.test.is_some();
+        self.switcher.go(by, front, |windows| {
+            windows.iter().filter_map(|window| {
+                let title = window.title();
+                if title.is_empty() || (is_test && !title.starts_with(Test::SAMPLE)) {
+                    return None;
+                }
+                let known = apps.iter().find(|app| app.windows.iter().any(|open| open.window == *window));
+                let icon = known.and_then(|app| app.icon.clone()).or_else(|| window.icon().map(Arc::new));
+                Some(Sign::new(*window, title, icon))
+            }).collect()
+        });
+        if self.switcher.is_moving() {
+            self.keep_moving();
+        }
+        Ok(())
+    }
+
+    fn switch_finish(&mut self, go: bool) -> Result<()> {
+        let Some(window) = self.switcher.finish()?.filter(|_| go) else { return Ok(()) };
+        match &self.test {
+            Some(test) => test.log(&format!("Switch({:?})", window.title())),
+            None => switcher::go_to(window),
+        }
+        Ok(())
+    }
+
+    fn handle_switcher(&mut self, message: u32, at: (i32, i32)) -> Option<Result<()>> {
+        match message {
+            WM_MOUSEMOVE => self.switcher.mouse_moved(at),
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+                let go = self.switcher.click(at);
+                return Some(self.switch_finish(go));
+            }
+            _ => return None,
+        }
+        if self.switcher.is_moving() {
+            self.keep_moving();
+        }
+        Some(Ok(()))
     }
 
     // Dragging.
@@ -1032,6 +1095,12 @@ impl Dock {
     // For tests.
 
     fn answer_test(&mut self, w: usize, l: isize) -> Option<isize> {
+        match w {
+            Test::SWITCH_STEP => { self.switch_step(l).ok()?; return Some(0) }
+            Test::SWITCH_FINISH => { self.switch_finish(l != 0).ok()?; return Some(0) }
+            Test::SWITCHER => return Some(self.switcher.is_shown() as isize | (self.switcher.is_moving() as isize) << 1 | (self.switcher.chosen() as isize) << 8),
+            _ => (),
+        }
         let count = self.view.layout.places.len();
         let pair = |x: i32, y: i32| (x as isize) << 32 | (y as u32) as isize;
         let test = self.test.as_mut()?;
@@ -1049,6 +1118,10 @@ impl Dock {
             Test::PANEL => {
                 let (results, tiles) = self.panel.counts();
                 self.panel.is_open as isize | (self.panel.motion.is_moving() as isize) << 1 | (results as isize) << 8 | (tiles as isize) << 16
+            }
+            Test::SIGN_PART.. => {
+                let (place, _) = self.switcher.sign_place(w - Test::SIGN_PART)?;
+                pair((place.x + place.width / 2.0) as i32, (place.y + place.height / 2.0) as i32)
             }
             Test::PANEL_PART.. => {
                 let ((x, y), panel) = (middle(self.panel.tile_place(w - Test::PANEL_PART)?), self.panel.place());
@@ -1072,7 +1145,19 @@ impl Dock {
         if window == self.panel.window {
             return self.handle_panel(message, w, l);
         }
+        if window == self.switcher.window {
+            return self.handle_switcher(message, (x, y)).map(|done| (done, None));
+        }
         let done = match message {
+            START_KEY => self.toggle_panel(),
+            SWITCH_STEP => self.switch_step(w.0 as isize),
+            SWITCH_FINISH => self.switch_finish(w.0 != 0),
+            WM_TIMER if w.0 == REVEAL_TIMER => {
+                let shown = self.switcher.reveal(rect(self.screen), self.settings.scene);
+                self.keep_moving();
+                shown
+            }
+            WM_TIMER if w.0 == ALT_TIMER => if self.test.is_none() && !switcher::is_alt_down() { self.switch_finish(true) } else { Ok(()) },
             PANEL_NEWS => self.read_panel_news(),
             WM_TIMER if w.0 == PANEL_SCENE_TIMER => self.panel.scenery.step(),
             TRAY_CHANGED => if self.tray_list.is_open { self.show_tray_list() } else { Ok(()) },
