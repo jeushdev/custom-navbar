@@ -1,6 +1,8 @@
 //! Draws text, icons and pixel art into surfaces that Windows' compositor then shows and moves by itself.
 use crate::icon::Icon;
-use crate::layout::{BORDER, RADIUS};
+use crate::layout::BORDER;
+use std::cell::Cell;
+use std::rc::Rc;
 use windows::core::{h, w, Interface, Result, HSTRING, PCWSTR};
 use windows::Foundation::Numerics::{Matrix3x2, Vector2, Vector3};
 use windows::Foundation::Size;
@@ -20,14 +22,18 @@ use windows::UI::Color;
 use windows::UI::Composition::*;
 
 pub const LIGHT: u32 = 0xFFF2F2F5;
-const TINT: u32 = 0xAD262624;
 const OUTLINE: u32 = 0x5CFFFFFF;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Font { Text, Bold, Symbols }
 
+/// What the person chose for all glass, in units and 0xAARRGGBB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style { pub tint: u32, pub radius: f32, pub accent: u32 }
+
 #[derive(Clone)]
 pub struct Graphics {
+    style: Rc<Cell<Style>>, // All copies share it.
     pub compositor: Compositor,
     device: CompositionGraphicsDevice,
     writer: IDWriteFactory,
@@ -42,7 +48,7 @@ pub fn color(argb: u32) -> Color {
 
 impl Graphics {
     /// Needs a thread that keeps handling its messages.
-    pub fn new() -> Result<Self> {
+    pub fn new(style: Style) -> Result<Self> {
         unsafe {
             let queue = CreateDispatcherQueueController(DispatcherQueueOptions {
                 dwSize: size_of::<DispatcherQueueOptions>() as u32,
@@ -56,8 +62,17 @@ impl Graphics {
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let drawing = factory.CreateDevice(&device.expect("it was just made").cast::<IDXGIDevice>()?)?;
             let device = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&drawing)?;
-            Ok(Graphics { compositor, device, writer: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, _queue: queue })
+            Ok(Graphics { style: Rc::new(Cell::new(style)), compositor, device, writer: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, _queue: queue })
         }
+    }
+
+    pub fn style(&self) -> Style {
+        self.style.get()
+    }
+
+    /// Counts for glass that is made from now on.
+    pub fn set_style(&self, style: Style) {
+        self.style.set(style);
     }
 
     pub fn surface(&self, width: f32, height: f32) -> Result<CompositionDrawingSurface> {
@@ -76,12 +91,13 @@ impl Graphics {
     /// Blurred, tinted glass with a light edge.
     pub fn glass(&self, width: f32, height: f32, scale: f32) -> Result<ContainerVisual> {
         let compositor = &self.compositor;
+        let Style { tint, radius, .. } = self.style();
         let size = Vector2 { X: width, Y: height };
         let shape = |inset: f32| -> Result<CompositionRoundedRectangleGeometry> {
             let shape = compositor.CreateRoundedRectangleGeometry()?;
             shape.SetOffset(Vector2 { X: inset, Y: inset })?;
             shape.SetSize(Vector2 { X: width - 2.0 * inset, Y: height - 2.0 * inset })?;
-            shape.SetCornerRadius(Vector2 { X: RADIUS * scale - inset, Y: RADIUS * scale - inset })?;
+            shape.SetCornerRadius(Vector2 { X: radius * scale - inset, Y: radius * scale - inset })?;
             Ok(shape)
         };
         let whole = Place { x: 0.0, y: 0.0, width, height };
@@ -89,7 +105,7 @@ impl Graphics {
         back.SetSize(size)?;
         back.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape(0.0)?)?)?;
         self.sprite(&back, &compositor.CreateHostBackdropBrush()?.cast()?, whole)?;
-        self.sprite(&back, &compositor.CreateColorBrushWithColor(color(TINT))?.cast()?, whole)?;
+        self.sprite(&back, &compositor.CreateColorBrushWithColor(color(tint))?.cast()?, whole)?;
 
         let line = compositor.CreateSpriteShapeWithGeometry(&shape(BORDER * scale / 2.0)?)?;
         line.SetStrokeBrush(&compositor.CreateColorBrushWithColor(color(OUTLINE))?)?;
@@ -241,9 +257,23 @@ impl Pen {
 
     /// Fills a place that has round corners at its bottom only.
     pub fn fill_below(&self, place: Place, radius: f32, argb: u32) -> Result<()> {
-        let clip = D2D_RECT_F { left: place.x, top: place.y, right: place.x + place.width, bottom: place.y + place.height };
-        unsafe { self.0.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
-        let done = self.fill(Place { y: place.y - 2.0 * radius, height: place.height + 2.0 * radius, ..place }, radius, argb);
+        self.inside(place, |pen| pen.fill(Place { y: place.y - 2.0 * radius, height: place.height + 2.0 * radius, ..place }, radius, argb))
+    }
+
+    /// Fills a place that has round corners at its left only.
+    pub fn fill_left(&self, place: Place, radius: f32, argb: u32) -> Result<()> {
+        self.inside(place, |pen| pen.fill(Place { width: place.width + 2.0 * radius, ..place }, radius, argb))
+    }
+
+    /// The top left corner of a round box, drawn as a line.
+    pub fn corner(&self, place: Place, radius: f32, thick: f32, argb: u32) -> Result<()> {
+        self.inside(place, |pen| pen.outline(Place { width: place.width * 3.0, height: place.height * 3.0, ..place }, radius, thick, argb))
+    }
+
+    /// Draws only what is inside this place.
+    pub fn inside(&self, place: Place, draw: impl FnOnce(&Pen) -> Result<()>) -> Result<()> {
+        unsafe { self.0.PushAxisAlignedClip(&rect(place), D2D1_ANTIALIAS_MODE_ALIASED) };
+        let done = draw(self);
         unsafe { self.0.PopAxisAlignedClip() };
         done
     }

@@ -3,7 +3,7 @@
 use crate::canvas::Canvas;
 use crate::dates;
 use crate::dock::start_over;
-use crate::graphics::{paint, Font, Graphics, Pen, Place, LIGHT};
+use crate::graphics::{paint, Font, Graphics, Pen, Place, Style, LIGHT};
 use crate::input::{self, animates};
 use crate::menu::{self, Entry};
 use crate::scene::{DockEdge, SceneKind};
@@ -103,7 +103,7 @@ struct Widget {
     surface: Option<CompositionDrawingSurface>,
     drawn: Option<Drawn>,
     scenery: Picture,
-    scenery_of: Option<(SceneKind, Option<usize>, i32)>,
+    scenery_of: Option<(Option<SceneKind>, Option<usize>, i32)>,
     size: (i32, i32),
     at: (i32, i32), // In the area.
     growth: f64,
@@ -123,6 +123,8 @@ pub struct Widgets {
     cell: i32, // The size of a pixel of the art.
     unit: f32,
     scene: SceneKind,
+    has_scenery: bool, // Around them. The art inside always shows a scene.
+    style: Style,
     state: State,
     file: PathBuf,
     is_saved: bool,
@@ -145,7 +147,7 @@ pub struct Widgets {
 }
 
 /// Shows the widgets until the dock ends. A test's widgets lie on top, with a pretended mouse and samples to show.
-pub fn open(graphics: &Graphics, area: Area, scale: f32, scene: SceneKind, file: PathBuf, is_test: bool) -> Result<()> {
+pub fn open(graphics: &Graphics, area: Area, scale: f32, (scene, has_scenery): (SceneKind, bool), file: PathBuf, is_test: bool) -> Result<()> {
     unsafe {
         let module = GetModuleHandleW(None)?;
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_message), hInstance: module.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
@@ -163,7 +165,7 @@ pub fn open(graphics: &Graphics, area: Area, scale: f32, scene: SceneKind, file:
         let now = Instant::now();
         let (today, hour) = dates::now();
         let mut widgets = Widgets {
-            graphics: graphics.clone(), picture, root, area, cell, unit, scene, state: State::load(&file), is_saved: true,
+            graphics: graphics.clone(), picture, root, area, cell, unit, scene, has_scenery, style: graphics.style(), state: State::load(&file), is_saved: true,
             live: Live { today, hour, now: usage::now(), ..Live::default() },
             readings: Readings::start(Window(picture.0 as isize), NEWS, is_test),
             test: is_test.then(|| Test::new(file.with_extension("log"))),
@@ -186,9 +188,17 @@ pub fn close() {
     with(|widgets| widgets.finish_typing(true).map(|_| widgets.save_now()));
 }
 
-pub fn set_scene(scene: SceneKind) -> Result<()> {
+/// Also takes over the glass that was chosen for the dock.
+pub fn set_look(scene: SceneKind, has_scenery: bool) -> Result<()> {
     with(|widgets| {
-        widgets.scene = scene;
+        let style = widgets.graphics.style();
+        if style != std::mem::replace(&mut widgets.style, style) {
+            widgets.widgets.iter_mut().for_each(|widget| (widget.size, widget.drawn) = ((0, 0), None)); // Makes new glass.
+        }
+        if (scene, has_scenery) == (widgets.scene, widgets.has_scenery) {
+            return widgets.refresh(true);
+        }
+        (widgets.scene, widgets.has_scenery) = (scene, has_scenery);
         let grows = widgets.may_move();
         for widget in &mut widgets.widgets {
             widget.growth = if grows && !widget.covered { 0.0 } else { 1.0 };
@@ -218,7 +228,15 @@ pub fn choices() -> Vec<(Kind, bool)> {
         // Plan usage is only for those who use Claude Code.
         let has_usage = widgets.test.is_some() || crate::settings::folder().join("claude-usage.json").exists();
         Kind::ALL.into_iter().map(|kind| (kind, widgets.state.is_shown(kind))).filter(|(kind, shown)| *kind != Kind::Usage || has_usage || *shown).collect()
-    }).unwrap_or_default()
+    }).unwrap_or_else(|| Kind::ALL.into_iter().map(|kind| (kind, false)).collect())
+}
+
+pub fn may_move() -> bool {
+    with(|widgets| widgets.state.movement).unwrap_or(true)
+}
+
+pub fn toggle_movement() -> Result<()> {
+    with(Widgets::toggle_movement).unwrap_or(Ok(()))
 }
 
 pub fn toggle(kind: Kind) -> Result<()> {
@@ -325,6 +343,16 @@ impl Widgets {
         }
         self.hovered = None;
         self.fill()
+    }
+
+    fn toggle_movement(&mut self) -> Result<()> {
+        self.state.movement ^= true;
+        (self.live.hop, self.live.shaking) = (0, 0);
+        if !self.state.movement {
+            self.widgets.iter_mut().for_each(|widget| widget.growth = 1.0);
+        }
+        self.save();
+        self.refresh(true)
     }
 
     fn update_wants(&mut self) {
@@ -434,9 +462,10 @@ impl Widgets {
             }
         }
         let tasks = (widget.kind == Kind::Tasks).then_some(tasks);
-        let scenery_of = Some((look.scene, tasks, (widget.growth * 1000.0) as i32));
+        let scene = self.has_scenery.then_some(look.scene);
+        let scenery_of = Some((scene, tasks, (widget.growth * 1000.0) as i32));
         if widget.scenery_of != scenery_of {
-            widget.scenery.draw(|on| edge(on, look.scene, tasks, widget.kind as i32, widget.growth))?;
+            widget.scenery.draw(|on| if let Some(scene) = scene { edge(on, scene, tasks, widget.kind as i32, widget.growth) })?;
             widget.scenery_of = scenery_of;
         }
 
@@ -457,6 +486,11 @@ impl Widgets {
         Ok(())
     }
 
+    /// How high a widget may soon be. A list of tasks grows, so others leave it some room.
+    fn room(&self, kind: Kind) -> i32 {
+        if kind == Kind::Tasks { self.px(240.0) as i32 } else { 0 }
+    }
+
     /// Gives a widget its glass and its place. It keeps the distance to its corner of the screen.
     fn resize(&mut self, i: usize, size: (i32, i32)) -> Result<()> {
         let glass = self.graphics.glass(size.0 as f32, size.1 as f32, self.unit)?;
@@ -467,13 +501,14 @@ impl Widgets {
         children.InsertAtBottom(&glass)?;
         (self.widgets[i].glass, self.widgets[i].size) = (Some(glass), size);
         let kind = self.widgets[i].kind;
-        let taken: Vec<_> = self.widgets.iter().filter(|other| other.kind != kind && other.size.0 > 0).map(|other| (other.at.0, other.at.1, other.size.0, other.size.1)).collect();
+        let taken: Vec<_> = self.widgets.iter().filter(|other| other.kind != kind && other.size.0 > 0).map(|other| (other.at.0, other.at.1, other.size.0, other.size.1.max(self.room(other.kind)))).collect();
+        let wanted = (size.0, size.1.max(self.room(kind)));
         let (area, unit) = (self.area_size(), self.unit);
         let Some(shown) = self.state.shown.iter_mut().find(|shown| shown.kind == kind) else { return Ok(()) };
         let at = match shown.spot {
             Some(spot) => spot.place(size, area, unit),
             None => {
-                let at = free_place(size, &taken, area, unit);
+                let at = free_place(wanted, &taken, area, unit);
                 shown.spot = Some(Spot::of(at, size, area, unit));
                 self.is_saved = false;
                 at
@@ -792,13 +827,7 @@ impl Widgets {
             Choice::RemoveDone => self.state.tasks.retain(|task| !task.done),
             Choice::RemoveHabit(i) => if i < self.state.habits.len() { self.state.habits.remove(i); },
             Choice::ForgetTown => (self.state.town, self.live.weather) = (None, Report::Unknown),
-            Choice::Movement => {
-                self.state.movement ^= true;
-                (self.live.hop, self.live.shaking) = (0, 0);
-                if !self.state.movement {
-                    self.widgets.iter_mut().for_each(|widget| widget.growth = 1.0);
-                }
-            }
+            Choice::Movement => return self.toggle_movement(),
         }
         self.save();
         self.refresh(true)
@@ -1053,7 +1082,7 @@ fn draw_piece(graphics: &Graphics, pen: &Pen, piece: &Piece, drawn: &Drawn, unit
             if !on {
                 return pen.outline(place, 3.0 * unit, 1.5 * unit, LIGHT);
             }
-            pen.fill(place, 3.0 * unit, 0xFF6CC24A)?;
+            pen.fill(place, 3.0 * unit, graphics.style().accent)?;
             let at = |x: f32, y: f32| (place.x + x * unit, place.y + y * unit);
             pen.line(at(3.5, 7.8), at(6.5, 10.8), 2.0 * unit, 0xFF1D2A18)?;
             pen.line(at(6.0, 10.8), at(11.5, 4.5), 2.0 * unit, 0xFF1D2A18)

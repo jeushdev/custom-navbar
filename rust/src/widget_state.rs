@@ -211,7 +211,7 @@ pub fn free_place(size: (i32, i32), taken: &[(i32, i32, i32, i32)], area: (i32, 
     let bottom = area.1 - px(110.0);
     let scenery = px(54.0);
     let mut left = area.0 - side - size.0;
-    while left >= side {
+    while left >= 0 {
         let mut top = above;
         while top + size.1 <= bottom {
             let hit = taken.iter().find(|(x, y, width, height)| {

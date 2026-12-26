@@ -1,11 +1,11 @@
 //! Where everything on the dock goes: in a row, or below each other on an upright dock. Sizes are in units that are one
 //! pixel large on a screen without scaling.
 use crate::graphics::Place;
+use crate::look::Along;
 use crate::scene::DockEdge;
 
 pub const THICKNESS: f32 = 44.0;
 pub const GAP_TO_EDGE: f32 = 8.0;
-pub const RADIUS: f32 = 14.0;
 pub const BORDER: f32 = 1.5;
 /// Room for one app.
 pub const CELL: (f32, f32) = (36.0, 38.0);
@@ -53,14 +53,19 @@ pub fn arrange(upright: bool, items: &[Item]) -> Layout {
     if upright { Layout { width: THICKNESS, height: length, places } } else { Layout { width: length, height: THICKNESS, places } }
 }
 
-/// The top left corner of a dock of this size, in pixels, in the middle of its edge of the area.
-pub fn corner(edge: DockEdge, (left, top, right, bottom): (i32, i32, i32, i32), (width, height): (i32, i32), gap: i32) -> (i32, i32) {
-    let (middle_x, middle_y) = (left + (right - left - width) / 2, top + (bottom - top - height) / 2);
+/// The top left corner of a dock of this size, in pixels, somewhere along its edge of the area.
+pub fn corner(edge: DockEdge, along: Along, (left, top, right, bottom): (i32, i32, i32, i32), (width, height): (i32, i32), gap: i32) -> (i32, i32) {
+    let place = |from: i32, to: i32, long: i32| match along {
+        Along::Start => from + gap,
+        Along::Middle => from + (to - from - long) / 2,
+        Along::End => to - gap - long,
+    };
+    let (x, y) = (place(left, right, width), place(top, bottom, height));
     match edge {
-        DockEdge::Bottom => (middle_x, bottom - gap - height),
-        DockEdge::Top => (middle_x, top + gap),
-        DockEdge::Left => (left + gap, middle_y),
-        DockEdge::Right => (right - gap - width, middle_y),
+        DockEdge::Bottom => (x, bottom - gap - height),
+        DockEdge::Top => (x, top + gap),
+        DockEdge::Left => (left + gap, y),
+        DockEdge::Right => (right - gap - width, y),
     }
 }
 
@@ -82,9 +87,17 @@ mod tests {
 
     #[test]
     fn stays_in_the_middle_of_each_edge() {
-        let place = |edge| corner(edge, (100, 0, 1100, 600), (400, 44), 8);
+        let place = |edge| corner(edge, Along::Middle, (100, 0, 1100, 600), (400, 44), 8);
         assert_eq!([DockEdge::Bottom, DockEdge::Top].map(place), [(400, 548), (400, 8)]);
-        let place = |edge| corner(edge, (100, 0, 1100, 600), (44, 400), 8);
+        let place = |edge| corner(edge, Along::Middle, (100, 0, 1100, 600), (44, 400), 8);
         assert_eq!([DockEdge::Left, DockEdge::Right].map(place), [(108, 100), (1048, 100)]);
+    }
+
+    #[test]
+    fn goes_to_the_corners() {
+        let place = |edge, along, size| corner(edge, along, (100, 0, 1100, 600), size, 8);
+        assert_eq!(place(DockEdge::Bottom, Along::Start, (400, 44)), (108, 548));
+        assert_eq!(place(DockEdge::Top, Along::End, (400, 44)), (692, 8));
+        assert_eq!(place(DockEdge::Right, Along::End, (44, 400)), (1048, 192));
     }
 }

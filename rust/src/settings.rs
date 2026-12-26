@@ -1,4 +1,5 @@
 //! What the person chose, in the same file and format as the C# dock, so that either one can take over from the other.
+use crate::look::Look;
 use crate::scene::{DockEdge, SceneKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -18,6 +19,8 @@ pub struct Settings {
     /// The taskbar's own auto-hide setting, kept only while the dock is hiding it.
     pub taskbar_state_before: Option<i32>,
     /// Settings that only the other dock knows.
+    #[serde(deserialize_with = "look_or_original")]
+    pub look: Look,
     #[serde(flatten)]
     others: Map<String, Value>,
 }
@@ -33,9 +36,15 @@ impl Default for Settings {
             alt_tab_opens_switcher: true,
             hide_taskbar: false,
             taskbar_state_before: None,
+            look: Look::default(),
             others: Map::new(),
         }
     }
+}
+
+/// A look from a newer version may have choices that this one doesn't know. That must not lose the other settings.
+fn look_or_original<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Look, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).unwrap_or_default())
 }
 
 pub fn folder() -> PathBuf {
@@ -87,7 +96,17 @@ mod tests {
         let settings: Settings = serde_json::from_str(text).unwrap();
         assert_eq!((settings.edge, settings.scene, settings.taskbar_state_before), (DockEdge::Right, SceneKind::CherryBlossom, Some(2)));
         let value = |text: &str| serde_json::from_str::<Value>(text).unwrap();
-        assert_eq!(value(&serde_json::to_string(&settings).unwrap()), value(text));
+        let mut saved = value(&serde_json::to_string(&settings).unwrap());
+        saved.as_object_mut().unwrap().remove("Look");
+        assert_eq!(saved, value(text));
+    }
+
+    #[test]
+    fn an_unknown_look_loses_nothing_else() {
+        let settings: Settings = serde_json::from_str(r#"{"Pinned":["Brave"],"Look":{"Tint":"Gold"}}"#).unwrap();
+        assert_eq!((settings.pinned, settings.look), (vec!["Brave".to_string()], Look::default()));
+        let settings: Settings = serde_json::from_str(r#"{"Look":{"Tint":"Plum"}}"#).unwrap();
+        assert_eq!(settings.look, Look { tint: crate::look::Tint::Plum, ..Look::default() });
     }
 
     #[test]

@@ -1,6 +1,7 @@
 pub mod apps;
 pub mod canvas;
 pub mod dates;
+pub mod customize;
 pub mod dock;
 pub mod files;
 pub mod graphics;
@@ -9,6 +10,7 @@ pub mod icon;
 pub mod input;
 pub mod keys;
 pub mod layout;
+pub mod look;
 pub mod lookup;
 pub mod menu;
 pub mod motion;

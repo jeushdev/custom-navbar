@@ -18,9 +18,10 @@ pub struct Scenery {
     pub visual: SpriteVisual,
     picture: Option<CompositionDrawingSurface>,
     scene: Option<Scene>,
-    at: (i32, i32),
     cell: i32,
     growth: f64, // From 0 for nothing to 1 for all of it.
+    pub is_off: bool, // Then there is nothing around it at all.
+    bounds: RECT,
     pub is_calm: bool,
     is_moving: bool,
     last_step: Instant,
@@ -34,7 +35,7 @@ impl Scenery {
     pub fn new(graphics: &Graphics, window: HWND, timer: usize) -> Result<Self> {
         let now = Instant::now();
         Ok(Scenery {
-            graphics: graphics.clone(), visual: graphics.compositor.CreateSpriteVisual()?, picture: None, scene: None, at: (0, 0), cell: 1,
+            graphics: graphics.clone(), visual: graphics.compositor.CreateSpriteVisual()?, picture: None, scene: None, is_off: false, bounds: RECT::default(), cell: 1,
             growth: 0.0, is_calm: false, is_moving: false, last_step: now, last_particle_step: now, window, timer,
         })
     }
@@ -45,12 +46,18 @@ impl Scenery {
 
     /// Makes new scenery for something at this place in the window, in pixels.
     pub fn surround(&mut self, place: RECT, kind: SceneKind, edge: DockEdge, scale: f32) -> Result<()> {
+        if self.is_off {
+            self.bounds = place;
+            return self.clear();
+        }
         self.cell = (3.0 * scale).round() as i32;
         let art = |pixels: i32| (pixels as f32 / self.cell as f32).round() as i32;
         let scene = Scene::new(kind, edge, art(place.right - place.left), art(place.bottom - place.top));
-        self.at = (place.left - scene.dock_x * self.cell, place.top - scene.dock_y * self.cell);
-        self.visual.SetOffset(Vector3 { X: self.at.0 as f32, Y: self.at.1 as f32, Z: 0.0 })?;
-        self.visual.SetSize(Vector2 { X: (scene.width() * self.cell) as f32, Y: (scene.height() * self.cell) as f32 })?;
+        let (left, top) = (place.left - scene.dock_x * self.cell, place.top - scene.dock_y * self.cell);
+        let (width, height) = (scene.width() * self.cell, scene.height() * self.cell);
+        self.bounds = RECT { left, top, right: left + width, bottom: top + height };
+        self.visual.SetOffset(Vector3 { X: left as f32, Y: top as f32, Z: 0.0 })?;
+        self.visual.SetSize(Vector2 { X: width as f32, Y: height as f32 })?;
         let picture = self.graphics.surface(scene.width() as f32, scene.height() as f32)?;
         let brush = self.graphics.compositor.CreateSurfaceBrushWithSurface(&picture)?;
         brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
@@ -62,9 +69,7 @@ impl Scenery {
 
     /// Where all of it is in the window.
     pub fn place(&self) -> RECT {
-        let (left, top) = self.at;
-        let (width, height) = self.scene.as_ref().map_or((0, 0), |scene| (scene.width() * self.cell, scene.height() * self.cell));
-        RECT { left, top, right: left + width, bottom: top + height }
+        self.bounds
     }
 
     fn draw(&mut self, move_particles: bool) -> Result<()> {
@@ -75,7 +80,7 @@ impl Scenery {
     }
 
     pub fn grow_from(&mut self, growth: f64) -> Result<()> {
-        self.growth = if animates() { growth } else { 1.0 };
+        self.growth = if animates() && !self.is_off { growth } else { 1.0 };
         self.draw(false)?;
         self.update_timer();
         Ok(())
@@ -103,7 +108,7 @@ impl Scenery {
 
     fn update_timer(&mut self) {
         unsafe {
-            if self.is_moving && (self.growth < 1.0 || !self.is_calm) && animates() {
+            if self.is_moving && !self.is_off && (self.growth < 1.0 || !self.is_calm) && animates() {
                 self.last_step = Instant::now();
                 SetTimer(self.window, self.timer, if self.growth < 1.0 { GROW_STEP } else { PARTICLE_STEP }, None);
             } else {

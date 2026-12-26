@@ -3,6 +3,7 @@
 use crate::hiding::Situation;
 use crate::settings::Settings;
 use crate::tray::TrayMessage;
+use crate::widget_state::{self, Kind};
 use crate::windows_list::{windows_of_class, Window};
 use std::io::Write;
 use std::path::PathBuf;
@@ -42,6 +43,8 @@ impl Test {
     pub const FAIL: usize = 10;
     /// The middle of the first sign in the switcher.
     pub const SIGN_PART: usize = 20_000;
+    /// The middle of the first thing to click in the Customize window: its pages, the original look, closing, then options.
+    pub const CUSTOMIZE_PART: usize = 30_000;
     /// The windows that the switcher shows in a test.
     pub const SAMPLE: &str = "Dockcraft sample";
     /// The middle of the Start panel's first tile, from the panel's corner. Higher numbers are the tiles after it.
@@ -225,6 +228,12 @@ impl Driver {
         unsafe { SendMessageW(self.window("Dockcraft Start"), message, WPARAM(w), LPARAM((y as isize) << 16 | x as u16 as isize)) };
     }
 
+    /// Clicks on something in the Customize window.
+    pub fn customize(&self, i: usize) {
+        let (x, y) = self.pair(Test::CUSTOMIZE_PART + i);
+        unsafe { SendMessageW(self.window("Dockcraft Customize"), WM_LBUTTONDOWN, WPARAM(0), LPARAM((y as isize) << 16 | x as isize)) };
+    }
+
     pub fn type_text(&self, text: &str) {
         text.encode_utf16().for_each(|unit| self.tell_panel(WM_CHAR, unit as usize, (0, 0)));
     }
@@ -269,6 +278,20 @@ impl Driver {
 
     pub fn log(&self) -> String {
         std::fs::read_to_string(self.folder.join("settings.log")).unwrap_or_default()
+    }
+
+    /// What the widgets have saved, and what they would have done outside of the dock.
+    pub fn widgets(&self) -> (widget_state::State, String) {
+        (widget_state::State::load(&self.folder.join("widgets.json")), std::fs::read_to_string(self.folder.join("widgets.log")).unwrap_or_default())
+    }
+
+    pub fn widget(&self, kind: Kind) -> Option<Window> {
+        windows_of_class("Dockcraft widget").into_iter().find(|window| window.process() == self.process.id() && window.title() == kind.name())
+    }
+
+    pub fn tell_widget(&self, kind: Kind, message: u32, w: usize, l: isize) -> isize {
+        let window = self.widget(kind).unwrap_or_else(|| panic!("{} does not show", kind.name()));
+        unsafe { SendMessageW(window.handle(), message, WPARAM(w), LPARAM(l)) }.0
     }
 
     pub fn settings(&self) -> Settings {
