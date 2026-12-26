@@ -6,6 +6,17 @@ edition = "2021"
 [workspace]
 exclude = ["trial"]
 
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Newer versions need a linker tool that this PC's Rust does not have.
+windows = { version = "0.58", features = [
+  "Foundation", "Media_Control", "Networking_Connectivity", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi",
+  "Win32_Storage_EnhancedStorage", "Win32_Storage_Packaging_Appx", "Win32_System_Com", "Win32_System_Com_StructuredStorage",
+  "Win32_System_Ole", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
 [profile.release]
 lto = "thin"
 panic = "abort"

@@ -1,0 +1,97 @@
+//! What the person chose, in the same file and format as the C# dock, so that either one can take over from the other.
+use crate::scene::{DockEdge, SceneKind};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Settings {
+    pub edge: DockEdge,
+    pub scene: SceneKind,
+    pub pinned: Vec<String>,
+    /// The apps pinned in the Start panel. None until the panel first opens and copies the ones from Windows.
+    pub start_pinned: Option<Vec<String>>,
+    pub windows_key_opens_panel: bool,
+    pub alt_tab_opens_switcher: bool,
+    pub hide_taskbar: bool,
+    /// The taskbar's own auto-hide setting, kept only while the dock is hiding it.
+    pub taskbar_state_before: Option<i32>,
+    /// Settings that only the other dock knows.
+    #[serde(flatten)]
+    others: Map<String, Value>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            edge: DockEdge::Bottom,
+            scene: SceneKind::Snow,
+            pinned: ["Microsoft.Windows.Explorer", "Brave", "Claude_pzs8sxrjxfjjc!Claude"].map(String::from).to_vec(),
+            start_pinned: None,
+            windows_key_opens_panel: true,
+            alt_tab_opens_switcher: true,
+            hide_taskbar: false,
+            taskbar_state_before: None,
+            others: Map::new(),
+        }
+    }
+}
+
+pub fn folder() -> PathBuf {
+    PathBuf::from(std::env::var_os("USERPROFILE").expect("Windows always sets USERPROFILE")).join(".custom-dock")
+}
+
+impl Settings {
+    /// The person's settings, or the usual ones if there is no readable file.
+    pub fn load(file: &Path) -> Self {
+        std::fs::read(file).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, file: &Path) -> std::io::Result<()> {
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        std::fs::write(file, serde_json::to_vec(self)?)
+    }
+}
+
+/// The C# dock writes these choices as numbers.
+macro_rules! as_number {
+    ($kind:ty: $($value:ident = $number:literal),+) => {
+        impl Serialize for $kind {
+            fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+                to.serialize_u8(match self { $(Self::$value => $number),+ })
+            }
+        }
+        impl<'de> Deserialize<'de> for $kind {
+            fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+                match u8::deserialize(from)? {
+                    $($number => Ok(Self::$value),)+
+                    other => Err(serde::de::Error::custom(format!("unknown choice {other}"))),
+                }
+            }
+        }
+    };
+}
+as_number!(SceneKind: Snow = 0, Grass = 1, CherryBlossom = 2);
+as_number!(DockEdge: Bottom = 0, Top = 1, Left = 2, Right = 3);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_a_file_of_the_csharp_dock_as_it_is() {
+        let text = r#"{"Edge":3,"Scene":2,"Pinned":["Brave"],"StartPinned":null,"WindowsKeyOpensPanel":false,"AltTabOpensSwitcher":true,"HideTaskbar":true,"TaskbarStateBefore":2,"BarSpot":1}"#;
+        let settings: Settings = serde_json::from_str(text).unwrap();
+        assert_eq!((settings.edge, settings.scene, settings.taskbar_state_before), (DockEdge::Right, SceneKind::CherryBlossom, Some(2)));
+        let value = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        assert_eq!(value(&serde_json::to_string(&settings).unwrap()), value(text));
+    }
+
+    #[test]
+    fn uses_the_usual_settings_for_a_missing_file() {
+        assert_eq!(Settings::load(Path::new("no such file")), Settings::default());
+    }
+}
