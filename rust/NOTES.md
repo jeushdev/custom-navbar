@@ -11,8 +11,17 @@ Easy to change later. Newest last.
   30 seconds, it gives up and the Windows taskbar comes back.
 - If the safeguard process ends, the dock starts a new one. Without a safeguard the taskbar is never hidden.
 - Both docks share their settings file and refuse to run at the same time.
+- The Customize window opens from the dock's menu. All choices start out as the original look, count at once and are saved
+  under `Look` in the settings file. The C# dock drops them when it saves its own settings.
+- A dock that would be too long for its side of the screen is drawn smaller until it fits.
+- Without scenery, Alt+Tab still uses the scene that was chosen last.
 
 # Building on this
+
+To add settings, add a page or a row to `pages` in `customize.rs`, with an `Action` for each option. The window shows them,
+handles the mouse and keyboard, and is drawn again after every action. A page has room for about 420 units and doesn't
+scroll yet. Use `Graphics::style()` for the chosen glass color, corners and highlight color.
+
 
 `dock.rs` owns the window that shows everything and passes messages on. `graphics.rs` draws glass, text and icons,
 `popup.rs` is for small windows, `watch.rs` reads apps, battery, network, music and usage on its own thread,

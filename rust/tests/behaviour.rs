@@ -377,3 +377,72 @@ fn starts_over_when_drawing_fails() {
         sleep(Duration::from_millis(15));
     }
 }
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn customizes_the_dock() {
+    use dockcraft::look::{Along, Look, Piece, Size, Tint};
+    let mut dock = start("customize", 0);
+    let (x, y) = dock.part(0);
+    dock.ask(Test::SET_MENU_CHOICE, 7);
+    dock.send(WM_RBUTTONUP, x, y);
+    assert!(dock.sees("Dockcraft Customize"));
+    const ORIGINAL: usize = 5; // After the pages.
+    const CLOSE: usize = 6;
+    const FIRST: usize = 7;
+    let [left, top, right, bottom] = dock.area;
+    let still = |dock: &mut Driver| dock.until("it stands still", |dock| !dock.state().moving && !dock.state().scenery_away);
+
+    // Along the edge, to a corner of the screen.
+    dock.customize(FIRST + 4 + 2);
+    still(&mut dock);
+    let place = dock.place();
+    assert!(right - place.right < 20 && bottom - place.bottom < 20 && dock.settings().look.along == Along::End, "{place:?}");
+    // Another side.
+    dock.customize(FIRST + 2);
+    still(&mut dock);
+    let place = dock.place();
+    assert!(place.left - left < 20 && bottom - place.bottom < 20 && place.top > top && dock.state().edge == 2, "{place:?}");
+    dock.customize(FIRST);
+    still(&mut dock);
+
+    // Sizes.
+    let normal = dock.place();
+    dock.customize(FIRST + 7 + 2);
+    let large = dock.place();
+    assert_eq!(dock.settings().look.size, Size::Large);
+    assert!(large.bottom - large.top > normal.bottom - normal.top && large.right - large.left <= right - left, "{large:?}");
+    dock.customize(FIRST + 7);
+    let small = dock.place();
+    assert!(small.bottom - small.top < normal.bottom - normal.top, "{small:?}");
+
+    // A color, and no scenery.
+    dock.customize(1);
+    dock.customize(FIRST + 1);
+    dock.customize(2);
+    dock.customize(FIRST + 3);
+    assert!(dock.settings().look.tint == Tint::Night && dock.settings().look.no_scenery);
+
+    // Pieces go and come back, and the last of a group takes its line with it.
+    let parts = dock.state().parts;
+    dock.customize(3);
+    for i in 3..6 {
+        dock.customize(FIRST + i);
+    }
+    assert_eq!((dock.state().parts, dock.settings().look.hidden), (parts - 4, vec![Piece::Tray, Piece::Status, Piece::Clock]));
+    dock.customize(FIRST + 5);
+    assert_eq!(dock.state().parts, parts - 2);
+
+    // Keys.
+    dock.customize(4);
+    dock.customize(FIRST);
+    assert!(!dock.settings().windows_key_opens_panel);
+
+    // All of it is there again with the next dock, until the original look comes back.
+    dock.customize(ORIGINAL);
+    assert_eq!((dock.settings().look, dock.state().parts), (Look::default(), parts));
+    assert!(!dock.settings().windows_key_opens_panel, "keys are not part of the look");
+    still(&mut dock);
+    dock.customize(CLOSE);
+    assert!(!dock.sees("Dockcraft Customize"));
+}

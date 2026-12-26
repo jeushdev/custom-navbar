@@ -427,6 +427,32 @@ unsafe fn full(args: &[String], mut screen: RECT, started: u32) {
     phase("after it all", &mut || wait(6.0));
 }
 
+/// Goes through the Customize window and changes the dock with it.
+/// Usage: measure customize <folder> <program> [where to end at the right]
+unsafe fn customize(args: &[String], mut screen: RECT, backdrop: HWND, started: u32) {
+    screen.right = args.get(2).map_or(screen.right, |right| right.parse().expect("a number of pixels"));
+    let area = [screen.left, screen.top + 1, screen.right, screen.bottom];
+    let dock = Driver::start(&args[1], "customize-pictures", area, 0, 0);
+    let wait = |seconds: f64| {
+        let end = now() + seconds;
+        while now() < end && last_input() == started { thread::sleep(Duration::from_millis(20)); }
+        last_input() == started
+    };
+    let (x, y) = dock.part(0);
+    dock.ask(Test::SET_MENU_CHOICE, 7);
+    dock.send(WM_RBUTTONUP, x, y);
+    // Pages come first, then two buttons, then the options of the open page.
+    let steps: [(&str, &[usize]); 7] = [
+        ("1-place", &[]), ("2-colors", &[1]), ("3-scenery", &[2]), ("4-show", &[3]), ("5-keys", &[4]),
+        ("6-night-corner", &[2, 9, 1, 8, 17, 0, 11, 18]), ("7-left-plum", &[2, 8, 1, 10, 18, 0, 9, 12]),
+    ];
+    for (name, clicks) in steps {
+        clicks.iter().for_each(|i| dock.customize(*i));
+        if !wait(2.6) { println!("stopped: someone used the mouse or keyboard"); return; }
+        println!("{name}: {}", picture(&format!("{}/{name}.bmp", args[0]), backdrop, &[dock.process.id()], RECT { top: screen.top + 1, ..screen }));
+    }
+}
+
 unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     let (on, stop, frames) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(vec![])));
     let watcher = { let (on, stop, frames) = (on.clone(), stop.clone(), frames.clone()); thread::spawn(move || watch(screen, on, stop, frames)) };
@@ -443,6 +469,10 @@ unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     }
     if args[0] == "panel" {
         panels(&args[1..], screen, backdrop, started);
+        return;
+    }
+    if args[0] == "customize" {
+        customize(&args[1..], screen, backdrop, started);
         return;
     }
     if args[0] == "full" {

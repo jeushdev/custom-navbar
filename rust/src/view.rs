@@ -4,6 +4,7 @@ use crate::apps::DockItem;
 use crate::graphics::{color, paint, Font, Graphics, Place, Text, LIGHT};
 use crate::icon::Icon;
 use crate::layout::{self, arrange, is_upright, Item, Layout, Part, CELL};
+use crate::look::{Along, Look, Piece};
 use crate::scene::DockEdge;
 use crate::status::{Battery, Network, Track};
 use std::sync::Arc;
@@ -16,7 +17,6 @@ const ICON: f32 = 24.0;
 const START_ICON: f32 = 21.0;
 const FAINT: u32 = 0x33FFFFFF;
 pub const HOVERED: u32 = 0x26FFFFFF;
-const USED: u32 = 0xFF6CC24A;
 
 /// What the dock says at the moment.
 #[derive(Clone, Default, PartialEq)]
@@ -77,27 +77,40 @@ impl View {
     }
 
     /// Rebuilds the dock for new facts or another edge.
-    pub fn show(&mut self, facts: &Facts, edge: DockEdge) -> Result<()> {
+    pub fn show(&mut self, facts: &Facts, edge: DockEdge, look: &Look) -> Result<()> {
         let upright = is_upright(edge);
         self.music_buttons.clear();
         let mut labels = vec![]; // With places inside their part, until the layout is known.
         let mut items = vec![Item::new(Part::Start, CELL.0, CELL.1)];
-        let search = self.text("\u{E721}", Font::Symbols, 15.0)?;
-        items.push(Item::new(Part::Search, search.width + 12.0, search.height + 6.0));
-        labels.push((Part::Search, Label { x: 6.0, y: 3.0, text: search }));
+        if look.shows(Piece::Search) {
+            let search = self.text("\u{E721}", Font::Symbols, 15.0)?;
+            items.push(Item::new(Part::Search, search.width + 12.0, search.height + 6.0));
+            labels.push((Part::Search, Label { x: 6.0, y: 3.0, text: search }));
+        }
         items.extend((0..facts.apps.len()).map(|i| Item::new(Part::App(i), CELL.0, CELL.1)));
         let line = || if upright { Item::new(Part::Line, 22.0, 1.5).spaced(7.0, 7.0) } else { Item::new(Part::Line, 1.5, 22.0).spaced(8.0, 8.0) };
-        items.push(line());
-        if let Some(track) = &facts.track {
-            items.push(self.music(track, upright, &mut labels)?);
+        let mut groups = [vec![], vec![]];
+        if let Some(track) = facts.track.as_ref().filter(|_| look.shows(Piece::Music)) {
+            groups[0].push(self.music(track, upright, &mut labels)?);
         }
-        items.push(self.usage(facts.usage.as_ref(), upright, &mut labels)?);
-        items.push(line());
-        let tray = self.text("\u{E70E}", Font::Symbols, 12.0)?;
-        items.push(Item::new(Part::Tray, tray.width + 12.0, tray.height + 6.0));
-        labels.push((Part::Tray, Label { x: 6.0, y: 3.0, text: tray }));
-        items.push(self.status(facts, upright, &mut labels)?);
-        items.push(self.clock(facts, upright, &mut labels)?);
+        if look.shows(Piece::Usage) {
+            groups[0].push(self.usage(facts.usage.as_ref(), upright, &mut labels)?);
+        }
+        if look.shows(Piece::Tray) {
+            let tray = self.text("\u{E70E}", Font::Symbols, 12.0)?;
+            groups[1].push(Item::new(Part::Tray, tray.width + 12.0, tray.height + 6.0));
+            labels.push((Part::Tray, Label { x: 6.0, y: 3.0, text: tray }));
+        }
+        if look.shows(Piece::Status) {
+            groups[1].push(self.status(facts, upright, &mut labels)?);
+        }
+        if look.shows(Piece::Clock) {
+            groups[1].push(self.clock(facts, upright, &mut labels)?);
+        }
+        for group in groups.into_iter().filter(|group| !group.is_empty()) {
+            items.push(line());
+            items.extend(group);
+        }
 
         self.layout = arrange(upright, &items);
         self.build(facts, &labels)
@@ -223,7 +236,7 @@ impl View {
                         pen.fill(self.pixels(bar), 2.5 * scale, FAINT)?;
                         let used = facts.usage.as_ref().map_or(0.0, |(percent, _)| percent.clamp(0.0, 100.0) as f32 / 100.0);
                         if used > 0.0 {
-                            pen.fill(self.pixels(Place { width: bar.width * used, ..bar }), 2.5 * scale, USED)?;
+                            pen.fill(self.pixels(Place { width: bar.width * used, ..bar }), 2.5 * scale, graphics.style().accent)?;
                         }
                     }
                     Part::App(i) => {
@@ -362,7 +375,7 @@ fn start_icon() -> Icon {
 }
 
 /// The dock's place in its area, for a window that covers the whole area.
-pub fn corner_in(area: (i32, i32, i32, i32), edge: DockEdge, size: (i32, i32), scale: f32) -> (i32, i32) {
-    let (x, y) = layout::corner(edge, area, size, (layout::GAP_TO_EDGE * scale).round() as i32);
+pub fn corner_in(area: (i32, i32, i32, i32), edge: DockEdge, along: Along, size: (i32, i32), scale: f32) -> (i32, i32) {
+    let (x, y) = layout::corner(edge, along, area, size, (layout::GAP_TO_EDGE * scale).round() as i32);
     (x - area.0, y - area.1)
 }

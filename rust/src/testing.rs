@@ -42,6 +42,8 @@ impl Test {
     pub const FAIL: usize = 10;
     /// The middle of the first sign in the switcher.
     pub const SIGN_PART: usize = 20_000;
+    /// The middle of the first thing to click in the Customize window: its pages, the original look, closing, then options.
+    pub const CUSTOMIZE_PART: usize = 30_000;
     /// The windows that the switcher shows in a test.
     pub const SAMPLE: &str = "Dockcraft sample";
     /// The middle of the Start panel's first tile, from the panel's corner. Higher numbers are the tiles after it.
@@ -223,6 +225,12 @@ impl Driver {
     /// Sends a message to the Start panel, at this place in it.
     pub fn tell_panel(&self, message: u32, w: usize, (x, y): (i32, i32)) {
         unsafe { SendMessageW(self.window("Dockcraft Start"), message, WPARAM(w), LPARAM((y as isize) << 16 | x as u16 as isize)) };
+    }
+
+    /// Clicks on something in the Customize window.
+    pub fn customize(&self, i: usize) {
+        let (x, y) = self.pair(Test::CUSTOMIZE_PART + i);
+        unsafe { SendMessageW(self.window("Dockcraft Customize"), WM_LBUTTONDOWN, WPARAM(0), LPARAM((y as isize) << 16 | x as isize)) };
     }
 
     pub fn type_text(&self, text: &str) {

@@ -295,7 +295,7 @@ impl Panel {
             pen.outline(place, 18.0 * scale, scale.round().max(1.0), 0x40FFFFFF)?;
             let middle = |place: Place, text: &Text| (place.y + (place.height - text.height) / 2.0).round();
             pen.text(&search, place.x + (15.0 * scale).round(), middle(place, &search), LIGHT)?;
-            pen.fill_below(self.pixels(footer), 12.5 * scale, 0x26000000)?;
+            pen.fill_below(self.pixels(footer), (self.graphics.style().radius - 1.5) * scale, 0x26000000)?;
             pen.fill(self.pixels(Place { height: 1.0 / scale, ..footer }), 0.0, 0x26FFFFFF)?;
             let place = self.pixels(account_place);
             pen.text(&person, place.x + (8.0 * scale).round(), middle(place, &person), LIGHT)?;

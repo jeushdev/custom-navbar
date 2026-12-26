@@ -1,10 +1,12 @@
 //! The dock itself: where it is, when it shows, and what happens when it is clicked or dragged.
 use crate::apps::{self, DockItem};
+use crate::customize::{self, Customize};
 use crate::graphics::{Font, Graphics, Place, Text, LIGHT};
 use crate::hiding::{Hiding, Situation};
 use crate::input::{self, animates, InputWatch};
 use crate::keys::{self, Allowed, Messages};
-use crate::layout::{is_upright, Part};
+use crate::layout::{is_upright, Part, GAP_TO_EDGE};
+use crate::look::Change;
 use crate::lookup::Pretend;
 use crate::menu::{self, Entry};
 use crate::motion::Motion;
@@ -89,6 +91,9 @@ pub enum Action {
     WindowsKeyOpensPanel,
     AltTabOpensSwitcher,
     HideTaskbar(bool),
+    /// Opens the Customize window.
+    Customize,
+    Change(Change),
     /// Opens something from the Start panel.
     Run(Target),
     RunAsAdministrator(String),
@@ -111,7 +116,8 @@ pub struct Dock {
     screen: Area,
     area: Area, // The part of the screen without a visible taskbar.
     corner: (i32, i32), // The dock's place in the area.
-    scale: f32,
+    scale: f32, // Of the dock, which the person can make smaller or larger.
+    screen_scale: f32,
     watch: Watch,
     facts: Facts,
     motion: Motion,
@@ -134,6 +140,7 @@ pub struct Dock {
     tray_icons: Vec<TrayIcon>, // As the open list shows them.
     panel: Panel,
     switcher: Switcher,
+    customize: Customize,
     taskbar: Taskbar,
     looks: u32,
     had_focus: bool, // The panel or the list of tray icons, so losing it closes them.
@@ -269,8 +276,9 @@ impl Dock {
         DwmSetWindowAttribute(seen, DWMWA_USE_HOSTBACKDROPBRUSH, &yes as *const _ as _, 4)?;
         SetPropW(seen, w!("NonRudeHWND"), HANDLE(1 as _))?; // Else Windows could take it for a full screen app.
 
-        let view = View::new(Graphics::new()?, scale)?;
-        let scenery = Scenery::new(view.graphics(), input, SCENE_TIMER)?;
+        let view = View::new(Graphics::new(settings.look.style())?, scale)?;
+        let mut scenery = Scenery::new(view.graphics(), input, SCENE_TIMER)?;
+        scenery.is_off = settings.look.no_scenery;
         view.root.Children()?.InsertAtTop(&scenery.visual)?;
         let target = view.compositor().cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(seen, false)?;
         let everything = view.compositor().CreateContainerVisual()?;
@@ -287,17 +295,19 @@ impl Dock {
         let tray = Tray::start(tell, TRAY_CHANGED, test_area.map(|_| "Dockcraft test tray"));
         let panel_window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, panel_class, w!("Dockcraft Start"), WS_POPUP, 0, 0, 0, 0, input, None, module, None)?;
         let pretend = test_area.map(|_| Pretend { files: settings_file.with_file_name("files") });
-        let panel = Panel::new(view.graphics(), panel_window, (input, PANEL_SCENE_TIMER), (input, PANEL_NEWS), pretend)?;
+        let mut panel = Panel::new(view.graphics(), panel_window, (input, PANEL_SCENE_TIMER), (input, PANEL_NEWS), pretend)?;
+        panel.scenery.is_off = settings.look.no_scenery;
         panel.prepare(&settings.start_pinned);
         everything.Children()?.InsertAtBottom(&panel.root)?; // It rises from behind the dock.
         let switcher = Switcher::new(view.graphics(), input, Some(on_message), (input, REVEAL_TIMER, ALT_TIMER), test_area.is_some())?;
+        let customize = Customize::new(view.graphics(), input, Some(on_message))?;
         let keys_allowed = Arc::new(Allowed::default());
         if test_area.is_none() {
             keys::listen(tell, Messages { start: START_KEY, step: SWITCH_STEP, finish: SWITCH_FINISH }, keys_allowed.clone());
         }
         Ok(Dock {
             taskbar: Taskbar::new(&settings_file, test_area.is_some()), looks: 0, had_focus: false,
-            panel, switcher, keys_allowed,
+            panel, switcher, customize, keys_allowed, screen_scale: scale,
             hovered: None, tip, tray, tray_list, tray_icons: vec![],
             test: test_area.map(|_| Test::new(settings_file.with_extension("log"))),
             settings, settings_file, view, scenery, seen, input, area, scale, watch, motion,
@@ -369,20 +379,38 @@ impl Dock {
     /// Draws the dock again, and moves it if its size has changed.
     fn show_facts(&mut self) -> Result<()> {
         let before = self.view.size();
-        self.view.show(&self.facts, self.settings.edge)?;
+        self.draw_dock()?;
         if let Some(Hovered::Part(part)) = self.hovered { self.view.hover(Some(part))?; }
         if self.view.size() != before { self.put_in_place(None)?; }
         Ok(())
     }
 
-    /// Puts the dock in the middle of its edge. If it was centered elsewhere before, it springs over from there.
+    /// Draws it in the chosen size, or smaller if it would not fit on the screen.
+    fn draw_dock(&mut self) -> Result<()> {
+        let upright = is_upright(self.settings.edge);
+        let screen = if upright { self.area.3 - self.area.1 } else { self.area.2 - self.area.0 } as f32;
+        self.scale = self.screen_scale * self.settings.look.size.times();
+        for _ in 0..2 {
+            self.view.set_scale(self.scale);
+            self.view.show(&self.facts, self.settings.edge, &self.settings.look)?;
+            let (width, height) = self.view.size();
+            let (long, room) = (if upright { height } else { width } as f32, screen - 2.0 * GAP_TO_EDGE * self.scale);
+            if long <= room {
+                break;
+            }
+            self.scale *= room / long * 0.99;
+        }
+        Ok(())
+    }
+
+    /// Puts the dock at its place along its edge. If it was centered elsewhere before, it springs over from there.
     fn put_in_place(&mut self, from: Option<(i32, i32)>) -> Result<()> {
         self.place_after_motion = self.motion.is_moving() && from.is_none();
         if self.place_after_motion || !self.has_content() {
             return Ok(());
         }
         let (edge, size) = (self.settings.edge, self.view.size());
-        self.corner = corner_in(self.area, edge, size, self.scale);
+        self.corner = corner_in(self.area, edge, self.settings.look.along, size, self.scale);
         let (left, top) = self.corner;
         self.view.place(left, top)?;
         self.scenery.surround(RECT { left, top, right: left + size.0, bottom: top + size.1 }, self.settings.scene, edge, self.scale)?;
@@ -407,16 +435,13 @@ impl Dock {
         }
         let (screen, area) = (main_screen(), free_area());
         let scale = scale_at(area);
-        if (screen, area, scale) == (self.screen, self.area, self.scale) {
+        if (screen, area, scale) == (self.screen, self.area, self.screen_scale) {
             return Ok(());
         }
         (self.screen, self.area) = (screen, area);
         unsafe { SetWindowPos(self.seen, None, area.0, area.1, area.2 - area.0, area.3 - area.1, SWP_NOACTIVATE | SWP_NOZORDER)? };
-        if scale != self.scale {
-            self.scale = scale;
-            self.view.set_scale(scale);
-            self.view.show(&self.facts, self.settings.edge)?;
-        }
+        self.screen_scale = scale;
+        self.draw_dock()?;
         self.put_in_place(None)
     }
 
@@ -441,7 +466,7 @@ impl Dock {
             return Ok(());
         }
         let (mouse, screen, place) = (self.mouse(), rect(self.screen), self.place());
-        let menu_open = self.menu_open || self.is_dragging || self.tray_list.is_open || self.panel.is_open;
+        let menu_open = self.menu_open || self.is_dragging || self.tray_list.is_open || self.panel.is_open || self.customize.is_open;
         let common = Situation { edge: self.settings.edge, place, screen, mouse, menu_open, acted: false, app_in_front: None, full_screen: false, covered: false };
         let now = match &mut self.test {
             Some(test) => test.situation(common),
@@ -552,7 +577,7 @@ impl Dock {
         let is_test_covered = self.test.as_ref().map(|test| test.situation & Test::COVERED != 0);
         let pins = self.settings.start_pinned.as_deref().unwrap_or_default();
         let (dock, area) = (self.place(), rect(self.area));
-        self.panel.open(dock, self.settings.edge, self.settings.scene, area, self.scale, pins, |place| is_test_covered.unwrap_or_else(|| is_covered(place)))?;
+        self.panel.open(dock, self.settings.edge, self.settings.scene, area, self.screen_scale, pins, |place| is_test_covered.unwrap_or_else(|| is_covered(place)))?;
         let (window, place) = (self.panel.window, self.panel.place());
         unsafe { SetWindowPos(window, HWND_TOPMOST, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOACTIVATE | SWP_SHOWWINDOW)? };
         if self.test.is_none() {
@@ -786,7 +811,7 @@ impl Dock {
         self.scenery.visual.SetIsVisible(false)?;
         self.scenery.grow_from(0.0)?;
         (self.facts.time, self.facts.date) = clock(is_upright(edge));
-        self.view.show(&self.facts, edge)?;
+        self.draw_dock()?;
         self.put_in_place(Some(from))
     }
 
@@ -1054,6 +1079,7 @@ impl Dock {
             Entry::checked("Windows key opens this Start", self.settings.windows_key_opens_panel, Action::WindowsKeyOpensPanel),
             Entry::checked("Alt+Tab opens the dock's switcher", self.settings.alt_tab_opens_switcher, Action::AltTabOpensSwitcher),
             Entry::new(if self.settings.hide_taskbar { "Show Windows taskbar" } else { "Hide Windows taskbar" }, Action::HideTaskbar(!self.settings.hide_taskbar)),
+            Entry::new("Customize…", Action::Customize),
             Entry::new("Close dock", Action::Quit),
         ]
     }
@@ -1102,6 +1128,8 @@ impl Dock {
             }
             Action::HideTaskbar(true) => self.taskbar.hide(&mut self.settings),
             Action::HideTaskbar(false) => self.taskbar.show(&mut self.settings, false),
+            Action::Customize => self.open_customize()?,
+            Action::Change(change) => self.change_look(change)?,
             Action::Start => self.toggle_panel()?,
             Action::PinInStart(pins) => self.set_start_pins(pins)?,
             Action::Tray => self.toggle_tray_list()?,
@@ -1124,7 +1152,85 @@ impl Dock {
         if leaves_panel {
             self.dismiss_panel(false);
         }
+        if self.customize.is_open {
+            self.customize.refresh(customize::pages(&self.settings))?;
+        }
         Ok(())
+    }
+
+    // The Customize window.
+
+    fn open_customize(&mut self) -> Result<()> {
+        self.customize.open(customize::pages(&self.settings), rect(self.area), self.screen_scale)?;
+        if self.test.is_none() {
+            input::take_focus(self.customize.window);
+        }
+        Ok(())
+    }
+
+    fn change_look(&mut self, change: Change) -> Result<()> {
+        let is_known = self.settings.look.change(change);
+        match change {
+            Change::Edge(edge) if edge != self.settings.edge => {
+                self.move_to_edge(edge)?;
+                self.keep_moving();
+            }
+            Change::Edge(_) => return Ok(()),
+            Change::Scenery(Some(kind)) => self.settings.scene = kind,
+            Change::Original => {
+                self.settings.scene = SceneKind::Snow;
+                if self.settings.edge != DockEdge::Bottom {
+                    self.move_to_edge(DockEdge::Bottom)?;
+                    self.keep_moving();
+                }
+            }
+            _ => debug_assert!(is_known),
+        }
+        self.save();
+        if let Change::Edge(_) = change {
+            return Ok(());
+        }
+        let look = &self.settings.look;
+        let new_glass = self.view.graphics().style() != look.style();
+        self.view.graphics().set_style(look.style());
+        (self.scenery.is_off, self.panel.scenery.is_off) = (look.no_scenery, look.no_scenery);
+        let from = middle(self.place());
+        self.draw_dock()?;
+        if let Change::Along(_) = change {
+            self.put_in_place(Some(from))?; // It glides over.
+            self.keep_moving();
+        } else {
+            self.put_in_place(None)?;
+        }
+        if matches!(change, Change::Scenery(_) | Change::Original) {
+            self.scenery.regrow()?;
+        }
+        if new_glass && self.customize.is_open {
+            self.customize.refresh_glass()?;
+        }
+        Ok(())
+    }
+
+    fn handle_customize(&mut self, message: u32, w: WPARAM, (x, y): (i32, i32)) -> Option<Result<()>> {
+        if !self.customize.is_open {
+            return None;
+        }
+        let wish = match message {
+            WM_MOUSEMOVE => {
+                self.watch_for_leaving(self.customize.window);
+                self.customize.hover(Some((x, y))).map(|_| None)
+            }
+            WM_MOUSELEAVE => self.customize.hover(None).map(|_| None),
+            WM_LBUTTONDOWN => self.customize.press(x, y),
+            WM_KEYDOWN => self.customize.key(VIRTUAL_KEY(w.0 as u16), unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0),
+            WM_CLOSE => Ok(Some(customize::Wish::Close)),
+            _ => return None,
+        };
+        Some(wish.and_then(|wish| match wish {
+            Some(customize::Wish::Act(action)) => self.act(action),
+            Some(customize::Wish::Close) => self.customize.close(),
+            None => Ok(()),
+        }))
     }
 
     // For tests.
@@ -1154,6 +1260,10 @@ impl Dock {
                 let (results, tiles) = self.panel.counts();
                 self.panel.is_open as isize | (self.panel.motion.is_moving() as isize) << 1 | (results as isize) << 8 | (tiles as isize) << 16
             }
+            Test::CUSTOMIZE_PART.. => {
+                let (x, y) = self.customize.spot(w - Test::CUSTOMIZE_PART)?;
+                pair(x, y)
+            }
             Test::SIGN_PART.. => {
                 let (place, _) = self.switcher.sign_place(w - Test::SIGN_PART)?;
                 pair((place.x + place.width / 2.0) as i32, (place.y + place.height / 2.0) as i32)
@@ -1179,6 +1289,9 @@ impl Dock {
         }
         if window == self.panel.window {
             return self.handle_panel(message, w, l);
+        }
+        if window == self.customize.window {
+            return self.handle_customize(message, w, (x, y)).map(|done| (done, None));
         }
         if window == self.switcher.window {
             return self.handle_switcher(message, (x, y)).map(|done| (done, None));
