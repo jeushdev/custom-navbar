@@ -1246,7 +1246,7 @@ fn open_menu(menu: Menu) -> Result<()> {
     let Menu { place, edge, owner, entries, chosen_by_test } = menu;
     let action = match chosen_by_test {
         None => menu::choose(owner, place, edge, entries),
-        Some(chosen) => chosen.and_then(|i| match entries.into_iter().nth(i) { Some(Entry::Do { action, .. }) => Some(action), _ => None }),
+        Some(chosen) => chosen.and_then(|i| menu::pick(entries, i)),
     };
     DOCK.with(|cell| {
         let mut cell = cell.borrow_mut();

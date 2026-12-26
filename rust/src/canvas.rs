@@ -3,7 +3,7 @@
 /// Rows of palette letters, with dots where nothing is drawn.
 pub type Rows = [&'static str];
 
-/// Pixels as 0xAARRGGBB with the color already multiplied by the opacity, as Windows wants them.
+/// Pixels as plain 0xAARRGGBB.
 #[derive(Clone, PartialEq)]
 pub struct Canvas { pub width: i32, pub height: i32, pub pixels: Vec<u32> }
 
@@ -25,20 +25,32 @@ impl Canvas {
         self.fill(x, y, ink, 1, 1);
     }
 
-    /// Fills a block with 0xAARRGGBB. What is behind a see-through color stays visible.
+    /// Fills a block with 0xAARRGGBB, in place of what was there.
     pub fn fill_color(&mut self, x: impl Into<f64>, y: impl Into<f64>, argb: u32, columns: i32, rows: i32) {
-        let (left, top) = (round(x.into()), round(y.into()));
-        let [alpha, r, g, b] = argb.to_be_bytes().map(u32::from);
-        let times = |part: u32, by: u32| (part * by + 127) / 255;
-        let over = [alpha, times(r, alpha), times(g, alpha), times(b, alpha)];
+        self.change(x.into(), y.into(), columns, rows, |_| argb);
+    }
+
+    /// Lays a color over a block. What is behind a see-through color stays visible.
+    pub fn blend(&mut self, x: impl Into<f64>, y: impl Into<f64>, argb: u32, columns: i32, rows: i32) {
+        self.change(x.into(), y.into(), columns, rows, |under| mix(argb, under));
+    }
+
+    fn change(&mut self, x: f64, y: f64, columns: i32, rows: i32, change: impl Fn(u32) -> u32) {
+        let (left, top) = (round(x), round(y));
         for y in top.max(0)..(top + rows).min(self.height) {
             for x in left.max(0)..(left + columns).min(self.width) {
                 let pixel = &mut self.pixels[(y * self.width + x) as usize];
-                let under = pixel.to_be_bytes().map(u32::from);
-                let mixed: [u8; 4] = std::array::from_fn(|i| (over[i] + times(under[i], 255 - alpha)).min(255) as u8);
-                *pixel = u32::from_be_bytes(mixed);
+                *pixel = change(*pixel);
             }
         }
+    }
+
+    /// The pixels with their colors multiplied by their opacity, as Windows wants them.
+    pub fn premultiplied(&self) -> Vec<u32> {
+        self.pixels.iter().map(|pixel| {
+            let [alpha, r, g, b] = pixel.to_be_bytes().map(u32::from);
+            u32::from_be_bytes([alpha, times(r, alpha), times(g, alpha), times(b, alpha)].map(|part| part as u8))
+        }).collect()
     }
 
     pub fn erase(&mut self, x: i32, y: i32) {
@@ -77,6 +89,21 @@ impl Canvas {
     }
 }
 
+fn times(part: u32, by: u32) -> u32 {
+    (part * by + 127) / 255
+}
+
+fn mix(over: u32, under: u32) -> u32 {
+    let ([alpha, over @ ..], [beta, under @ ..]) = (over.to_be_bytes().map(u32::from), under.to_be_bytes().map(u32::from));
+    let behind = times(beta, 255 - alpha);
+    let all = alpha + behind;
+    if all == 0 {
+        return 0;
+    }
+    let [r, g, b] = [0, 1, 2].map(|i| ((over[i] * alpha + under[i] * behind + all / 2) / all) as u8);
+    u32::from_be_bytes([all as u8, r, g, b])
+}
+
 pub fn color(ink: u8) -> u32 {
     match ink {
         b'x' => 0x38ffffff,
@@ -106,10 +133,13 @@ mod tests {
 
     #[test]
     fn mixes_see_through_colors_and_stays_inside() {
-        let mut canvas = Canvas::new(2, 1);
+        let mut canvas = Canvas::new(3, 1);
         canvas.fill(-3, -3, b'k', 4, 4);
-        assert_eq!(canvas.pixels, [0xff2b2f38, 0]);
-        canvas.fill_color(0, 0, 0x80ffffff, 9, 9);
-        assert_eq!(canvas.pixels, [0xff95979c, 0x80808080]);
+        assert_eq!(canvas.pixels, [0xff2b2f38, 0, 0]);
+        canvas.blend(0, 0, 0x80ffffff, 2, 9);
+        assert_eq!(canvas.pixels, [0xff95979c, 0x80ffffff, 0]);
+        assert_eq!(canvas.premultiplied(), [0xff95979c, 0x80808080, 0]);
+        canvas.fill_color(0, 0, 0x01020304, 1, 1);
+        assert_eq!(canvas.pixels[0], 0x01020304);
     }
 }

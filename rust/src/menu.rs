@@ -73,3 +73,34 @@ unsafe fn fill<T>(entries: Vec<Entry<T>>, actions: &mut Vec<T>) -> Option<HMENU>
     }
     Some(menu)
 }
+
+/// What a test chooses, counted from the top. Lines and the titles of submenus count too, and the entries of a submenu
+/// come after its title.
+pub fn pick<T>(entries: Vec<Entry<T>>, mut index: usize) -> Option<T> {
+    fn walk<T>(entries: Vec<Entry<T>>, index: &mut usize) -> Option<Option<T>> {
+        for entry in entries {
+            let found = *index == 0;
+            *index = index.wrapping_sub(1);
+            match entry {
+                Entry::Do { action, .. } if found => return Some(Some(action)),
+                _ if found => return Some(None),
+                Entry::More(_, entries) => if let Some(chosen) = walk(entries, index) { return Some(chosen) },
+                _ => (),
+            }
+        }
+        None
+    }
+    walk(entries, &mut index).flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_from_submenus() {
+        let entries = || vec![Entry::new("a", 1), Entry::More("b".into(), vec![Entry::Line, Entry::new("c", 2)]), Entry::new("d", 3)];
+        let picked: Vec<_> = (0..6).map(|i| pick(entries(), i)).collect();
+        assert_eq!(picked, [Some(1), None, None, Some(2), Some(3), None]);
+    }
+}
