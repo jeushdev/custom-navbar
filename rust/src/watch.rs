@@ -1,0 +1,119 @@
+//! Reads everything the dock shows once a second on a thread of its own, because other programs can be slow to answer.
+use crate::apps::{Apps, StartMenu};
+use crate::settings;
+use crate::view::Facts;
+use crate::windows_list::Window;
+use crate::{status, usage};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::thread;
+use std::time::Duration;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Globalization::*;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMessageW};
+
+/// What the dock asks of the thread.
+pub enum Ask { Pinned(Vec<String>), Previous, PlayOrPause, Next, LookAgainSoon }
+
+pub struct Watch { ask: Sender<Ask>, facts: Receiver<Facts> }
+
+impl Watch {
+    /// Sends the message to the window whenever there are new facts.
+    pub fn start(pinned: Vec<String>, tell: Window, message: u32) -> Self {
+        let (send, facts) = channel();
+        let (ask, asked) = channel();
+        thread::spawn(move || run(pinned, asked, |facts| {
+            send.send(facts).is_ok() && unsafe { PostMessageW(tell.handle(), message, None, None) }.is_ok()
+        }));
+        Watch { ask, facts }
+    }
+
+    pub fn ask(&self, ask: Ask) {
+        let _ = self.ask.send(ask); // It only fails while the dock closes.
+    }
+
+    pub fn latest(&self) -> Option<Facts> {
+        self.facts.try_iter().last()
+    }
+}
+
+fn run(mut pinned: Vec<String>, asked: Receiver<Ask>, tell: impl Fn(Facts) -> bool) {
+    if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() {
+        return;
+    }
+    let usage_file = settings::folder().join("claude-usage.json");
+    let mut apps = Apps::default();
+    if let Ok(menu) = StartMenu::load() {
+        apps.set_start_menu(menu);
+    }
+    let mut media = status::Media::new().ok();
+    let mut active = Window(0);
+    loop {
+        let front = Window::foreground();
+        if !is_own(front) {
+            active = front;
+        }
+        media = media.or_else(|| status::Media::new().ok());
+        let usage = usage::read(&usage_file);
+        let facts = Facts {
+            apps: apps.list(&pinned, active),
+            track: media.as_ref().and_then(|media| media.track()),
+            usage: usage.as_ref().map(|usage| (usage.used_percent, time_left(usage.resets_at - usage::now()))),
+            usage_resets_at: usage.map(|usage| usage.resets_at),
+            network: status::network(),
+            battery: status::battery(),
+            ..Facts::default()
+        };
+        if !tell(facts) {
+            return; // The dock has closed.
+        }
+        match asked.recv_timeout(Duration::from_secs(1)) {
+            Ok(ask) => {
+                let _ = match (ask, &media) {
+                    (Ask::Pinned(keys), _) => { pinned = keys; Ok(true) }
+                    (Ask::Previous, Some(media)) => media.previous(),
+                    (Ask::PlayOrPause, Some(media)) => media.play_or_pause(),
+                    (Ask::Next, Some(media)) => media.next(),
+                    (Ask::LookAgainSoon, _) => { thread::sleep(Duration::from_millis(250)); Ok(true) }
+                    (_, None) => Ok(false),
+                };
+            }
+            Err(RecvTimeoutError::Timeout) => (),
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+fn time_left(seconds: i64) -> String {
+    let minutes = seconds / 60;
+    if minutes >= 60 { format!("{}h {}m", minutes / 60, minutes % 60) } else { format!("{minutes}m") }
+}
+
+fn is_own(window: Window) -> bool {
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(window.handle(), Some(&mut process)) };
+    process == unsafe { GetCurrentProcessId() }
+}
+
+/// The time and date now, the way the person's own Windows writes them, or shorter for an upright dock.
+pub fn clock(upright: bool) -> (String, String) {
+    if upright { (time(w!("h:mm")), date(w!("d MMM"))) } else { (time(PCWSTR::null()), date(w!("ddd d MMM"))) }
+}
+
+fn time(format: PCWSTR) -> String {
+    let mut text = [0u16; 64];
+    let length = unsafe { GetTimeFormatEx(None, TIME_NOSECONDS, None, format, Some(&mut text)) };
+    String::from_utf16_lossy(&text[..(length as usize).saturating_sub(1)])
+}
+
+fn date(format: PCWSTR) -> String {
+    let mut text = [0u16; 64];
+    let length = unsafe { GetDateFormatEx(None, ENUM_DATE_FORMATS_FLAGS(0), None, format, Some(&mut text), None) };
+    String::from_utf16_lossy(&text[..(length as usize).saturating_sub(1)])
+}
+
+/// The day in full, for the clock's tooltip.
+pub fn long_clock() -> String {
+    format!("{}, {}", date(w!("dddd d MMMM")), time(PCWSTR::null()))
+}

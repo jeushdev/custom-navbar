@@ -171,13 +171,13 @@ extern "system" fn paint(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRES
 }
 
 /// Saves what is on the screen there, but only if every window above our own backdrop in that place is ours too.
-unsafe fn picture(path: &str, backdrop: HWND, child: u32, area: RECT) -> bool {
+unsafe fn picture(path: &str, backdrop: HWND, own: &[u32], area: RECT) -> bool {
     let mut window = GetTopWindow(None).unwrap_or_default();
     while window != backdrop && !window.is_invalid() {
         let (mut owner, mut place, mut both) = (0, RECT::default(), RECT::default());
         GetWindowThreadProcessId(window, Some(&mut owner));
         let _ = GetWindowRect(window, &mut place);
-        if IsWindowVisible(window).as_bool() && owner != child && IntersectRect(&mut both, &place, &area).as_bool() {
+        if IsWindowVisible(window).as_bool() && !own.contains(&owner) && IntersectRect(&mut both, &place, &area).as_bool() {
             let mut cloaked = 0u32;
             let _ = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(window, windows::Win32::Graphics::Dwm::DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
             if cloaked == 0 { return false; }
@@ -257,21 +257,42 @@ fn main() {
     }
 }
 
-/// Shows the new dock on each edge with each scene and takes a picture. Usage: measure look <folder> <program>
+/// Shows the new dock on all edges at once, lets it hide and come back, and takes a picture.
+/// Usage: measure look <folder> <program>
 unsafe fn look(args: &[String], screen: RECT, backdrop: HWND, started: u32) {
+    const SET_SITUATION: usize = 1; // See src/testing.rs.
     let area = format!("{},{},{},{}", screen.left, screen.top, screen.right, screen.bottom);
-    let below = RECT { top: screen.top + 1, ..screen };
-    for (edge, scene) in [(0, 0), (1, 1), (2, 2), (3, 0)] {
-        let mut child = Command::new(&args[1]).args(["--area", &area, "--edge", &edge.to_string(), "--scene", &scene.to_string()]).spawn().expect("the dock did not start");
-        let end = now() + 5.0;
+    let mut docks: Vec<_> = [(0, 0), (1, 1), (2, 2), (3, 0)].map(|(edge, scene): (i32, i32)| {
+        Command::new(&args[1]).args(["--area", &area, "--edge", &edge.to_string(), "--scene", &scene.to_string()]).spawn().expect("the dock did not start")
+    }).into();
+    let ids: Vec<u32> = docks.iter().map(|dock| dock.id()).collect();
+    let tell = |situation: isize| {
+        let mut after = None;
+        while let Ok(window) = FindWindowExW(None, after.unwrap_or_default(), w!("Dockcraft"), w!("Dockcraft")) {
+            let mut process = 0;
+            GetWindowThreadProcessId(window, Some(&mut process));
+            if ids.contains(&process) { let _ = PostMessageW(window, WM_APP + 20, WPARAM(SET_SITUATION), LPARAM(situation)); }
+            after = Some(window);
+        }
+    };
+    let wait = |seconds: f64| {
+        let end = now() + seconds;
         while now() < end && last_input() == started { thread::sleep(Duration::from_millis(20)); }
-        let stopped = last_input() != started;
-        let saved = !stopped && picture(&format!("{}/edge-{edge}.bmp", args[0]), backdrop, child.id(), below);
-        let memory = usage(|pid, _| pid == child.id());
-        println!("edge {edge} scene {scene}: picture saved: {saved}, still running: {}, memory {:.1} MB", matches!(child.try_wait(), Ok(None)), memory.private_ws);
-        let _ = child.kill();
-        if stopped { println!("stopped: someone used the mouse or keyboard"); std::process::exit(4); }
+    };
+    wait(4.0);
+    tell(1 | 8); // An app covers it.
+    wait(3.0);
+    let hidden = last_input() == started && picture(&format!("{}/hidden.bmp", args[0]), backdrop, &ids, RECT { top: screen.top + 1, ..screen });
+    tell(0);
+    wait(4.0);
+    let stopped = last_input() != started;
+    let saved = !stopped && picture(&format!("{}/edges.bmp", args[0]), backdrop, &ids, RECT { top: screen.top + 1, ..screen });
+    println!("pictures saved: {hidden} {saved}");
+    for dock in &mut docks {
+        println!("still running: {}, memory {:.1} MB", matches!(dock.try_wait(), Ok(None)), usage(|pid, _| pid == dock.id()).private_ws);
+        let _ = dock.kill();
     }
+    if stopped { println!("stopped: someone used the mouse or keyboard"); std::process::exit(4); }
 }
 
 unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
@@ -360,7 +381,7 @@ unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     });
     phase("at rest", 6.0, &mut child, &mut |_| ());
     let area = RECT { left: center - 330, top: screen.bottom - 230, right: center + 330, bottom: screen.bottom };
-    println!("picture   {}", if picture(&args[0], backdrop, id, area) { "saved" } else { "not taken: another window was in the way" });
+    println!("picture   {}", if picture(&args[0], backdrop, &[id], area) { "saved" } else { "not taken: another window was in the way" });
 
     stop.store(true, Relaxed);
     if let Ok(Err(e)) = watcher.join() { println!("watching the frames failed: {e}"); }

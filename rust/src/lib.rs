@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod dock;
 pub mod graphics;
 pub mod hiding;
 pub mod icon;
@@ -9,6 +10,8 @@ pub mod motion;
 pub mod scene;
 pub mod settings;
 pub mod status;
+pub mod testing;
 pub mod usage;
 pub mod view;
+pub mod watch;
 pub mod windows_list;

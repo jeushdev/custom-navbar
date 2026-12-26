@@ -81,6 +81,7 @@ pub struct Apps {
     menu: StartMenu,
     keys: HashMap<Window, String>,
     icons: HashMap<Folded, Option<Arc<Icon>>>,
+    order: Vec<String>,
 }
 
 impl Apps {
@@ -99,7 +100,11 @@ impl Apps {
                 found.push((self.key_of(window), OpenWindow { window, title }));
             }
         }
-        group(pinned, found)
+        let mut groups = group(pinned, found);
+        // Open apps keep the order they appeared in, so icons do not jump when focus changes.
+        groups[pinned.len()..].sort_by_key(|(key, _)| self.order.iter().position(|known| known == key).unwrap_or(usize::MAX));
+        self.order = groups[pinned.len()..].iter().map(|(key, _)| key.clone()).collect();
+        groups
             .into_iter()
             .map(|(key, windows)| DockItem {
                 name: self.name_of(&key, &windows),

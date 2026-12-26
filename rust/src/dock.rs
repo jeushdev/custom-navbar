@@ -1,0 +1,851 @@
+//! The dock itself: where it is, when it shows, and what happens when it is clicked or dragged.
+use crate::apps::{self, DockItem};
+use crate::graphics::Graphics;
+use crate::hiding::{Hiding, Situation};
+use crate::input::{self, InputWatch};
+use crate::layout::{is_upright, Part};
+use crate::menu::{self, Entry};
+use crate::motion::Motion;
+use crate::scene::{DockEdge, SceneKind};
+use crate::settings::Settings;
+use crate::testing::Test;
+use crate::view::{corner_in, Facts, View};
+use crate::watch::{clock, Ask, Watch};
+use crate::windows_list::{is_covered, Window};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::UI::Composition::Desktop::DesktopWindowTarget;
+
+const FACTS_READY: u32 = WM_APP + 1;
+const FRAME: u32 = WM_APP + 2;
+const SCREEN_CHANGED: u32 = WM_APP + 3;
+const EDGE_NEWS: u32 = WM_APP + 4;
+
+const SCENE_TIMER: usize = 1;
+const LOOK_TIMER: usize = 2;
+const GROW_TIME: f64 = 1.8;
+const GROW_STEP: u32 = 33;
+const PARTICLE_STEP: u32 = 80;
+const LOOK_STEP: u32 = 100;
+
+// How far the mouse goes before it drags. Longer on a button, so an unsteady click still counts as a click.
+const DRAG_FROM: f64 = 6.0;
+const DRAG_FROM_BUTTON: f64 = 18.0;
+/// This near to a side of the screen, that side becomes the dock's place.
+const SIDE_ZONE: f64 = 90.0;
+
+type Area = (i32, i32, i32, i32);
+
+/// What a click or a choice in a menu does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    Open(String),
+    Show(Window),
+    Minimize(Window),
+    Close(Vec<Window>),
+    Pin(String, bool),
+    Scene(SceneKind),
+    Previous,
+    PlayOrPause,
+    Next,
+    Start,
+    Tray,
+    QuickSettings,
+    Notifications,
+    WindowsKeyOpensPanel,
+    AltTabOpensSwitcher,
+    Quit,
+}
+
+struct Press { at: (i32, i32), part: Option<Part>, distance: f64 }
+
+pub struct Dock {
+    settings: Settings,
+    settings_file: PathBuf,
+    test: Option<Test>, // Instead of the real mouse, windows and apps.
+    view: View,
+    seen: HWND,  // Shows everything. Clicks go through it.
+    input: HWND, // Shows nothing, but takes the mouse where the dock is.
+    screen: Area,
+    area: Area, // The part of the screen without a visible taskbar.
+    corner: (i32, i32), // The dock's place in the area.
+    scale: f32,
+    watch: Watch,
+    facts: Facts,
+    motion: Motion,
+    frames: Frames,
+    last_frame: Instant,
+    hiding: Hiding,
+    input_watch: InputWatch,
+    full_screen: bool,
+    menu_open: bool,
+    is_away: bool,
+    place_after_motion: bool,
+    scenery_away: bool, // Until the dock has settled at another edge.
+    is_calm: bool,      // In front of an app nothing moves.
+    scenery_moves: bool,
+    growth: f64, // From 0 for no scenery to 1 for all of it.
+    last_step: Instant,
+    last_particle_step: Instant,
+    pressed: Option<Press>,
+    is_dragging: bool,
+    reachable: Vec<DockEdge>, // The mouse has been away from these, so coming near them counts.
+    _target: DesktopWindowTarget,
+}
+
+pub struct Options { pub settings: Settings, pub settings_file: PathBuf, pub test_area: Option<Area> }
+
+thread_local!(static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) });
+
+/// Shows the dock until it is closed.
+pub fn run(options: Options) -> Result<()> {
+    unsafe {
+        menu::allow_dark();
+        let dock = Dock::open(options)?;
+        SetTimer(dock.input, LOOK_TIMER, LOOK_STEP, None);
+        if dock.test.is_none() {
+            edge_message(ABM_NEW, dock.input);
+        }
+        DOCK.with(|d| *d.borrow_mut() = Some(dock));
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).into() {
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        if let Some(dock) = DOCK.with(|d| d.borrow_mut().take()) {
+            if dock.test.is_none() {
+                edge_message(ABM_REMOVE, dock.input);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Windows only reports full screen apps to registered screen bars. No space is reserved.
+unsafe fn edge_message(message: u32, window: HWND) {
+    let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: window, uCallbackMessage: EDGE_NEWS, ..Default::default() };
+    SHAppBarMessage(message, &mut data);
+}
+
+fn free_area() -> Area {
+    let mut area = RECT::default();
+    let _ = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as _), Default::default()) };
+    (area.left, area.top, area.right, area.bottom)
+}
+
+fn main_screen() -> Area {
+    unsafe { (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+}
+
+fn scale_at(area: Area) -> f32 {
+    let (mut dpi, mut dpi_y) = (96, 96);
+    let _ = unsafe { GetDpiForMonitor(MonitorFromPoint(POINT { x: area.0, y: area.1 }, MONITOR_DEFAULTTOPRIMARY), MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y) };
+    dpi as f32 / 96.0
+}
+
+/// Whether Windows is set to show animations.
+fn animates() -> bool {
+    let mut animates = BOOL(1);
+    let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut animates as *mut _ as _), Default::default()) };
+    animates.as_bool()
+}
+
+fn rect((left, top, right, bottom): Area) -> RECT {
+    RECT { left, top, right, bottom }
+}
+
+fn distance(a: (i32, i32), b: (i32, i32)) -> f64 {
+    ((a.0 - b.0) as f64).hypot((a.1 - b.1) as f64)
+}
+
+/// Sends a message to the window at each screen refresh, for as long as something moves.
+struct Frames { wake: SyncSender<()>, running: Arc<AtomicBool>, waiting: Arc<AtomicBool> }
+
+impl Frames {
+    fn new(tell: Window) -> Self {
+        let (wake, woken) = sync_channel(1);
+        let (running, waiting) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (runs, waits) = (running.clone(), waiting.clone());
+        thread::spawn(move || {
+            while woken.recv().is_ok() {
+                while runs.load(Ordering::Acquire) {
+                    if unsafe { DwmFlush() }.is_err() {
+                        thread::sleep(Duration::from_millis(16)); // While the screen is off, for example.
+                    }
+                    // A busy dock gets one message, not a queue of them.
+                    if !waits.swap(true, Ordering::AcqRel) && unsafe { PostMessageW(tell.handle(), FRAME, None, None) }.is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        Frames { wake, running, waiting }
+    }
+
+    /// Returns whether it was still.
+    fn start(&self) -> bool {
+        let was_still = !self.running.swap(true, Ordering::AcqRel);
+        let _ = self.wake.try_send(()); // A full channel means that it is waking up already.
+        was_still
+    }
+}
+
+/// What is left to do once the dock is no longer borrowed, because it lets other messages in.
+struct Menu { place: RECT, edge: DockEdge, owner: HWND, entries: Vec<Entry<Action>>, chosen_by_test: Option<Option<usize>> }
+
+impl Dock {
+    unsafe fn open(options: Options) -> Result<Dock> {
+        let Options { settings, settings_file, test_area } = options;
+        let area = test_area.unwrap_or_else(free_area);
+        let scale = scale_at(area);
+
+        let module = GetModuleHandleW(None)?;
+        let class = w!("Dockcraft");
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_message), hInstance: module.into(), lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+        let quiet = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let input = CreateWindowExW(quiet, class, w!("Dockcraft"), WS_POPUP, 0, 0, 0, 0, None, None, module, None)?;
+        let seen = CreateWindowExW(quiet | WS_EX_LAYERED | WS_EX_TRANSPARENT, class, w!("Dockcraft picture"), WS_POPUP, area.0, area.1, area.2 - area.0, area.3 - area.1, input, None, module, None)?;
+        SetLayeredWindowAttributes(seen, COLORREF(0), 255, LWA_ALPHA)?;
+        let yes = BOOL(1);
+        DwmSetWindowAttribute(seen, DWMWA_USE_HOSTBACKDROPBRUSH, &yes as *const _ as _, 4)?;
+        SetPropW(seen, w!("NonRudeHWND"), HANDLE(1 as _))?; // Else Windows could take it for a full screen app.
+
+        let view = View::new(Graphics::new()?, scale)?;
+        let target = view.compositor().cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(seen, false)?;
+        target.SetRoot(&view.root)?;
+        let mut motion = Motion::new(scale as f64);
+        motion.slide(true);
+        motion.finish();
+        let tell = Window(input.0 as isize);
+        let watch = Watch::start(settings.pinned.clone(), tell, FACTS_READY);
+        let now = Instant::now();
+        Ok(Dock {
+            test: test_area.map(|_| Test::new(settings_file.with_extension("log"))),
+            settings, settings_file, view, seen, input, area, scale, watch, motion,
+            screen: test_area.unwrap_or_else(main_screen),
+            corner: (0, 0),
+            facts: Facts::default(),
+            frames: Frames::new(tell),
+            last_frame: now,
+            hiding: Hiding::default(),
+            input_watch: InputWatch::default(),
+            full_screen: false,
+            menu_open: false,
+            is_away: true, // Until it has something to show.
+            place_after_motion: false,
+            scenery_away: false,
+            is_calm: false,
+            scenery_moves: false,
+            growth: 0.0,
+            last_step: now,
+            last_particle_step: now,
+            pressed: None,
+            is_dragging: false,
+            reachable: vec![],
+            _target: target,
+        })
+    }
+
+    fn has_content(&self) -> bool {
+        self.view.size().0 > 0
+    }
+
+    /// Where the dock is on the screen when it is showing.
+    fn place(&self) -> RECT {
+        let (width, height) = self.view.size();
+        let (left, top) = (self.area.0 + self.corner.0, self.area.1 + self.corner.1);
+        RECT { left, top, right: left + width, bottom: top + height }
+    }
+
+    fn scenery_place(&self) -> RECT {
+        let (left, top, right, bottom) = self.view.scenery_place(self.corner.0, self.corner.1);
+        rect((self.area.0 + left, self.area.1 + top, self.area.0 + right, self.area.1 + bottom))
+    }
+
+    fn mouse(&self) -> (i32, i32) {
+        self.test.as_ref().map_or_else(input::mouse, |test| test.mouse)
+    }
+
+    fn save(&self) {
+        let _ = self.settings.save(&self.settings_file); // A full disk is no reason to stop. The choice still counts for now.
+    }
+
+    // What it shows.
+
+    fn update_facts(&mut self) -> Result<()> {
+        if self.motion.is_moving() && self.has_content() {
+            return Ok(()); // It looks again when everything is still.
+        }
+        let upright = is_upright(self.settings.edge);
+        let mut facts = self.watch.latest().unwrap_or_else(|| self.facts.clone());
+        (facts.time, facts.date) = clock(upright);
+        if facts == self.facts && self.has_content() {
+            return Ok(());
+        }
+        let is_first = !self.has_content();
+        self.facts = facts;
+        self.show_facts()?;
+        if is_first {
+            self.set_away(false)?;
+            self.let_scenery_move(true)?;
+        }
+        Ok(())
+    }
+
+    /// Draws the dock again, and moves it if its size has changed.
+    fn show_facts(&mut self) -> Result<()> {
+        let before = self.view.size();
+        self.view.show(&self.facts, self.settings.edge)?;
+        if self.view.size() != before { self.put_in_place(None)?; }
+        Ok(())
+    }
+
+    /// Puts the dock in the middle of its edge. If it was centered elsewhere before, it springs over from there.
+    fn put_in_place(&mut self, from: Option<(i32, i32)>) -> Result<()> {
+        self.place_after_motion = self.motion.is_moving() && from.is_none();
+        if self.place_after_motion || !self.has_content() {
+            return Ok(());
+        }
+        let (edge, size) = (self.settings.edge, self.view.size());
+        self.corner = corner_in(self.area, edge, size, self.scale);
+        self.view.place(self.corner.0, self.corner.1, self.settings.scene, edge)?;
+        self.draw_scene(false)?;
+        let place = self.place();
+        unsafe { SetWindowPos(self.input, None, place.left, place.top, size.0, size.1, SWP_NOACTIVATE | SWP_NOZORDER)? };
+
+        let scenery = self.scenery_place();
+        let away = match edge {
+            DockEdge::Bottom => (0, self.area.3 - scenery.top),
+            DockEdge::Top => (0, self.area.1 - scenery.bottom),
+            DockEdge::Left => (self.area.0 - scenery.right, 0),
+            DockEdge::Right => (self.area.2 - scenery.left, 0),
+        };
+        let jump = from.map_or((0, 0), |(x, y)| (x - middle(place).0, y - middle(place).1));
+        self.motion.set_place((away.0 as f64, away.1 as f64), (jump.0 as f64, jump.1 as f64));
+        self.view.move_by(self.motion.step(0.0, (0.0, 0.0)))
+    }
+
+    fn screen_changed(&mut self) -> Result<()> {
+        if self.test.is_some() {
+            return Ok(());
+        }
+        let (screen, area) = (main_screen(), free_area());
+        let scale = scale_at(area);
+        if (screen, area, scale) == (self.screen, self.area, self.scale) {
+            return Ok(());
+        }
+        (self.screen, self.area) = (screen, area);
+        unsafe { SetWindowPos(self.seen, None, area.0, area.1, area.2 - area.0, area.3 - area.1, SWP_NOACTIVATE | SWP_NOZORDER)? };
+        if scale != self.scale {
+            self.scale = scale;
+            self.view.set_scale(scale);
+            self.view.show(&self.facts, self.settings.edge)?;
+        }
+        self.put_in_place(None)
+    }
+
+    // The scenery.
+
+    fn draw_scene(&mut self, move_particles: bool) -> Result<()> {
+        self.view.draw_scene(self.growth, !self.is_calm, move_particles)
+    }
+
+    fn grow_from(&mut self, growth: f64) -> Result<()> {
+        self.growth = if animates() { growth } else { 1.0 };
+        self.draw_scene(false)?;
+        self.update_scene_timer();
+        Ok(())
+    }
+
+    /// Starts over from nothing, unless this is over an app: then all of it is there at once.
+    fn regrow(&mut self) -> Result<()> {
+        self.grow_from(if self.is_calm { 1.0 } else { 0.0 })
+    }
+
+    /// It waits while the dock slides, to keep the slide smooth.
+    fn let_scenery_move(&mut self, moves: bool) -> Result<()> {
+        self.scenery_moves = moves;
+        self.update_scene_timer();
+        Ok(())
+    }
+
+    /// Without snow, fireflies or petals nothing moves in front of an app. Scenery that is still growing does finish.
+    fn set_calm(&mut self, calm: bool) -> Result<()> {
+        if calm == self.is_calm {
+            return Ok(());
+        }
+        self.is_calm = calm;
+        self.draw_scene(false)?;
+        self.update_scene_timer();
+        Ok(())
+    }
+
+    fn update_scene_timer(&mut self) {
+        unsafe {
+            if self.scenery_moves && (self.growth < 1.0 || !self.is_calm) && animates() {
+                self.last_step = Instant::now();
+                SetTimer(self.input, SCENE_TIMER, if self.growth < 1.0 { GROW_STEP } else { PARTICLE_STEP }, None);
+            } else {
+                let _ = KillTimer(self.input, SCENE_TIMER);
+            }
+        }
+    }
+
+    fn step_scene(&mut self) -> Result<()> {
+        const FIRST_SEEN: f64 = 0.1; // Before this there is hardly anything to see.
+        let now = Instant::now();
+        let was_growing = self.growth < 1.0;
+        self.growth = (self.growth + (now - self.last_step).as_secs_f64() / GROW_TIME).clamp(FIRST_SEEN, 1.0);
+        self.last_step = now;
+        let moves = now - self.last_particle_step >= Duration::from_millis(PARTICLE_STEP as u64 * 9 / 10);
+        if moves {
+            self.last_particle_step = now;
+        }
+        self.draw_scene(moves)?;
+        if was_growing && self.growth >= 1.0 {
+            self.update_scene_timer();
+        }
+        Ok(())
+    }
+
+    // Showing and hiding.
+
+    fn look_around(&mut self) -> Result<()> {
+        if !self.has_content() {
+            return Ok(());
+        }
+        let (mouse, screen, place) = (self.mouse(), rect(self.screen), self.place());
+        let menu_open = self.menu_open || self.is_dragging;
+        let common = Situation { edge: self.settings.edge, place, screen, mouse, menu_open, acted: false, app_in_front: None, full_screen: false, covered: false };
+        let now = match &mut self.test {
+            Some(test) => test.situation(common),
+            None => {
+                let front = Window::foreground();
+                let app_in_front = if front.is_desktop() { Some(false) } else if front.is_app() { Some(true) } else { None };
+                Situation { acted: self.input_watch.has_acted(mouse, screen), app_in_front, full_screen: self.full_screen, covered: is_covered(place), ..common }
+            }
+        };
+        let change = self.hiding.update(&now);
+        if self.hiding.is_shown {
+            let calm = if self.test.is_some() { now.covered } else { is_covered(self.scenery_place()) };
+            self.set_calm(calm)?;
+        }
+        if let Some(show) = change {
+            self.let_scenery_move(false)?;
+            if show && self.is_away {
+                self.regrow()?;
+            }
+            if show {
+                self.set_away(false)?;
+            }
+            self.motion.slide(show);
+            self.keep_moving();
+        }
+        Ok(())
+    }
+
+    fn set_away(&mut self, away: bool) -> Result<()> {
+        self.is_away = away;
+        self.view.show_scenery(!self.scenery_away)?;
+        for window in [self.seen, self.input] {
+            let _ = unsafe { ShowWindow(window, if away { SW_HIDE } else { SW_SHOWNOACTIVATE }) };
+        }
+        Ok(())
+    }
+
+    fn keep_moving(&mut self) {
+        if self.frames.start() {
+            self.last_frame = Instant::now();
+        }
+    }
+
+    fn step_motion(&mut self) -> Result<()> {
+        self.frames.waiting.store(false, Ordering::Release);
+        if !self.frames.running.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let seconds = (now - self.last_frame).as_secs_f64().min(0.05);
+        self.last_frame = now;
+        if !animates() {
+            self.motion.finish();
+        }
+        let (x, y) = self.mouse();
+        self.view.move_by(self.motion.step(seconds, (x as f64, y as f64)))?;
+        if self.motion.is_moving() {
+            return Ok(());
+        }
+        self.frames.running.store(false, Ordering::Release);
+        self.settle()
+    }
+
+    /// Everything that waited for the dock to stand still.
+    fn settle(&mut self) -> Result<()> {
+        if self.place_after_motion {
+            self.put_in_place(None)?;
+        }
+        if !self.hiding.is_shown {
+            self.set_away(true)?;
+            self.grow_from(1.0)?; // Ready to come up over an app, where nothing should move.
+        } else {
+            if std::mem::take(&mut self.scenery_away) {
+                self.hiding.linger_longer(); // To see it grow, which it does here even over an app.
+                self.view.show_scenery(true)?;
+            }
+            self.let_scenery_move(true)?;
+        }
+        self.update_facts()
+    }
+
+    // Dragging.
+
+    fn press(&mut self, x: i32, y: i32) {
+        let part = self.view.part_at(x as f32, y as f32);
+        let on_button = part.is_some_and(|part| !matches!(part, Part::Music | Part::Usage));
+        self.pressed = Some(Press { at: self.mouse(), part, distance: if on_button { DRAG_FROM_BUTTON } else { DRAG_FROM } });
+        if self.test.is_none() {
+            unsafe { SetCapture(self.input) }; // Else a fast mouse would leave the dock unnoticed.
+        }
+    }
+
+    fn mouse_moved(&mut self, x: i32, y: i32) -> Result<()> {
+        let mouse = self.mouse();
+        if !self.is_dragging {
+            let Some(press) = &self.pressed else {
+                self.watch_for_leaving();
+                return self.view.hover(self.view.part_at(x as f32, y as f32));
+            };
+            if distance(mouse, press.at) < press.distance * self.scale as f64 {
+                return Ok(());
+            }
+            self.is_dragging = true;
+            self.reachable.clear();
+            self.view.hover(None)?;
+            self.let_scenery_move(false)?;
+            self.hold_from(mouse);
+        }
+        self.change_edge_near(mouse)
+    }
+
+    fn watch_for_leaving(&self) {
+        if self.test.is_none() {
+            let mut event = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.input, dwHoverTime: 0 };
+            let _ = unsafe { TrackMouseEvent(&mut event) };
+        }
+    }
+
+    fn hold_from(&mut self, mouse: (i32, i32)) {
+        self.motion.hold((mouse.0 as f64, mouse.1 as f64));
+        self.keep_moving();
+    }
+
+    fn change_edge_near(&mut self, mouse: (i32, i32)) -> Result<()> {
+        let (screen, zone) = (self.screen, SIDE_ZONE * self.scale as f64);
+        let sides = [
+            (DockEdge::Bottom, screen.3 - 1 - mouse.1), (DockEdge::Top, mouse.1 - screen.1),
+            (DockEdge::Left, mouse.0 - screen.0), (DockEdge::Right, screen.2 - 1 - mouse.0),
+        ];
+        for (edge, distance) in sides {
+            if distance as f64 > zone && !self.reachable.contains(&edge) {
+                self.reachable.push(edge); // Only coming near a side counts, not still being there.
+            }
+        }
+        let near = sides.into_iter().filter(|(edge, distance)| *distance as f64 <= zone && *edge != self.settings.edge && self.reachable.contains(edge));
+        let Some((edge, _)) = near.min_by_key(|(_, distance)| *distance) else { return Ok(()) };
+        self.reachable.retain(|e| *e != self.settings.edge);
+        self.move_to_edge(edge)?;
+        self.hold_from(mouse);
+        Ok(())
+    }
+
+    fn move_to_edge(&mut self, edge: DockEdge) -> Result<()> {
+        let from = middle(self.place());
+        self.settings.edge = edge;
+        self.save();
+        self.scenery_away = true; // It grows back when the dock has settled in its new place.
+        self.view.show_scenery(false)?;
+        self.growth = 0.0;
+        (self.facts.time, self.facts.date) = clock(is_upright(edge));
+        self.view.show(&self.facts, edge)?;
+        self.put_in_place(Some(from))
+    }
+
+    /// Returns what was clicked, if it wasn't dragged.
+    fn release(&mut self, x: i32, y: i32) -> Option<Part> {
+        let press = self.pressed.take()?;
+        if self.test.is_none() {
+            let _ = unsafe { ReleaseCapture() };
+        }
+        if self.is_dragging {
+            self.end_drag();
+            return None;
+        }
+        press.part.filter(|part| self.view.part_at(x as f32, y as f32) == Some(*part))
+    }
+
+    fn end_drag(&mut self) {
+        self.pressed = None;
+        if std::mem::take(&mut self.is_dragging) {
+            self.motion.let_go();
+            self.keep_moving();
+        }
+    }
+
+    // Clicks.
+
+    fn click(&mut self, part: Part) -> Option<Menu> {
+        let action = match part {
+            Part::Start | Part::Search => Action::Start,
+            Part::App(i) => {
+                let app = self.facts.apps.get(i)?;
+                match app.windows.as_slice() {
+                    [] => Action::Open(app.key.clone()),
+                    [only] if only.window == self.front() && !only.window.is_minimized() => Action::Minimize(only.window),
+                    [only] => Action::Show(only.window),
+                    _ => {
+                        let entries = window_entries(app);
+                        return self.menu_at(part, entries);
+                    }
+                }
+            }
+            Part::Previous => Action::Previous,
+            Part::PlayPause => Action::PlayOrPause,
+            Part::Next => Action::Next,
+            Part::Tray => Action::Tray,
+            Part::Status => Action::QuickSettings,
+            Part::Clock => Action::Notifications,
+            Part::Line | Part::Music | Part::Usage => return None,
+        };
+        self.act(action);
+        None
+    }
+
+    fn front(&self) -> Window {
+        self.test.as_ref().map_or_else(Window::foreground, |test| test.front)
+    }
+
+    fn right_click(&mut self, x: i32, y: i32) -> Option<Menu> {
+        let part = self.view.part_at(x as f32, y as f32);
+        if let Some((i, part)) = part.and_then(|part| if let Part::App(i) = part { Some((i, part)) } else { None }) {
+            let app = self.facts.apps.get(i)?;
+            let entries = self.app_entries(app);
+            return self.menu_at(part, entries);
+        }
+        let mouse = self.mouse();
+        let place = RECT { left: mouse.0, top: mouse.1, right: mouse.0, bottom: mouse.1 };
+        Some(self.menu(place, self.dock_entries()))
+    }
+
+    fn app_entries(&self, app: &DockItem) -> Vec<Entry<Action>> {
+        let mut entries = window_entries(app);
+        let is_open = !app.windows.is_empty();
+        if is_open {
+            entries.push(Entry::Line);
+        }
+        entries.push(Entry::new(if is_open { "Open another" } else { "Open" }, Action::Open(app.key.clone())));
+        let pinned = self.settings.pinned.iter().any(|key| key.to_lowercase() == app.key.to_lowercase());
+        entries.push(Entry::new(if pinned { "Unpin from dock" } else { "Pin to dock" }, Action::Pin(app.key.clone(), !pinned)));
+        if is_open {
+            let windows: Vec<Window> = app.windows.iter().map(|open| open.window).collect();
+            entries.push(Entry::new(if windows.len() > 1 { "Close all windows" } else { "Close window" }, Action::Close(windows)));
+        }
+        entries
+    }
+
+    fn dock_entries(&self) -> Vec<Entry<Action>> {
+        let scene = |name, kind| Entry::checked(name, self.settings.scene == kind, Action::Scene(kind));
+        vec![
+            scene("Snow", SceneKind::Snow),
+            scene("Grass", SceneKind::Grass),
+            scene("Cherry blossom", SceneKind::CherryBlossom),
+            Entry::Line,
+            Entry::checked("Windows key opens this Start", self.settings.windows_key_opens_panel, Action::WindowsKeyOpensPanel),
+            Entry::checked("Alt+Tab opens the dock's switcher", self.settings.alt_tab_opens_switcher, Action::AltTabOpensSwitcher),
+            Entry::new("Close dock", Action::Quit),
+        ]
+    }
+
+    fn menu_at(&mut self, part: Part, entries: Vec<Entry<Action>>) -> Option<Menu> {
+        let (at, dock) = (self.view.place_of(part)?, self.place());
+        let (left, top) = (dock.left + at.x as i32, dock.top + at.y as i32);
+        Some(self.menu(RECT { left, top, right: left + at.width as i32, bottom: top + at.height as i32 }, entries))
+    }
+
+    fn menu(&mut self, place: RECT, entries: Vec<Entry<Action>>) -> Menu {
+        self.menu_open = true;
+        Menu { place, edge: self.settings.edge, owner: self.input, entries, chosen_by_test: self.test.as_mut().map(|test| test.menu_choice.take()) }
+    }
+
+    fn act(&mut self, action: Action) {
+        // A test only writes down what would happen outside of the dock.
+        if let Some(test) = &self.test {
+            test.log(&format!("{action:?}"));
+        }
+        let is_real = self.test.is_none();
+        match action {
+            Action::Pin(key, pinned) => {
+                self.settings.pinned.retain(|known| known.to_lowercase() != key.to_lowercase());
+                if pinned {
+                    self.settings.pinned.push(key);
+                }
+                self.save();
+                self.watch.ask(Ask::Pinned(self.settings.pinned.clone()));
+            }
+            Action::Scene(kind) => {
+                self.settings.scene = kind;
+                self.save();
+                self.put_in_place(None).and_then(|_| self.regrow()).expect("the dock could not draw");
+            }
+            Action::WindowsKeyOpensPanel => {
+                self.settings.windows_key_opens_panel ^= true;
+                self.save();
+            }
+            Action::AltTabOpensSwitcher => {
+                self.settings.alt_tab_opens_switcher ^= true;
+                self.save();
+            }
+            Action::Quit => unsafe { PostQuitMessage(0) },
+            _ if !is_real => (),
+            Action::Open(key) => { apps::launch(&key, false); self.watch.ask(Ask::LookAgainSoon) }
+            Action::Show(window) => { window.bring_up(); self.watch.ask(Ask::LookAgainSoon) }
+            Action::Minimize(window) => { window.minimize(); self.watch.ask(Ask::LookAgainSoon) }
+            Action::Close(windows) => windows.into_iter().for_each(Window::close),
+            Action::Previous => self.watch.ask(Ask::Previous),
+            Action::PlayOrPause => self.watch.ask(Ask::PlayOrPause),
+            Action::Next => self.watch.ask(Ask::Next),
+            Action::Start => input::press(&[VK_CONTROL, VK_ESCAPE]), // Until the dock has its own.
+            Action::Tray => (),
+            Action::QuickSettings => input::press(&[VK_LWIN, VK_A]),
+            Action::Notifications => input::press(&[VK_LWIN, VK_N]),
+        }
+    }
+
+    // For tests.
+
+    fn answer_test(&mut self, w: usize, l: isize) -> Option<isize> {
+        let count = self.view.layout.places.len();
+        let pair = |x: i32, y: i32| (x as isize) << 32 | (y as u32) as isize;
+        let test = self.test.as_mut()?;
+        Some(match w {
+            Test::SET_MOUSE => { test.mouse = ((l >> 32) as i32, l as i32); 0 }
+            Test::SET_SITUATION => { test.situation = l as u32; 0 }
+            Test::SET_MENU_CHOICE => { test.menu_choice = Some(l as usize); 0 }
+            Test::OFFSET => self.view.root.Offset().map(|offset| pair(offset.X as i32, offset.Y as i32)).ok()?,
+            Test::STATE => {
+                let flags = [self.is_away, self.hiding.is_shown, self.motion.is_moving(), self.scenery_away, self.is_calm, self.is_dragging];
+                let edge = [DockEdge::Bottom, DockEdge::Top, DockEdge::Left, DockEdge::Right].iter().position(|edge| *edge == self.settings.edge)?;
+                flags.iter().enumerate().map(|(i, on)| (*on as isize) << i).sum::<isize>() | (edge as isize) << 8 | (count as isize) << 16
+            }
+            Test::GROWTH => (self.growth * 1000.0) as isize,
+            Test::PART.. => {
+                let (_, place) = self.view.layout.places.get(w - Test::PART)?;
+                let middle = |at: f32, long: f32| ((at + long / 2.0) * self.scale) as i32;
+                pair(middle(place.x, place.width), middle(place.y, place.height))
+            }
+            _ => return None,
+        })
+    }
+
+    /// None if it doesn't concern the dock.
+    fn handle(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Option<(Result<()>, Option<Menu>)> {
+        let (x, y) = ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16) as i16 as i32);
+        let done = match message {
+            FACTS_READY => self.update_facts(),
+            FRAME => self.step_motion(),
+            SCREEN_CHANGED => self.screen_changed(),
+            WM_TIMER if w.0 == SCENE_TIMER => self.step_scene(),
+            WM_TIMER if w.0 == LOOK_TIMER => self.look_around(),
+            WM_MOUSEMOVE => self.mouse_moved(x, y),
+            WM_MOUSELEAVE => self.view.hover(None),
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => { self.press(x, y); Ok(()) }
+            WM_LBUTTONUP => {
+                let part = self.release(x, y);
+                return Some((Ok(()), part.and_then(|part| self.click(part))));
+            }
+            WM_RBUTTONUP => return Some((Ok(()), self.right_click(x, y))),
+            WM_CAPTURECHANGED => { self.end_drag(); Ok(()) }
+            EDGE_NEWS => {
+                match w.0 as u32 {
+                    ABN_FULLSCREENAPP => self.full_screen = l.0 != 0,
+                    ABN_POSCHANGED => { let _ = unsafe { PostMessageW(self.input, SCREEN_CHANGED, None, None) }; }
+                    _ => (),
+                }
+                Ok(())
+            }
+            WM_DISPLAYCHANGE | WM_DPICHANGED => {
+                let _ = unsafe { PostMessageW(self.input, SCREEN_CHANGED, None, None) };
+                Ok(())
+            }
+            _ => return None,
+        };
+        Some((done, None))
+    }
+}
+
+fn middle(place: RECT) -> (i32, i32) {
+    ((place.left + place.right) / 2, (place.top + place.bottom) / 2)
+}
+
+fn window_entries(app: &DockItem) -> Vec<Entry<Action>> {
+    let short = |title: &str| if title.chars().count() > 60 { title.chars().take(60).chain(['…']).collect() } else { title.to_string() };
+    app.windows.iter().map(|open| Entry::new(short(&open.title), Action::Show(open.window))).collect()
+}
+
+/// Lets the person choose and does it. The dock must not be borrowed.
+fn open_menu(menu: Menu) {
+    let Menu { place, edge, owner, entries, chosen_by_test } = menu;
+    let action = match chosen_by_test {
+        None => menu::choose(owner, place, edge, entries),
+        Some(chosen) => chosen.and_then(|i| match entries.into_iter().nth(i) { Some(Entry::Do { action, .. }) => Some(action), _ => None }),
+    };
+    DOCK.with(|cell| {
+        if let Some(dock) = cell.borrow_mut().as_mut() {
+            dock.menu_open = false;
+            if let Some(action) = action {
+                dock.act(action);
+            }
+        }
+    });
+}
+
+extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // Some calls of the dock send messages back to it at once. Those find it busy and take their usual course.
+    let done = DOCK.with(|cell| {
+        let mut cell = cell.try_borrow_mut().ok()?;
+        let dock = cell.as_mut()?;
+        if message == Test::MESSAGE {
+            return dock.answer_test(w.0, l.0).map(|answer| (Ok(()), None, answer));
+        }
+        dock.handle(message, w, l).map(|(result, menu)| (result, menu, 0))
+    });
+    match done {
+        Some((result, menu, answer)) => {
+            result.expect("the dock could not draw");
+            if let Some(menu) = menu {
+                open_menu(menu);
+            }
+            LRESULT(answer)
+        }
+        None if message == WM_CLOSE => {
+            unsafe { PostQuitMessage(0) };
+            LRESULT(0)
+        }
+        None => unsafe { DefWindowProcW(window, message, w, l) },
+    }
+}

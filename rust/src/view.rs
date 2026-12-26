@@ -27,6 +27,8 @@ pub struct Facts {
     pub track: Option<Track>,
     /// Used percent and the time left, such as "2h 5m".
     pub usage: Option<(f64, String)>,
+    /// In seconds since 1970, in UTC.
+    pub usage_resets_at: Option<i64>,
     pub network: Option<Network>,
     pub battery: Option<Battery>,
     pub time: String,
@@ -65,6 +67,11 @@ impl View {
 
     pub fn compositor(&self) -> &Compositor {
         &self.graphics.compositor
+    }
+
+    /// For a screen with another scaling. Everything has to be shown and placed again afterwards.
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale;
     }
 
     /// The dock's size in pixels.
