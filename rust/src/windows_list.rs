@@ -93,6 +93,29 @@ impl Window {
         }
     }
 
+    /// Brings it to the front, also if it was minimized.
+    pub fn bring_up(self) {
+        unsafe {
+            if self.is_minimized() {
+                let _ = ShowWindowAsync(self.handle(), SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(self.handle());
+        }
+    }
+
+    pub fn is_minimized(self) -> bool {
+        unsafe { IsIconic(self.handle()) }.as_bool()
+    }
+
+    pub fn minimize(self) {
+        let _ = unsafe { ShowWindowAsync(self.handle(), SW_MINIMIZE) };
+    }
+
+    /// Asks it to close. It can still ask about unsaved work.
+    pub fn close(self) {
+        let _ = unsafe { PostMessageW(self.handle(), WM_CLOSE, None, None) };
+    }
+
     /// The icon the window itself has: the big one, the small one of its class, or its small one.
     pub fn icon(self) -> Option<Icon> {
         const SMALL_FROM_CLASS: usize = 2;

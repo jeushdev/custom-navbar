@@ -17,6 +17,7 @@ const START_ICON: f32 = 21.0;
 const TINT: u32 = 0xAD262624;
 const OUTLINE: u32 = 0x5CFFFFFF;
 const FAINT: u32 = 0x33FFFFFF;
+const HOVERED: u32 = 0x26FFFFFF;
 const USED: u32 = 0xFF6CC24A;
 
 /// What the dock says at the moment.
@@ -43,6 +44,8 @@ pub struct View {
     picture: Option<CompositionDrawingSurface>,
     scene: Option<Scene>,
     icons: Vec<(Part, SpriteVisual, f32)>, // With how far down each one rests.
+    music_buttons: Vec<(Part, Place)>, // Inside the music part.
+    light: ShapeVisual, // Behind the flat button under the mouse.
     pub layout: Layout,
     scale: f32,
     hovered: Option<Part>,
@@ -55,8 +58,9 @@ impl View {
         let scenery = graphics.compositor.CreateSpriteVisual()?;
         root.Children()?.InsertAtTop(&dock)?;
         root.Children()?.InsertAtTop(&scenery)?;
+        let light = graphics.compositor.CreateShapeVisual()?;
         let layout = Layout { width: 0.0, height: 0.0, places: vec![] };
-        Ok(View { graphics, root, dock, scenery, picture: None, scene: None, icons: vec![], layout, scale, hovered: None })
+        Ok(View { graphics, root, dock, scenery, picture: None, scene: None, icons: vec![], music_buttons: vec![], light, layout, scale, hovered: None })
     }
 
     pub fn compositor(&self) -> &Compositor {
@@ -75,6 +79,7 @@ impl View {
     /// Rebuilds the dock for new facts or another edge.
     pub fn show(&mut self, facts: &Facts, edge: DockEdge) -> Result<()> {
         let upright = is_upright(edge);
+        self.music_buttons.clear();
         let mut labels = vec![]; // With places inside their part, until the layout is known.
         let mut items = vec![Item::new(Part::Start, CELL.0, CELL.1)];
         let search = self.text("\u{E721}", Font::Symbols, 15.0)?;
@@ -102,19 +107,24 @@ impl View {
         self.graphics.text(text, font, size * self.scale, 1000.0 * self.scale).map(|t| Text::scaled(t, self.scale))
     }
 
-    fn music(&self, track: &Track, upright: bool, labels: &mut Vec<(Part, Label)>) -> Result<Item> {
+    fn music(&mut self, track: &Track, upright: bool, labels: &mut Vec<(Part, Label)>) -> Result<Item> {
         let mut parts = vec![];
         if !upright {
-            parts.push((self.text("\u{E8D6}", Font::Symbols, 15.0)?, 4.0, 8.0));
-            parts.push((Text::scaled(self.graphics.text(&track.label, Font::Text, 12.0 * self.scale, 150.0 * self.scale)?, self.scale), 0.0, 4.0));
+            parts.push((None, self.text("\u{E8D6}", Font::Symbols, 15.0)?, 4.0, 8.0));
+            parts.push((None, Text::scaled(self.graphics.text(&track.label, Font::Text, 12.0 * self.scale, 150.0 * self.scale)?, self.scale), 0.0, 4.0));
         }
-        for symbol in ["\u{E892}", if track.is_playing { "\u{E769}" } else { "\u{E768}" }, "\u{E893}"] {
-            parts.push((self.text(symbol, Font::Symbols, 14.0)?, 6.0, 6.0));
+        let play_or_pause = if track.is_playing { "\u{E769}" } else { "\u{E768}" };
+        for (button, symbol) in [(Part::Previous, "\u{E892}"), (Part::PlayPause, play_or_pause), (Part::Next, "\u{E893}")] {
+            parts.push((Some(button), self.text(symbol, Font::Symbols, 14.0)?, 6.0, 6.0));
         }
         let mut at = 0.0;
         let across = 26.0;
-        for (text, before, after) in parts {
+        for (button, text, before, after) in parts {
             let (width, height) = (text.width, text.height);
+            if let Some(button) = button {
+                let place = if upright { Place { x: 0.0, y: at, width: across, height: height + 6.0 } } else { Place { x: at, y: 3.0, width: before + width + after, height: 20.0 } };
+                self.music_buttons.push((button, place));
+            }
             let (x, y) = if upright { ((across - width) / 2.0, at + 3.0) } else { (at + before, (across - height) / 2.0) };
             labels.push((Part::Music, Label { text, x, y }));
             at += if upright { height + 6.0 } else { before + width + after };
@@ -207,6 +217,9 @@ impl View {
         graphics.sprite(&glass, &compositor.CreateColorBrushWithColor(color(TINT))?.cast()?, whole)?;
         self.dock.Children()?.InsertAtTop(&glass)?;
         self.dock.Children()?.InsertAtTop(&outline(compositor, size, scale)?)?;
+        self.light.Shapes()?.Clear()?;
+        self.light.SetSize(size)?;
+        self.dock.Children()?.InsertAtTop(&self.light)?;
 
         // Everything that does not move by itself is one picture.
         let still = graphics.surface(size.X, size.Y)?;
@@ -266,7 +279,36 @@ impl View {
     /// Which part is at this place on the dock, in pixels from its top left corner.
     pub fn part_at(&self, x: f32, y: f32) -> Option<Part> {
         let (x, y) = (x / self.scale, y / self.scale);
-        self.layout.places.iter().find(|(part, place)| *part != Part::Line && place.contains(x, y)).map(|(part, _)| *part)
+        let (part, place) = self.layout.places.iter().find(|(part, place)| *part != Part::Line && place.contains(x, y))?;
+        let button = self.music_buttons.iter().find(|(_, inside)| *part == Part::Music && inside.contains(x - place.x, y - place.y));
+        Some(button.map_or(*part, |(button, _)| *button))
+    }
+
+    /// Where a part is, in pixels from the dock's top left corner.
+    pub fn place_of(&self, part: Part) -> Option<Place> {
+        let find = |places: &[(Part, Place)], part| places.iter().find(|(p, _)| *p == part).map(|(_, place)| *place);
+        let place = find(&self.layout.places, part).or_else(|| {
+            let (music, inside) = (find(&self.layout.places, Part::Music)?, find(&self.music_buttons, part)?);
+            Some(Place { x: music.x + inside.x, y: music.y + inside.y, ..inside })
+        })?;
+        Some(self.pixels(place))
+    }
+
+    /// Moves everything this far away from its place.
+    pub fn move_by(&self, (x, y): (i32, i32)) -> Result<()> {
+        self.root.SetOffset(Vector3 { X: x as f32, Y: y as f32, Z: 0.0 })
+    }
+
+    pub fn show_scenery(&self, visible: bool) -> Result<()> {
+        self.scenery.SetIsVisible(visible)
+    }
+
+    /// Where the scenery is around a dock at this place, in pixels.
+    pub fn scenery_place(&self, x: i32, y: i32) -> (i32, i32, i32, i32) {
+        let Some(scene) = &self.scene else { return (x, y, x, y) };
+        let cell = self.cell() as i32;
+        let (left, top) = (x - scene.dock_x * cell, y - scene.dock_y * cell);
+        (left, top, left + scene.width() * cell, top + scene.height() * cell)
     }
 
     /// Lets the icon under the mouse grow and the previous one shrink back.
@@ -289,6 +331,18 @@ impl View {
             lift.InsertKeyFrameWithEasingFunction(1.0, rest - if size > 1.0 { 3.0 * self.scale } else { 0.0 }, &steady)?;
             lift.SetDuration(milliseconds(150))?;
             sprite.StartAnimation(h!("Offset.Y"), &lift)?;
+        }
+        self.light.Shapes()?.Clear()?;
+        let flat = part.filter(|part| !matches!(part, Part::Start | Part::App(_) | Part::Music | Part::Usage));
+        if let Some(place) = flat.and_then(|part| self.place_of(part)) {
+            let compositor = self.compositor();
+            let shape = compositor.CreateRoundedRectangleGeometry()?;
+            shape.SetOffset(Vector2 { X: place.x, Y: place.y })?;
+            shape.SetSize(Vector2 { X: place.width, Y: place.height })?;
+            shape.SetCornerRadius(Vector2 { X: 8.0 * self.scale, Y: 8.0 * self.scale })?;
+            let shape = compositor.CreateSpriteShapeWithGeometry(&shape)?;
+            shape.SetFillBrush(&compositor.CreateColorBrushWithColor(color(HOVERED))?)?;
+            self.light.Shapes()?.Append(&shape)?;
         }
         self.hovered = part;
         Ok(())

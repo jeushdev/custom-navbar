@@ -11,7 +11,7 @@ pub const BORDER: f32 = 1.5;
 pub const CELL: (f32, f32) = (36.0, 38.0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Part { Start, Search, App(usize), Line, Music, Usage, Tray, Status, Clock }
+pub enum Part { Start, Search, App(usize), Line, Music, Previous, PlayPause, Next, Usage, Tray, Status, Clock }
 
 /// A part with its size, and the free space before and after it.
 #[derive(Clone, Copy, Debug)]

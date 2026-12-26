@@ -1,7 +1,11 @@
 pub mod apps;
 pub mod graphics;
+pub mod hiding;
 pub mod icon;
+pub mod input;
 pub mod layout;
+pub mod menu;
+pub mod motion;
 pub mod scene;
 pub mod settings;
 pub mod status;
