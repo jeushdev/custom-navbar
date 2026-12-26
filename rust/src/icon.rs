@@ -52,7 +52,7 @@ fn from_shell(mut icon: Icon) -> Icon {
 
 fn fade(pixel: &mut u32) {
     let alpha = *pixel >> 24;
-    let part = |shift: u32| ((*pixel >> shift & 255) * alpha + 127) / 255 << shift;
+    let part = |shift: u32| (((*pixel >> shift & 255) * alpha + 127) / 255) << shift;
     *pixel = alpha << 24 | part(16) | part(8) | part(0);
 }
 
