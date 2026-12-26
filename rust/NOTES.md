@@ -28,6 +28,18 @@ Easy to change later. Newest last.
   Settings.
 - The brightness is only set for the power source in use, as Windows' own slider does.
 - With the dock at the top, "Top middle" puts the status bar at the top right.
+- Widgets lie on the desktop behind all apps, and clicks bring none of them forward. Someone who starts out sees Music, Focus
+  timer and Buddy. The rest is in the dock's menu and in Customize.
+- Widgets find a free place by themselves, from the right. On a small screen the last ones land on top of others. A list of
+  tasks keeps room for a few more. Dragged widgets keep their distance to the nearest corner of the screen.
+- A widget that is covered by apps stands still.
+- The weather comes from Open-Meteo.com, and nothing is asked before the person types a town. The town is then sent there,
+  and its place with every later question. It goes through WinHTTP, because Windows' newer web client refuses the
+  certificate of that service, although it is valid.
+- What the widgets keep is in `widgets.json` beside the settings, as plain text. If it can't be read, a copy stays as
+  `widgets.unreadable.json`.
+- "Show desktop" (Windows+D) hides all usual windows. The widgets notice it and come back, but that is not tested, since a
+  test would hide the person's own windows.
 
 # Building on this
 
@@ -40,6 +52,12 @@ scroll yet. Use `Graphics::style()` for the chosen glass color, corners and high
 `card.rs` is a piece of glass with a window of its own and scenery on its edge. `status_bar.rs` and `status_panel.rs` use it,
 `status_art.rs` draws their pictures, `quick_settings.rs` changes Wi-Fi, Bluetooth, volume and brightness, and
 `dock/status_area.rs` connects them to the dock. Tests can run beyond the left edge of all screens, where nobody sees them.
+
+`widgets.rs` shows the widgets in one window that clicks go through, with an empty window under each for the mouse and
+keyboard. `widget_cards.rs` says what is where on each, from what `widget_state.rs` keeps and `widget_readings.rs` finds out,
+and `widget_art.rs` draws the pictures on the pixel `canvas.rs`. A new widget needs a `Kind`, a card and a drawing.
+`cargo test --test widgets -- --ignored` tries them out beyond the left edge of all screens. With DOCKCRAFT_TESTS_UNSEEN set,
+the dock's own tests run there too. `measure widgets` in `trial` tells what they cost.
 
 `dock.rs` owns the window that shows everything and passes messages on. `graphics.rs` draws glass, text and icons,
 `popup.rs` is for small windows, `watch.rs` reads apps, battery, network, music and usage on its own thread,
