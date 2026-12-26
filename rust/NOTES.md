@@ -98,6 +98,8 @@ once, each with files and sample windows of its own.
 programs their icon and version, since the Rust setup here has no tool for it. `install.rs` does the work, `install_window.rs`
 asks, `claude_code.rs` changes Claude Code's settings. Tests use `Places::pretended`: a folder and a registry key of their own.
 
+`installer/switch.ps1` switches this PC from the C# dock to this one, and back with `-Back`. Both stay on the PC.
+
 What moves goes through `beat.rs`, one clock for all of it: Windows puts the screen together again for every moment at which
 something changes. Sending pixels costs a lot each time, however few they are. So snow, fireflies and petals are small pieces
 that Windows moves, and all widgets draw on one `Sheet` that is sent once. `measure cost` in `trial` tells what each part takes.
