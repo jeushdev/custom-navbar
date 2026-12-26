@@ -46,9 +46,20 @@ impl Window {
     }
 
     pub fn is_desktop(self) -> bool {
+        matches!(self.class().as_str(), "Progman" | "WorkerW")
+    }
+
+    pub fn class(self) -> String {
         let mut name = [0u16; 64];
         let length = unsafe { GetClassNameW(self.handle(), &mut name) } as usize;
-        matches!(String::from_utf16_lossy(&name[..length]).as_str(), "Progman" | "WorkerW")
+        String::from_utf16_lossy(&name[..length])
+    }
+
+    /// The number of the process it belongs to.
+    pub fn process(self) -> u32 {
+        let mut id = 0;
+        unsafe { GetWindowThreadProcessId(self.handle(), Some(&mut id)) };
+        id
     }
 
     fn attribute<T: Default>(self, which: DWMWINDOWATTRIBUTE) -> Option<T> {
@@ -138,6 +149,17 @@ fn each(mut visit: impl FnMut(Window) -> bool) {
     }
     let mut visit: &mut dyn FnMut(Window) -> bool = &mut visit;
     let _ = unsafe { EnumWindows(Some(next), LPARAM(&mut visit as *mut _ as isize)) }; // Stopping early counts as an error.
+}
+
+pub fn windows_of_class(class: &str) -> Vec<Window> {
+    let mut found = vec![];
+    each(|window| {
+        if window.class() == class {
+            found.push(window);
+        }
+        true
+    });
+    found
 }
 
 pub fn app_windows() -> Vec<Window> {

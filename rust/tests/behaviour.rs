@@ -1,6 +1,6 @@
 //! Runs the real dock in a corner of the screen with a pretended mouse, and checks what it does. Nothing of the person is
 //! clicked, opened or changed, but the docks can be seen: cargo test --test behaviour -- --ignored
-use dockcraft::testing::{open_samples, Driver, Test};
+use dockcraft::testing::{open_samples, tell_threads, window_of, Driver, Test};
 use std::cell::RefCell;
 use std::thread::sleep;
 use std::time::Duration;
@@ -278,4 +278,102 @@ fn switches_windows() {
     assert_eq!((dock.switcher().2, place.bottom - place.top), (0, dock.area[3] - dock.area[1] - 1), "pointing chooses");
     unsafe { SendMessageW(window, WM_LBUTTONDOWN, WPARAM(0), at) };
     assert!(!dock.switcher().0 && dock.log().lines().count() == 2 && dock.log().ends_with("sample 0\")\n"), "{}", dock.log());
+}
+
+/// A window that the dock takes for the taskbar. The real one is left alone.
+fn open_taskbar() -> HWND {
+    unsafe extern "system" fn usual(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        DefWindowProcW(window, message, w, l)
+    }
+    let (tell, ready) = std::sync::mpsc::channel();
+    std::thread::spawn(move || unsafe {
+        let class = WNDCLASSW { lpfnWndProc: Some(usual), lpszClassName: w!("Dockcraft test taskbar"), ..Default::default() };
+        RegisterClassW(&class);
+        let window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, class.lpszClassName, None, WS_POPUP | WS_VISIBLE, 0, 0, 1, 1, None, None, None, None).unwrap();
+        tell.send(window.0 as isize).unwrap();
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).into() {
+            DispatchMessageW(&message);
+        }
+    });
+    HWND(ready.recv().unwrap() as _)
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn gives_the_taskbar_back_whatever_happens() {
+    let taskbar = open_taskbar();
+    let is_shown = || unsafe { IsWindowVisible(taskbar) }.as_bool();
+    let hide = |dock: &mut Driver| {
+        let (x, y) = dock.part(0);
+        dock.ask(Test::SET_MENU_CHOICE, 6);
+        dock.send(WM_RBUTTONUP, x, y);
+        dock.until("the taskbar is gone", |_| !is_shown());
+        assert_eq!((dock.settings().hide_taskbar, dock.settings().taskbar_state_before), (true, Some(2)), "{}", dock.log());
+        assert!(dock.log().ends_with("Taskbar state 1\n"), "{}", dock.log());
+        dock.child().expect("there is no safeguard")
+    };
+    let is_given_back = |dock: &mut Driver, why: &str| {
+        let start = std::time::Instant::now();
+        while dock.settings().taskbar_state_before.is_some() || !is_shown() {
+            assert!(start.elapsed() < Duration::from_secs(5), "not after {why}");
+            sleep(Duration::from_millis(15));
+        }
+        assert!(dock.log().ends_with("Taskbar state 2\n"), "{}", dock.log());
+    };
+
+    // From the menu, and Explorer showing it again.
+    let mut dock = start("taskbar", 0);
+    hide(&mut dock);
+    unsafe { let _ = ShowWindow(taskbar, SW_SHOWNA); }
+    dock.until("it is hidden again", |_| !is_shown());
+    let (x, y) = dock.part(0);
+    dock.ask(Test::SET_MENU_CHOICE, 6);
+    dock.send(WM_RBUTTONUP, x, y);
+    is_given_back(&mut dock, "the menu");
+    assert!(!dock.settings().hide_taskbar);
+    dock.until("the safeguard ends", |dock| dock.child().is_none());
+
+    // A crash.
+    hide(&mut dock);
+    dock.process.kill().unwrap();
+    is_given_back(&mut dock, "a crash");
+    assert!(dock.settings().hide_taskbar, "it hides again with the next dock");
+
+    // Ctrl+Alt+B, while the dock hangs or not.
+    let mut dock = start("taskbar", 0);
+    let guard = hide(&mut dock);
+    tell_threads(guard, WM_HOTKEY);
+    is_given_back(&mut dock, "Ctrl+Alt+B");
+    assert!(dock.process.try_wait().unwrap().is_some(), "the dock still runs");
+
+    // Closing it, and Windows shutting down.
+    for (message, w) in [(WM_CLOSE, 0), (WM_ENDSESSION, 1)] {
+        let mut dock = start("taskbar", 0);
+        hide(&mut dock);
+        unsafe { let _ = PostMessageW(dock.window, message, WPARAM(w), None); }
+        is_given_back(&mut dock, "closing");
+        assert!(dock.settings().hide_taskbar);
+    }
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn starts_over_when_drawing_fails() {
+    let mut dock = start("failing", 0);
+    unsafe { let _ = PostMessageW(dock.window, Test::MESSAGE, WPARAM(Test::FAIL), None); }
+    let ended = dock.process.wait().unwrap();
+    assert_eq!(ended.code(), Some(1));
+    let second = dock.child().expect("no dock took over");
+    let start = std::time::Instant::now();
+    while !unsafe { IsWindowVisible(window_of(second, "Dockcraft")) }.as_bool() {
+        assert!(start.elapsed() < Duration::from_secs(8), "the second dock does not show");
+        sleep(Duration::from_millis(15));
+    }
+    // Failing again at once, it gives up.
+    unsafe { let _ = PostMessageW(window_of(second, "Dockcraft"), Test::MESSAGE, WPARAM(Test::FAIL), None); }
+    while !window_of(second, "Dockcraft").is_invalid() {
+        assert!(start.elapsed() < Duration::from_secs(10), "it goes on");
+        sleep(Duration::from_millis(15));
+    }
 }

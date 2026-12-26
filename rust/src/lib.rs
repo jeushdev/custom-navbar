@@ -22,6 +22,7 @@ pub mod settings;
 pub mod status;
 pub mod switch_scene;
 pub mod switcher;
+pub mod taskbar;
 pub mod testing;
 pub mod text_box;
 pub mod tray;

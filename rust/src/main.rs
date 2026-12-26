@@ -1,13 +1,22 @@
+//! --claude-statusline [next command]  saves the plan usage that Claude Code sends, instead of showing a dock
+//! --guard process                     waits for that dock to end and brings the taskbar back
 //! For tests: --settings file  --area left,top,right,bottom  --edge 0 to 3  --scene 0 to 2
 //! With an area, the dock stays there and leaves the mouse, the taskbar and other programs alone.
 #![windows_subsystem = "windows"]
 use dockcraft::dock::{self, Options};
 use dockcraft::settings::{self, Settings};
-use windows::core::Result;
+use dockcraft::{taskbar, usage};
+use windows::core::{w, Result};
+use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
+use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::HiDpi::*;
 
 fn main() -> Result<()> {
+    if has("--claude-statusline") {
+        usage::save_from_status_line(option("--claude-statusline").as_deref(), &settings::folder().join("claude-usage.json"));
+        return Ok(());
+    }
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
@@ -18,10 +27,30 @@ fn main() -> Result<()> {
     });
     let usual = if test_area.is_some() { std::env::temp_dir().join("dockcraft-test") } else { settings::folder() };
     let settings_file = option("--settings").map_or_else(|| usual.join("settings.json"), Into::into);
+    if let Some(dock) = option("--guard").and_then(|id| id.parse().ok()) {
+        taskbar::guard(dock, &settings_file, has("--test"));
+        return Ok(());
+    }
+    // Two docks would fight over the taskbar and the keys. The C# dock has this name too. It is held until the end.
+    let _only_one = if test_area.is_none() {
+        let wait = if has(dock::RESTARTED) { 10_000 } else { 0 }; // Until the one that failed has ended.
+        let mutex = unsafe { CreateMutexW(None, false, w!("CustomDock.SingleInstance"))? };
+        let answer = unsafe { WaitForSingleObject(mutex, wait) };
+        if answer != WAIT_OBJECT_0 && answer != WAIT_ABANDONED {
+            return Ok(());
+        }
+        Some(mutex)
+    } else {
+        None
+    };
     let mut settings = Settings::load(&settings_file);
     settings.edge = choice("--edge").unwrap_or(settings.edge);
     settings.scene = choice("--scene").unwrap_or(settings.scene);
     dock::run(Options { settings, settings_file, test_area })
+}
+
+fn has(name: &str) -> bool {
+    std::env::args().any(|a| a == name)
 }
 
 fn option(name: &str) -> Option<String> {

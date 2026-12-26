@@ -3,7 +3,7 @@
 use crate::hiding::Situation;
 use crate::settings::Settings;
 use crate::tray::TrayMessage;
-use crate::windows_list::Window;
+use crate::windows_list::{windows_of_class, Window};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, Command};
@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::Graphics::Gdi::CreateSolidBrush;
 use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -37,6 +38,8 @@ impl Test {
     pub const SWITCH_STEP: usize = 7;
     pub const SWITCH_FINISH: usize = 8;
     pub const SWITCHER: usize = 9;
+    /// Acts as if drawing had failed.
+    pub const FAIL: usize = 10;
     /// The middle of the first sign in the switcher.
     pub const SIGN_PART: usize = 20_000;
     /// The windows that the switcher shows in a test.
@@ -92,6 +95,27 @@ pub fn open_samples(count: usize, (left, top, width, height): (i32, i32, i32, i3
     ready.recv().unwrap();
 }
 
+pub fn window_of(process: u32, class: &str) -> HWND {
+    let found = windows_of_class(class).into_iter().find(|window| window.process() == process && (class != "Dockcraft" || window.title() == class));
+    found.map_or(HWND::default(), Window::handle)
+}
+
+/// Sends a message to all threads of a process, as a shortcut key would.
+pub fn tell_threads(process: u32, message: u32) {
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0).unwrap();
+        let mut entry = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
+        let mut goes_on = Thread32First(all, &mut entry).is_ok();
+        while goes_on {
+            if entry.th32OwnerProcessID == process {
+                let _ = PostThreadMessageW(entry.th32ThreadID, message, None, None); // Threads without messages refuse.
+            }
+            goes_on = Thread32Next(all, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(all);
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct PanelState { pub open: bool, pub moving: bool, pub results: usize, pub tiles: usize }
 
@@ -133,16 +157,24 @@ impl Driver {
 
     /// The dock's window of this class, if it is there.
     pub fn window(&self, class: &str) -> HWND {
-        let mut after = HWND::default();
-        loop {
-            let Ok(window) = (unsafe { FindWindowExW(None, after, &HSTRING::from(class), None) }) else { return HWND::default() };
-            let mut process = 0;
-            unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
-            let is_picture = class == "Dockcraft" && Window(window.0 as isize).title() != "Dockcraft";
-            if process == self.process.id() && !is_picture {
-                return window;
+        window_of(self.process.id(), class)
+    }
+
+    /// The process that was started by the dock.
+    pub fn child(&self) -> Option<u32> {
+        unsafe {
+            let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).unwrap();
+            let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut found = None;
+            let mut goes_on = Process32FirstW(all, &mut entry).is_ok();
+            while goes_on {
+                if entry.th32ParentProcessID == self.process.id() {
+                    found = Some(entry.th32ProcessID);
+                }
+                goes_on = Process32NextW(all, &mut entry).is_ok();
             }
-            after = window;
+            let _ = CloseHandle(all);
+            found
         }
     }
 

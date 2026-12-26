@@ -17,6 +17,7 @@ use crate::search::{self, Target};
 use crate::settings::Settings;
 use crate::switch_scene::Sign;
 use crate::switcher::{self, Switcher};
+use crate::taskbar::Taskbar;
 use crate::testing::Test;
 use crate::tray::{Tray, TrayIcon};
 use crate::view::{corner_in, Facts, View, HOVERED};
@@ -26,7 +27,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -87,6 +88,7 @@ pub enum Action {
     Notifications,
     WindowsKeyOpensPanel,
     AltTabOpensSwitcher,
+    HideTaskbar(bool),
     /// Opens something from the Start panel.
     Run(Target),
     RunAsAdministrator(String),
@@ -132,6 +134,8 @@ pub struct Dock {
     tray_icons: Vec<TrayIcon>, // As the open list shows them.
     panel: Panel,
     switcher: Switcher,
+    taskbar: Taskbar,
+    looks: u32,
     keys_allowed: Arc<Allowed>,
     _target: DesktopWindowTarget,
 }
@@ -147,16 +151,22 @@ const TRAY_COLUMNS: usize = 5;
 
 pub struct Options { pub settings: Settings, pub settings_file: PathBuf, pub test_area: Option<Area> }
 
+static STARTED: OnceLock<Instant> = OnceLock::new();
 thread_local!(static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) });
 
 /// Shows the dock until it is closed.
 pub fn run(options: Options) -> Result<()> {
     unsafe {
+        let _ = STARTED.set(Instant::now());
         menu::allow_dark();
         let dock = Dock::open(options)?;
         SetTimer(dock.input, LOOK_TIMER, LOOK_STEP, None);
         if dock.test.is_none() {
             edge_message(ABM_NEW, dock.input);
+        }
+        let mut dock = dock;
+        if dock.settings.hide_taskbar {
+            dock.taskbar.hide(&mut dock.settings);
         }
         DOCK.with(|d| *d.borrow_mut() = Some(dock));
         let mut message = MSG::default();
@@ -164,7 +174,8 @@ pub fn run(options: Options) -> Result<()> {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
-        if let Some(dock) = DOCK.with(|d| d.borrow_mut().take()) {
+        if let Some(mut dock) = DOCK.with(|d| d.borrow_mut().take()) {
+            dock.taskbar.show(&mut dock.settings, true);
             if dock.test.is_none() {
                 edge_message(ABM_REMOVE, dock.input);
             }
@@ -284,6 +295,7 @@ impl Dock {
             keys::listen(tell, Messages { start: START_KEY, step: SWITCH_STEP, finish: SWITCH_FINISH }, keys_allowed.clone());
         }
         Ok(Dock {
+            taskbar: Taskbar::new(&settings_file, test_area.is_some()), looks: 0,
             panel, switcher, keys_allowed,
             hovered: None, tip, tray, tray_list, tray_icons: vec![],
             test: test_area.map(|_| Test::new(settings_file.with_extension("log"))),
@@ -410,6 +422,10 @@ impl Dock {
     // Showing and hiding.
 
     fn look_around(&mut self) -> Result<()> {
+        self.looks += 1;
+        if self.looks % 10 == 0 && self.settings.hide_taskbar && self.settings.taskbar_state_before.is_some() {
+            self.taskbar.keep_hidden();
+        }
         self.keys_allowed.update(self.settings.windows_key_opens_panel, self.settings.alt_tab_opens_switcher && !self.full_screen);
         if !self.has_content() {
             return Ok(());
@@ -632,7 +648,7 @@ impl Dock {
             Err(problem) => (Err(problem), None),
             Ok(None) => (Ok(()), None),
             Ok(Some(Wish::Dismiss)) => { self.dismiss_panel(true); (Ok(()), None) }
-            Ok(Some(Wish::Act(action))) => { self.act(action); (Ok(()), None) }
+            Ok(Some(Wish::Act(action))) => (self.act(action), None),
             Ok(Some(Wish::Menu(place, entries))) => (Ok(()), Some(Menu { edge: DockEdge::Bottom, owner: self.panel.window, ..self.menu(place, entries) })),
         })
     }
@@ -784,18 +800,18 @@ impl Dock {
 
     // Clicks.
 
-    fn click(&mut self, part: Part) -> Option<Menu> {
+    fn click(&mut self, part: Part) -> (Result<()>, Option<Menu>) {
         let action = match part {
             Part::Start | Part::Search => Action::Start,
             Part::App(i) => {
-                let app = self.facts.apps.get(i)?;
+                let Some(app) = self.facts.apps.get(i) else { return (Ok(()), None) };
                 match app.windows.as_slice() {
                     [] => Action::Open(app.key.clone()),
                     [only] if only.window == self.front() && !only.window.is_minimized() => Action::Minimize(only.window),
                     [only] => Action::Show(only.window),
                     _ => {
                         let entries = window_entries(app);
-                        return self.menu_at(part, entries);
+                        return (Ok(()), self.menu_at(part, entries));
                     }
                 }
             }
@@ -805,10 +821,9 @@ impl Dock {
             Part::Tray => Action::Tray,
             Part::Status => Action::QuickSettings,
             Part::Clock => Action::Notifications,
-            Part::Line | Part::Music | Part::Usage => return None,
+            Part::Line | Part::Music | Part::Usage => return (Ok(()), None),
         };
-        self.act(action);
-        None
+        (self.act(action), None)
     }
 
     // Tooltips.
@@ -1022,6 +1037,7 @@ impl Dock {
             Entry::Line,
             Entry::checked("Windows key opens this Start", self.settings.windows_key_opens_panel, Action::WindowsKeyOpensPanel),
             Entry::checked("Alt+Tab opens the dock's switcher", self.settings.alt_tab_opens_switcher, Action::AltTabOpensSwitcher),
+            Entry::new(if self.settings.hide_taskbar { "Show Windows taskbar" } else { "Hide Windows taskbar" }, Action::HideTaskbar(!self.settings.hide_taskbar)),
             Entry::new("Close dock", Action::Quit),
         ]
     }
@@ -1039,7 +1055,7 @@ impl Dock {
         Menu { place, edge: self.settings.edge, owner: self.input, entries, chosen_by_test: self.test.as_mut().map(|test| test.menu_choice.take()) }
     }
 
-    fn act(&mut self, action: Action) {
+    fn act(&mut self, action: Action) -> Result<()> {
         // A test only writes down what would happen outside of the dock.
         if let Some(test) = &self.test {
             test.log(&format!("{action:?}"));
@@ -1058,7 +1074,7 @@ impl Dock {
             Action::Scene(kind) => {
                 self.settings.scene = kind;
                 self.save();
-                self.put_in_place(None).and_then(|_| self.scenery.regrow()).expect("the dock could not draw");
+                self.put_in_place(None).and_then(|_| self.scenery.regrow())?;
             }
             Action::WindowsKeyOpensPanel => {
                 self.settings.windows_key_opens_panel ^= true;
@@ -1068,9 +1084,11 @@ impl Dock {
                 self.settings.alt_tab_opens_switcher ^= true;
                 self.save();
             }
-            Action::Start => self.toggle_panel().expect("the dock could not draw"),
-            Action::PinInStart(pins) => self.set_start_pins(pins).expect("the dock could not draw"),
-            Action::Tray => self.toggle_tray_list().expect("the dock could not draw"),
+            Action::HideTaskbar(true) => self.taskbar.hide(&mut self.settings),
+            Action::HideTaskbar(false) => self.taskbar.show(&mut self.settings, false),
+            Action::Start => self.toggle_panel()?,
+            Action::PinInStart(pins) => self.set_start_pins(pins)?,
+            Action::Tray => self.toggle_tray_list()?,
             Action::Quit => unsafe { PostQuitMessage(0) },
             _ if !is_real => (),
             Action::Open(key) => { apps::launch(&key, false); self.watch.ask(Ask::LookAgainSoon) }
@@ -1090,6 +1108,7 @@ impl Dock {
         if leaves_panel {
             self.dismiss_panel(false);
         }
+        Ok(())
     }
 
     // For tests.
@@ -1173,7 +1192,7 @@ impl Dock {
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => { self.press(x, y); Ok(()) }
             WM_LBUTTONUP => {
                 let part = self.release(x, y);
-                return Some((Ok(()), part.and_then(|part| self.click(part))));
+                return Some(part.map_or((Ok(()), None), |part| self.click(part)));
             }
             WM_RBUTTONUP => return Some((Ok(()), self.right_click(x, y))),
             WM_CAPTURECHANGED => { self.end_drag(); Ok(()) }
@@ -1185,7 +1204,9 @@ impl Dock {
                 }
                 Ok(())
             }
-            WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            // Windows is shutting down or the person signs out, and will not wait for long.
+            WM_ENDSESSION if w.0 != 0 => { self.taskbar.show(&mut self.settings, true); Ok(()) }
+            WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
                 let _ = unsafe { PostMessageW(self.input, SCREEN_CHANGED, None, None) };
                 Ok(())
             }
@@ -1205,20 +1226,39 @@ fn window_entries(app: &DockItem) -> Vec<Entry<Action>> {
 }
 
 /// Lets the person choose and does it. The dock must not be borrowed.
-fn open_menu(menu: Menu) {
+fn open_menu(menu: Menu) -> Result<()> {
     let Menu { place, edge, owner, entries, chosen_by_test } = menu;
     let action = match chosen_by_test {
         None => menu::choose(owner, place, edge, entries),
         Some(chosen) => chosen.and_then(|i| match entries.into_iter().nth(i) { Some(Entry::Do { action, .. }) => Some(action), _ => None }),
     };
     DOCK.with(|cell| {
-        if let Some(dock) = cell.borrow_mut().as_mut() {
-            dock.menu_open = false;
-            if let Some(action) = action {
-                dock.act(action);
-            }
+        let mut cell = cell.borrow_mut();
+        let Some(dock) = cell.as_mut() else { return Ok(()) };
+        dock.menu_open = false;
+        action.map_or(Ok(()), |action| dock.act(action))
+    })
+}
+
+/// Given to a dock that takes the place of one that failed.
+pub const RESTARTED: &str = "--restarted";
+
+/// Drawing fails when the graphics driver is updated or crashes, for example. A new dock then takes over. If that one
+/// fails right away too, there is no use in going on, and the Windows taskbar comes back.
+fn start_over(problem: Error) -> ! {
+    let lived = STARTED.get().map_or(Duration::ZERO, Instant::elapsed);
+    if let Some(mut dock) = DOCK.with(|cell| cell.try_borrow_mut().ok()?.take()) {
+        dock.taskbar.show(&mut dock.settings, true);
+    }
+    let arguments: Vec<_> = std::env::args_os().skip(1).filter(|argument| argument != RESTARTED).collect();
+    let is_second = std::env::args_os().any(|argument| argument == RESTARTED);
+    if !is_second || lived > Duration::from_secs(30) {
+        if let Ok(program) = std::env::current_exe() {
+            let _ = std::process::Command::new(program).args(arguments).arg(RESTARTED).spawn();
         }
-    });
+    }
+    eprintln!("the dock could not draw: {problem}");
+    std::process::exit(1)
 }
 
 extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -1226,6 +1266,9 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
     let done = DOCK.with(|cell| {
         let mut cell = cell.try_borrow_mut().ok()?;
         let dock = cell.as_mut()?;
+        if message == Test::MESSAGE && w.0 == Test::FAIL && dock.test.is_some() {
+            return Some((Err(E_FAIL.into()), None, 0));
+        }
         if message == Test::MESSAGE {
             return dock.answer_test(w.0, l.0).map(|answer| (Ok(()), None, answer));
         }
@@ -1233,9 +1276,8 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
     });
     match done {
         Some((result, menu, answer)) => {
-            result.expect("the dock could not draw");
-            if let Some(menu) = menu {
-                open_menu(menu);
+            if let Err(problem) = result.and_then(|_| menu.map_or(Ok(()), open_menu)) {
+                start_over(problem);
             }
             LRESULT(answer)
         }
