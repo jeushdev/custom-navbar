@@ -2,26 +2,54 @@
 //! up while things may move.
 use crate::canvas::{noise, round, Canvas, Rows};
 use crate::scene::SceneKind::{self, *};
+use std::cell::Cell;
 use std::f64::consts::{PI, TAU};
 
 /// How wide all pictures inside a widget are.
 pub const WIDE: i32 = 63;
 
-/// What every picture depends on.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Look { pub scene: SceneKind, pub tick: i32, pub hour: f64 }
+/// What every picture depends on. It notes whether a picture asked for the tick or the hour, so one that did not can stay as it is.
+pub struct Look { pub scene: SceneKind, tick: i32, hour: f64, asked: Cell<(bool, bool)> }
+
+/// What a picture was made from: the scene, and the tick and the hour if it asked for them.
+pub type Seen = (SceneKind, Option<i32>, Option<f64>);
 
 impl Look {
+    pub fn new(scene: SceneKind, tick: i32, hour: f64) -> Self {
+        Look { scene, tick, hour, asked: Cell::default() }
+    }
+
+    fn tick(&self) -> i32 {
+        self.asked.set((true, self.asked.get().1));
+        self.tick
+    }
+
+    fn hour(&self) -> f64 {
+        self.asked.set((self.asked.get().0, true));
+        self.hour
+    }
+
+    /// What the pictures drawn since the last call have asked for.
+    pub fn seen(&self) -> Seen {
+        let (tick, hour) = self.asked.take();
+        (self.scene, tick.then_some(self.tick), hour.then_some(self.hour))
+    }
+
+    /// Whether a picture that saw this would look the same now.
+    pub fn is_like(&self, (scene, tick, hour): Seen) -> bool {
+        scene == self.scene && tick.is_none_or(|tick| tick == self.tick) && hour.is_none_or(|hour| hour == self.hour)
+    }
+
     fn pick<T>(&self, snow: T, grass: T, cherry: T) -> T {
         match self.scene { Snow => snow, Grass => grass, CherryBlossom => cherry }
     }
 
     fn is_day(&self) -> bool {
-        (6.0..18.5).contains(&self.hour)
+        (6.0..18.5).contains(&self.hour())
     }
 
     fn sky(&self) -> [u32; 3] {
-        match self.hour {
+        match self.hour() {
             hour if !(5.0..20.0).contains(&hour) => [0xff1d2447, 0xff2c3560, 0xff454a7c],
             hour if hour < 8.0 => [0xff6b6fa8, 0xffc98fa9, 0xfff3c39b],
             hour if hour < 17.0 => [0xff4a90cf, 0xff79b3de, 0xffb9dcec],
@@ -30,7 +58,7 @@ impl Look {
     }
 
     fn t(&self) -> f64 {
-        self.tick as f64
+        self.tick() as f64
     }
 }
 
@@ -74,7 +102,7 @@ fn tree(on: &mut Canvas, x: i32, y: i32, height: i32, radius: i32) {
 /// The sun by day and the moon by night, crossing this part of the picture.
 fn sun_or_moon(on: &mut Canvas, look: &Look, (left, top): (i32, i32), (width, height): (i32, i32), size: i32) {
     let day = look.is_day();
-    let across = if day { (look.hour - 6.0) / 12.5 } else { ((look.hour + 5.5) % 24.0) / 11.5 };
+    let across = if day { (look.hour() - 6.0) / 12.5 } else { ((look.hour() + 5.5) % 24.0) / 11.5 };
     let x = left + round(1.0 + across * (width - size - 2) as f64);
     let y = top + round(height as f64 * 0.62 - (across * PI).sin() * height as f64 * 0.5);
     let (size, middle) = (size as f64, (size - 1) as f64 / 2.0);
@@ -228,7 +256,7 @@ pub fn music(on: &mut Canvas, look: &Look, song: f64, playing: bool) {
             }
         }
     }
-    let step = (playing && look.tick % 6 < 3) as i32;
+    let step = (playing && look.tick() % 6 < 3) as i32;
     on.sprite(SMALL[index(look.scene)], at, 12 - step - (look.scene == CherryBlossom) as i32);
     if playing {
         for i in 0..2 {
@@ -260,7 +288,7 @@ pub fn focus(on: &mut Canvas, look: &Look, done: f64, running: bool) {
         on.blend(*x, *y, if i < laid { *color } else { 0x33f6f8fc }, 1, 1);
     }
     let works = running && done < 1.0;
-    on.sprite(SMALL[index(look.scene)], 8, 28 - (works && look.tick % 8 < 4) as i32);
+    on.sprite(SMALL[index(look.scene)], 8, 28 - (works && look.tick() % 8 < 4) as i32);
     if works {
         if let Some((x, y, _)) = blocks.get(laid) { on.dot(*x, y - 1, b'y'); }
     }
@@ -343,7 +371,7 @@ pub fn buddy(on: &mut Canvas, look: &Look, mood: Mood) {
     }
     let (x, y) = (26, 23 - if mood.hop > 0 { round((mood.hop as f64 / 3.0).sin().abs() * 7.0) } else { 0 });
     on.sprite(BUDDIES[kind], x, y);
-    let (eyes_y, closed) = (y - 10 + [2, 5, 3][kind], mood.asleep || look.tick % 34 < 2);
+    let (eyes_y, closed) = (y - 10 + [2, 5, 3][kind], mood.asleep || look.tick() % 34 < 2);
     for eye in [3, [6, 7, 7][kind]] {
         if look.scene == Snow {
             on.fill(x + eye, eyes_y, b'w', 2, 1);
@@ -390,7 +418,7 @@ pub fn weather(on: &mut Canvas, look: &Look, sky: Option<Sky>, shaking: i32) {
     };
     for (i, color) in colors.into_iter().enumerate() { view.blend(0, i as i32 * 14, color, WIDE, 20); }
     if matches!(sky, None | Some(Sky::Clear)) { sun_or_moon(&mut view, look, (center_x - 17, 4), (34, 26), 9); }
-    let flashes = sky == Some(Sky::Storm) && look.tick % 46 < 3;
+    let flashes = sky == Some(Sky::Storm) && look.tick() % 46 < 3;
     if flashes { view.blend(0, 0, 0x60dfe6ff, WIDE, HIGH); }
 
     let snowy = sky == Some(Sky::Snow) || look.scene == Snow;
@@ -431,7 +459,7 @@ pub fn weather(on: &mut Canvas, look: &Look, sky: Option<Sky>, shaking: i32) {
     }
     if stormy || sky == Some(Sky::Rain) {
         for i in 0..if stormy { 34 } else { 20 } {
-            let y = (noise(i, 1) + look.tick * 3) % 26;
+            let y = (noise(i, 1) + look.tick() * 3) % 26;
             let slant = if stormy { y as f64 * 0.5 } else { 0.0 };
             view.fill(((noise(i, 2) % WIDE + WIDE) as f64 - slant) % WIDE as f64, 9 + y, b'i', 1, 2);
         }
@@ -702,7 +730,7 @@ pub fn this_pc(on: &mut Canvas, look: &Look, load: Load) {
             on.fill(8, 22, b'b', 1, 4);
             let level = round(load.memory * 8.0);
             on.fill(22, 30 - level, b'U', 41, level + 4);
-            for x in (22..63).step_by(5) { on.fill(x + (look.tick >> 2) % 5, 30 - level, b'i', 2, 1); }
+            for x in (22..63).step_by(5) { on.fill(x + (look.tick() >> 2) % 5, 30 - level, b'i', 2, 1); }
             let (x, y) = (32.0, 17.0);
             for i in 0..70 {
                 let (sin, cos) = (i as f64 * 0.09).sin_cos();
@@ -714,7 +742,7 @@ pub fn this_pc(on: &mut Canvas, look: &Look, load: Load) {
                 on.fill(x + cos * 11.0 - 1.0, y + sin * 11.0 - 1.0, b'a', 3, 3);
             }
             on.fill(31, 16, b'k', 2, 2);
-            for i in 0..round(load.processor * 12.0) { on.dot(43 + noise(i, look.tick >> 1) % 4, 17 + (noise(i, 3) + look.tick * 2) % 16, b'i'); }
+            for i in 0..round(load.processor * 12.0) { on.dot(43 + noise(i, look.tick() >> 1) % 4, 17 + (noise(i, 3) + look.tick() * 2) % 16, b'i'); }
             tree(on, 54, 30 - level, 7, 5);
         }
     }
@@ -765,9 +793,9 @@ pub fn countdown(on: &mut Canvas, look: &Look, way: f64) {
         }
         CherryBlossom => {
             on.fill(0, 18, b'U', WIDE, 8);
-            for i in 0..12 { on.fill((noise(i, 2) + (look.tick >> 2)) % WIDE, 19 + i % 6, b'u', 4, 1); }
+            for i in 0..12 { on.fill((noise(i, 2) + (look.tick() >> 2)) % WIDE, 19 + i % 6, b'u', 4, 1); }
             on.sprite(BIG_GATE, 46, 20);
-            let (x, y) = (round(way * 34.0), (look.tick % 20 >= 10) as i32);
+            let (x, y) = (round(way * 34.0), (look.tick() % 20 >= 10) as i32);
             on.fill(x, 17 + y, b'd', 15, 2);
             on.fill(x + 1, 19 + y, b'D', 13, 1);
             on.fill(x - 1, 16 + y, b'd', 2, 1);
@@ -813,7 +841,7 @@ pub fn claude(on: &mut Canvas, look: &Look, left: f64) {
             on.fill(19, 27, b'G', 25, 2);
             for x in (20..43).step_by(3) { on.fill(x, 25, b'g', 1, 2); }
             for i in 0..round(left * 22.0) {
-                if (look.tick + i * 5) % 24 <= 3 { continue; }
+                if (look.tick() + i * 5) % 24 <= 3 { continue; }
                 let x = 21.0 + ((noise(i, 1) % 200) as f64 / 10.0 + (t / 9.0 + i as f64).sin() * 2.0 + 20.0) % 20.0;
                 let y = 9.0 + ((noise(i, 2) % 150) as f64 / 10.0 + (t / 11.0 + i as f64).cos() * 2.0 + 15.0) % 15.0;
                 on.blend(x - 1.0, y, 0x55f4c542, 3, 1);
@@ -850,12 +878,24 @@ mod tests {
 
     /// Writes one sheet with every picture in every scene for a look: cargo test sheet -- --ignored
     #[test]
+    fn a_picture_that_asks_for_nothing_stays_as_it_is() {
+        let now = Look::new(Snow, 7, 10.0);
+        note(&mut Canvas::new(WIDE, 40), &now);
+        let still = now.seen();
+        weather(&mut Canvas::new(WIDE, WEATHER_HEIGHT), &now, None, 0);
+        let moves = now.seen();
+        let (later, elsewhere) = (Look::new(Snow, 8, 10.0), Look::new(Grass, 7, 10.0));
+        assert!(later.is_like(still) && !elsewhere.is_like(still));
+        assert!(now.is_like(moves) && !later.is_like(moves));
+    }
+
+    #[test]
     #[ignore = "writes a picture to look at"]
     fn sheet() {
         let mut all = Canvas::new(3 * 4 * 80, 14 * 50);
         for (column, scene) in [Snow, Grass, CherryBlossom].into_iter().enumerate() {
             for (part, (tick, hour, value)) in [(7, 10.0, 0.0), (21, 18.0, 0.35), (47, 23.0, 0.7), (92, 7.0, 1.0)].into_iter().enumerate() {
-                let look = Look { scene, tick, hour };
+                let look = Look::new(scene, tick, hour);
                 let skies = [Sky::Clear, Sky::Cloudy, Sky::Rain, Sky::Storm, Sky::Snow];
                 let load = Load { processor: value, memory: value, turned: value };
                 let mut row = 0;

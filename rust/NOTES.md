@@ -102,6 +102,15 @@ What moves goes through `beat.rs`, one clock for all of it: Windows puts the scr
 something changes. Sending pixels costs a lot each time, however few they are. So snow, fireflies and petals are small pieces
 that Windows moves, and all widgets draw on one `Sheet` that is sent once. `measure cost` in `trial` tells what each part takes.
 
-Measured on 2026-12-27 in processor cycles, as a share of one core, dock and Windows' compositor together: the dock with snow
-6.6 %, with the status bar 6.8 % (9.4 % before), with 3 widgets 11.6 % (14.4 %), with all 11 about 15 to 16 % (18.6 %). The C#
-dock with the same snow took 11.1 %. Neither the blur nor the size of the window makes the snow dear, but each new frame does.
+Measured on 2026-12-27 in processor cycles, as a share of one core, for the dock itself + Windows' compositor:
+
+- still 0.28 + 0 % (0.55 + 0 before), with snow 0.8 + 5.1 (1.2 + 5.1), and the status bar 1.2 + 5.4 (1.6 + 5.2)
+- with 3 widgets 1.9 + 7.4 (3.0 + 6.6), with all 11 2.4 + 10.9 (4.0 + 9.9). Memory: 16 to 18 MB (36 to 42 MB).
+- The C# dock with the same snow took 8.8 + 2.4 %, and 66 MB.
+
+What made the difference: drawing with Windows' software device (the driver of the graphics card took over 20 MB), sending pixel
+art without Direct2D, leaving pictures alone that asked for neither the tick nor the hour (`Look::seen`), and asking for the
+network, the speakers and the Claude usage every 5 seconds instead of every second (Windows tells when the network changes).
+What is left is mostly the compositor, and that goes by the number of frames: neither the blur nor the size of the window makes
+the snow dear. Widgets that step every 160 ms, together with the snow, would bring all 11 to 2.0 + 9.0 %. `measure own` measures
+the dock without the compositor, out of sight, so it can run at any time.

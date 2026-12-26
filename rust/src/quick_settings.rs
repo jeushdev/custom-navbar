@@ -101,7 +101,7 @@ pub fn open_page(name: &str) {
     unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(format!("ms-settings:{name}")), None, None, SW_SHOWNORMAL) };
 }
 
-fn speakers() -> Result<IAudioEndpointVolume> {
+pub fn speakers() -> Result<IAudioEndpointVolume> {
     unsafe {
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         devices.GetDefaultAudioEndpoint(eRender, eMultimedia)?.Activate(CLSCTX_ALL, None)
@@ -110,7 +110,10 @@ fn speakers() -> Result<IAudioEndpointVolume> {
 
 /// From 0 to 1, or None without speakers. Muted counts as 0.
 pub fn volume() -> Option<f64> {
-    let speakers = speakers().ok()?;
+    volume_of(&speakers().ok()?)
+}
+
+pub fn volume_of(speakers: &IAudioEndpointVolume) -> Option<f64> {
     unsafe { Some(if speakers.GetMute().ok()?.as_bool() { 0.0 } else { speakers.GetMasterVolumeLevelScalar().ok()? as f64 }) }
 }
 

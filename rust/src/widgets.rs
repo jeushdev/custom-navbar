@@ -12,7 +12,7 @@ use crate::status::battery;
 use crate::testing::Test;
 use crate::text_box::{TextBox, Typed};
 use crate::usage;
-use crate::widget_art::{edge, Look, WIDE};
+use crate::widget_art::{edge, Look, Seen, WIDE};
 use crate::widget_cards::*;
 use crate::widget_readings::{News, Press, Readings, Wants};
 use crate::widget_state::{free_place, Focus, Habit, Kind, Spot, State, Task};
@@ -63,24 +63,25 @@ thread_local! {
 }
 
 /// One long picture with the art of all widgets below each other. What moves together is then sent to the screen at once.
-struct Sheet { art: PixelArt, pixels: Vec<u32>, has_changed: bool }
+struct Sheet { art: PixelArt, pixels: Vec<u32>, changed: Option<(i32, i32)> }
 
 /// Room for all widgets at their highest, about three times.
 const SHEET_HEIGHT: i32 = 2048;
 
 impl Sheet {
     fn new(graphics: &Graphics) -> Result<Self> {
-        Ok(Sheet { art: PixelArt::new(graphics, WIDE, SHEET_HEIGHT)?, pixels: vec![0; (WIDE * SHEET_HEIGHT) as usize], has_changed: false })
+        Ok(Sheet { art: PixelArt::new(graphics, WIDE, SHEET_HEIGHT)?, pixels: vec![0; (WIDE * SHEET_HEIGHT) as usize], changed: None })
     }
 
     fn put(&mut self, top: i32, canvas: &Canvas) {
         let from = (top * WIDE) as usize;
         self.pixels[from..from + canvas.pixels.len()].copy_from_slice(&canvas.premultiplied());
-        self.has_changed = true;
+        let rows = (top, top + canvas.height);
+        self.changed = Some(self.changed.map_or(rows, |changed| (changed.0.min(rows.0), changed.1.max(rows.1))));
     }
 
     fn send(&mut self) -> Result<()> {
-        if std::mem::take(&mut self.has_changed) { self.art.show(&self.pixels) } else { Ok(()) }
+        self.changed.take().map_or(Ok(()), |rows| self.art.show_rows(&self.pixels, rows))
     }
 }
 
@@ -91,7 +92,7 @@ fn free_rows(mut taken: Vec<(i32, i32)>, height: i32) -> i32 {
 }
 
 /// The art of a widget, in its place on the sheet.
-struct Picture { top: i32, canvas: Canvas }
+struct Picture { top: i32, canvas: Canvas, seen: Option<Seen> }
 
 impl Picture {
     fn new(graphics: &Graphics, sheet: &mut Sheet, top: i32, parent: &ContainerVisual, (left, y): (f32, f32), height: i32, cell: i32) -> Result<Self> {
@@ -106,12 +107,16 @@ impl Picture {
         graphics.sprite(parent, &brush.cast()?, place)?;
         let canvas = Canvas::new(WIDE, height);
         sheet.put(top, &canvas); // Another widget may have been there.
-        Ok(Picture { top, canvas })
+        Ok(Picture { top, canvas, seen: None })
     }
 
-    fn draw(&mut self, sheet: &mut Sheet, draw: impl FnOnce(&mut Canvas)) {
+    fn draw(&mut self, sheet: &mut Sheet, art: &Art, look: &Look) {
+        if self.seen.is_some_and(|seen| look.is_like(seen)) {
+            return;
+        }
         let mut canvas = Canvas::new(self.canvas.width, self.canvas.height);
-        draw(&mut canvas);
+        art.draw(&mut canvas, look);
+        self.seen = Some(look.seen());
         if canvas != self.canvas {
             sheet.put(self.top, &canvas);
             self.canvas = canvas;
@@ -182,6 +187,7 @@ pub struct Widgets {
     file: PathBuf,
     is_saved: bool,
     live: Live,
+    note_height_of: Option<(String, f32)>, // The text and the unit it was measured for.
     readings: Readings,
     wants: Wants,
     widgets: Vec<Widget>, // The later ones lie on top.
@@ -220,6 +226,7 @@ pub fn open(graphics: &Graphics, area: Area, scale: f32, (scene, has_scenery): (
         let mut widgets = Widgets {
             graphics: graphics.clone(), sheet: Sheet::new(graphics)?, picture, root, area, cell, unit, scene, has_scenery, style: graphics.style(), state: State::load(&file), is_saved: true,
             live: Live { today, hour, now: usage::now(), ..Live::default() },
+            note_height_of: None,
             readings: Readings::start(Window(picture.0 as isize), NEWS, is_test),
             test: is_test.then(|| Test::new(file.with_extension("log"))),
             file, wants: Wants::default(), widgets: vec![], tick: 0, last_step: now, last_tick: now, timer: 0, ask_weather: Some(now),
@@ -468,8 +475,12 @@ impl Widgets {
     fn refresh(&mut self, all_art: bool) -> Result<()> {
         self.live.typing = self.typing.as_ref().map(|typing| typing.field);
         if self.state.is_shown(Kind::Note) {
-            let text = if self.state.note.is_empty() { "X" } else { &self.state.note };
-            self.live.note_height = self.note_text(text)?.height / self.unit;
+            let of = (self.state.note.clone(), self.unit);
+            if self.note_height_of.as_ref() != Some(&of) {
+                let text = if of.0.is_empty() { "X" } else { &of.0 };
+                self.live.note_height = self.note_text(text)?.height / self.unit;
+                self.note_height_of = Some(of);
+            }
         }
         for i in 0..self.widgets.len() {
             self.show(i, all_art)?;
@@ -498,7 +509,7 @@ impl Widgets {
             self.resize(i, size)?;
         }
         let (unit, cell, graphics) = (self.unit, self.cell, self.graphics.clone());
-        let look = Look { scene: self.scene, tick: self.tick, hour: self.live.hour };
+        let look = Look::new(self.scene, self.tick, self.live.hour);
         let tasks = self.state.tasks.iter().filter(|task| task.done).count();
         let typing = self.typing.as_ref().filter(|typing| typing.kind == self.widgets[i].kind);
         let drawn = Drawn {
@@ -521,11 +532,15 @@ impl Widgets {
                 widget.art.push((x, y, art, picture));
             }
         } else {
-            widget.art.iter_mut().zip(card.art).for_each(|(old, new)| old.2 = new.2);
+            for (old, new) in widget.art.iter_mut().zip(card.art) {
+                if old.2 != new.2 {
+                    (old.2, old.3.seen) = (new.2, None);
+                }
+            }
         }
         if all_art || !fits || !widget.covered {
             for (_, _, art, picture) in &mut widget.art {
-                picture.draw(sheet, |on| art.draw(on, &look));
+                picture.draw(sheet, art, &look);
             }
         }
         let tasks = (widget.kind == Kind::Tasks).then_some(tasks);

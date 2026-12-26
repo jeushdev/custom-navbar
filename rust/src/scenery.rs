@@ -23,6 +23,7 @@ pub struct Scenery {
     picture: Option<PixelArt>,
     scene: Option<Scene>,
     cell: i32,
+    drawn_growth: Option<f64>, // Of the picture.
     growth: f64, // From 0 for nothing to 1 for all of it.
     pub is_off: bool, // Then there is nothing around it at all.
     bounds: RECT,
@@ -40,7 +41,7 @@ impl Scenery {
         let now = Instant::now();
         Ok(Scenery {
             graphics: graphics.clone(), visual: graphics.compositor.CreateSpriteVisual()?, dots: vec![], picture: None, scene: None, is_off: false, bounds: RECT::default(), cell: 1,
-            growth: 0.0, is_calm: false, is_moving: false, last_step: now, last_particle_step: now, window, timer,
+            drawn_growth: None, growth: 0.0, is_calm: false, is_moving: false, last_step: now, last_particle_step: now, window, timer,
         })
     }
 
@@ -68,7 +69,7 @@ impl Scenery {
         brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
         brush.SetStretch(CompositionStretch::Fill)?;
         self.visual.SetBrush(&brush)?;
-        (self.picture, self.scene) = (Some(picture), Some(scene));
+        (self.picture, self.scene, self.drawn_growth) = (Some(picture), Some(scene), None);
         self.draw(false)
     }
 
@@ -79,7 +80,10 @@ impl Scenery {
 
     fn draw(&mut self, move_particles: bool) -> Result<()> {
         let (Some(scene), Some(picture)) = (&mut self.scene, &mut self.picture) else { return Ok(()) };
-        picture.show(scene.still(self.growth))?;
+        if self.drawn_growth != Some(self.growth) {
+            picture.show(scene.still(self.growth))?;
+            self.drawn_growth = Some(self.growth);
+        }
         let dots = scene.particles(!self.is_calm, move_particles);
         self.place_dots(&dots)
     }

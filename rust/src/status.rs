@@ -1,7 +1,9 @@
 //! Battery, network and the track that is playing.
 use windows::core::Result;
 use windows::Media::Control::{GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback};
-use windows::Networking::Connectivity::NetworkInformation;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use windows::Networking::Connectivity::{NetworkInformation, NetworkStatusChangedEventHandler};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +41,17 @@ pub fn network() -> Option<Network> {
         bars: profile.GetSignalBars().and_then(|bars| bars.Value()).unwrap_or(5),
         is_wifi: profile.IsWlanConnectionProfile().ok()?,
     })
+}
+
+/// Turns true when the network has changed.
+pub fn network_news() -> Arc<AtomicBool> {
+    let news = Arc::new(AtomicBool::new(true));
+    let tell = news.clone();
+    let _ = NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(move |_| {
+        tell.store(true, Ordering::Relaxed);
+        Ok(())
+    }));
+    news
 }
 
 /// Talks to the player that has the media keys. Its calls wait for the player, so use it away from the dock's own thread.

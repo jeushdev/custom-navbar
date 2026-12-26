@@ -4,6 +4,7 @@ use crate::settings;
 use crate::view::Facts;
 use crate::windows_list::Window;
 use crate::{quick_settings, status, usage};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
@@ -15,6 +16,9 @@ use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificL
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMessageW};
+
+/// Every how many seconds it asks again for what costs a lot to ask.
+const CLOSE_LOOK: u64 = 5;
 
 /// What the dock asks of the thread.
 pub enum Ask { Pinned(Vec<String>), Previous, PlayOrPause, Next, LookAgainSoon }
@@ -51,23 +55,33 @@ fn run(mut pinned: Vec<String>, asked: Receiver<Ask>, tell: impl Fn(Facts) -> bo
     }
     let mut media = status::Media::new().ok();
     let mut active = Window(0);
-    loop {
+    // These cost far more to ask for than all the rest, and hardly ever change.
+    let (network_news, mut network) = (status::network_news(), None);
+    let (mut speakers, mut usage, mut uses_claude) = (None, None, false);
+    for second in 0u64.. {
+        let look_closely = second % CLOSE_LOOK == 0;
+        if network_news.swap(false, Ordering::Relaxed) || look_closely {
+            network = status::network();
+        }
+        if look_closely {
+            speakers = quick_settings::speakers().ok(); // Others may be in use now.
+            let file = settings::usage_file();
+            (usage, uses_claude) = (usage::read(&file), file.exists());
+        }
         let front = Window::foreground();
         if !is_own(front) {
             active = front;
         }
         media = media.or_else(|| status::Media::new().ok());
-        let usage_file = settings::usage_file();
-        let usage = usage::read(&usage_file);
         let facts = Facts {
             apps: apps.list(&pinned, active),
             track: media.as_ref().and_then(|media| media.track()),
             usage: usage.as_ref().map(|usage| (usage.used_percent, time_left(usage.resets_at - usage::now()))),
-            usage_resets_at: usage.map(|usage| usage.resets_at),
-            network: status::network(),
+            usage_resets_at: usage.as_ref().map(|usage| usage.resets_at),
+            network: network.clone(),
             battery: status::battery(),
-            volume: quick_settings::volume(),
-            uses_claude: usage_file.exists(),
+            volume: speakers.as_ref().and_then(quick_settings::volume_of),
+            uses_claude,
             ..Facts::default()
         };
         if !tell(facts) {

@@ -246,8 +246,92 @@ fn is_media_playing() -> Result<bool> {
     Ok(false)
 }
 
+/// The cycles each thread of a program has used.
+fn threads(id: u32) -> std::collections::HashMap<u32, u64> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    use windows::Win32::System::Threading::{OpenThread, THREAD_QUERY_LIMITED_INFORMATION};
+    #[link(name = "kernel32")]
+    extern "system" { fn QueryThreadCycleTime(thread: *mut core::ffi::c_void, cycles: *mut u64) -> i32; }
+    let mut found = std::collections::HashMap::new();
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0).unwrap();
+        let mut one = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
+        let mut more = Thread32First(all, &mut one).is_ok();
+        while more {
+            if one.th32OwnerProcessID == id {
+                if let Ok(thread) = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, one.th32ThreadID) {
+                    let mut cycles = 0;
+                    QueryThreadCycleTime(thread.0, &mut cycles);
+                    found.insert(one.th32ThreadID, cycles);
+                    let _ = windows::Win32::Foundation::CloseHandle(thread);
+                }
+            }
+            more = Thread32Next(all, &mut one).is_ok();
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(all);
+    }
+    found
+}
+
+/// Measures only the dock's own work and memory, beyond the left edge of all screens. That bothers nobody, so it can run at any time.
+/// Usage: measure own <folder> <rounds> <program>... A program may start with settings for its surroundings: NAME=value;program
+fn own(args: &[String]) {
+    use dockcraft::widget_state::{Kind, Shown, State};
+    let folder = std::path::Path::new(&args[0]).join("own");
+    let rounds: usize = args[1].parse().expect("a number of rounds");
+    let plain = r#"{"ShowStatusBar":false,"Look":{"NoScenery":true}}"#;
+    let (start, ticks) = (now(), unsafe { std::arch::x86_64::_rdtsc() });
+    for (what, settings, count) in [("still", plain, 0), ("snow, bar", "{}", 0), ("11 widgets", "{}", 11)] {
+        for program in &args[2..] {
+            let (setting, path) = program.split_once(';').unwrap_or(("", program));
+            let mut seen = vec![];
+            for _ in 0..rounds {
+                let _ = std::fs::remove_dir_all(&folder);
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("settings.json"), settings).unwrap();
+                let shown = Kind::ALL.into_iter().take(count).map(|kind| Shown { kind, spot: None }).collect();
+                State { shown, note: "Water the plants.".into(), ..State::load(&folder.join("none.json")) }.save(&folder.join("widgets.json")).unwrap();
+                let mut dock = Command::new(path);
+                if let Some((name, value)) = setting.split_once('=') { dock.env(name, value); }
+                let mut dock = dock.args(["--area", "-6000,100,-4550,1300", "--edge", "0", "--scene", "0", "--settings"]).arg(folder.join("settings.json")).spawn().expect("the dock did not start");
+                let id = dock.id();
+                let read = || (usage(|process, _| process == id), now(), threads(id));
+                thread::sleep(Duration::from_secs(5));
+                let before = read();
+                thread::sleep(Duration::from_secs(std::env::var("LONG").map_or(8, |long| long.parse().unwrap())));
+                let after = read();
+                let (_, _) = (dock.kill(), dock.wait());
+                let speed = (unsafe { std::arch::x86_64::_rdtsc() } - ticks) as f64 / (now() - start);
+                let mut each: Vec<f64> = after.2.iter().map(|(thread, cycles)| (cycles - before.2.get(thread).unwrap_or(&0)) as f64 / (after.1 - before.1) / speed * 100.0).filter(|share| *share > 0.01).collect();
+                each.sort_by(|a, b| b.total_cmp(a));
+                let each = each.iter().map(|share| format!("{share:.2}")).collect::<Vec<_>>().join(" ");
+                seen.push(((after.0.cycles - before.0.cycles) / (after.1 - before.1) / speed * 100.0, after.0.private_ws, after.0.private, each));
+            }
+            seen.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let middle = &seen[seen.len() / 2];
+            println!("{what:11} {:5.2} %  {:5.1} MB in use, {:5.1} MB asked for   {setting} {}   threads: {}", middle.0, middle.1, middle.2, std::path::Path::new(path).file_stem().unwrap().to_string_lossy(), middle.3);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args[0] == "own" {
+        return own(&args[1..]);
+    }
+    const MODES: [&str; 10] = ["cost", "look", "widgets", "panel", "installer", "setup", "customize", "full", "switcher", "trial"];
+    assert!(MODES.contains(&args[0].as_str()), "no such mode");
+    // The background must never stay on the screen without anything to measure.
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |problem| {
+        usual(problem);
+        std::process::exit(1);
+    }));
+    thread::spawn(|| {
+        thread::sleep(Duration::from_secs(600));
+        println!("stopped: it took too long");
+        std::process::exit(5);
+    });
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let started = last_input();
@@ -663,6 +747,7 @@ unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
         switchers(&args[1..], screen, backdrop, started);
         return;
     }
+    let args = &args[1..]; // The small trial docks: measure trial <picture.bmp> <program> [flags]
     let center = (screen.left + screen.right) / 2;
     let mut child = None;
     let wait = |seconds: f64, child: &mut Option<std::process::Child>| {

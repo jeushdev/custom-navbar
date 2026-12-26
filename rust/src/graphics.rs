@@ -11,7 +11,7 @@ use windows::System::DispatcherQueueController;
 use windows::Win32::Foundation::{BOOL, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
-use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -36,8 +36,13 @@ pub struct Graphics {
     style: Rc<Cell<Style>>, // All copies share it.
     pub compositor: Compositor,
     device: CompositionGraphicsDevice,
+    for_pixels: (CompositionGraphicsDevice, ID3D11DeviceContext), // Takes plain pixels, without Direct2D in between.
     writer: IDWriteFactory,
     _queue: DispatcherQueueController, // The compositor needs it to stay alive.
+}
+
+fn surface_of(device: &CompositionGraphicsDevice, width: f32, height: f32) -> Result<CompositionDrawingSurface> {
+    device.CreateDrawingSurface(Size { Width: width, Height: height }, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied)
 }
 
 /// 0xAARRGGBB as the compositor wants it.
@@ -56,13 +61,18 @@ impl Graphics {
                 apartmentType: DQTAT_COM_NONE,
             })?;
             let compositor = Compositor::new()?;
-            let mut device = None;
+            let (mut device, mut context) = (None, None);
             let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
-            D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, None, flags, None, D3D11_SDK_VERSION, Some(&mut device), None, None)?;
+            // Windows' own software drawing is as fast for pictures this small, and does without the driver of the graphics card,
+            // which takes more than 20 MB in each program that uses it. The compositor still uses the graphics card.
+            let mut create = |kind| D3D11CreateDevice(None, kind, None, flags, None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context));
+            create(D3D_DRIVER_TYPE_WARP).or_else(|_| create(D3D_DRIVER_TYPE_HARDWARE))?;
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let drawing = factory.CreateDevice(&device.expect("it was just made").cast::<IDXGIDevice>()?)?;
-            let device = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&drawing)?;
-            Ok(Graphics { style: Rc::new(Cell::new(style)), compositor, device, writer: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, _queue: queue })
+            let device: IDXGIDevice = device.expect("it was just made").cast()?;
+            let interop: ICompositorInterop = compositor.cast()?;
+            let for_pixels = (interop.CreateGraphicsDevice(&device)?, context.expect("it was just made"));
+            let device = interop.CreateGraphicsDevice(&factory.CreateDevice(&device)?)?;
+            Ok(Graphics { style: Rc::new(Cell::new(style)), compositor, device, for_pixels, writer: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, _queue: queue })
         }
     }
 
@@ -76,7 +86,7 @@ impl Graphics {
     }
 
     pub fn surface(&self, width: f32, height: f32) -> Result<CompositionDrawingSurface> {
-        self.device.CreateDrawingSurface(Size { Width: width, Height: height }, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied)
+        surface_of(&self.device, width, height)
     }
 
     pub fn sprite(&self, parent: &ContainerVisual, brush: &CompositionBrush, place: Place) -> Result<SpriteVisual> {
@@ -266,26 +276,44 @@ pub fn paint_part(surface: &CompositionDrawingSurface, part: Option<RECT>, draw:
 
 /// Pixel art on the screen. Only the part that differs from the last time is sent there, at once: each time costs about as
 /// much as a few thousand pixels.
-pub struct PixelArt { pub surface: CompositionDrawingSurface, shown: Vec<u32>, width: i32 }
+pub struct PixelArt { pub surface: CompositionDrawingSurface, context: ID3D11DeviceContext, shown: Vec<u32>, width: i32 }
 
 impl PixelArt {
     /// Starts out empty.
     pub fn new(graphics: &Graphics, width: i32, height: i32) -> Result<Self> {
-        let surface = graphics.surface(width as f32, height as f32)?;
-        paint(&surface, |_| Ok(()))?;
-        Ok(PixelArt { surface, shown: vec![0; (width * height) as usize], width })
+        let (device, context) = &graphics.for_pixels;
+        let art = PixelArt { surface: surface_of(device, width as f32, height as f32)?, context: context.clone(), shown: vec![0; (width * height) as usize], width };
+        art.send(None, RECT { left: 0, top: 0, right: width, bottom: height })?;
+        Ok(art)
     }
 
     /// Shows these pixels, with colors already multiplied by their opacity.
     pub fn show(&mut self, pixels: &[u32]) -> Result<()> {
+        self.show_rows(pixels, (0, pixels.len() as i32 / self.width))
+    }
+
+    /// The same when only something from the first row up to the last can have changed.
+    pub fn show_rows(&mut self, pixels: &[u32], (from, to): (i32, i32)) -> Result<()> {
         assert_eq!(pixels.len(), self.shown.len());
-        let Some(part) = changed_part(&self.shown, pixels, self.width) else { return Ok(()) };
-        let (width, height) = (part.right - part.left, part.bottom - part.top);
-        let rows = (part.top..part.bottom).flat_map(|y| &pixels[(y * self.width + part.left) as usize..(y * self.width + part.right) as usize]);
-        let place = Place { x: part.left as f32, y: part.top as f32, width: width as f32, height: height as f32 };
-        paint_part(&self.surface, Some(part), |pen| pen.picture(&rows.copied().collect::<Vec<_>>(), width, height, place, true))?;
-        self.shown.copy_from_slice(pixels);
-        Ok(())
+        let rows = (from * self.width) as usize..(to * self.width) as usize;
+        let Some(part) = changed_part(&self.shown[rows.clone()], &pixels[rows.clone()], self.width) else { return Ok(()) };
+        self.shown[rows.clone()].copy_from_slice(&pixels[rows]);
+        let part = RECT { top: part.top + from, bottom: part.bottom + from, ..part };
+        self.send(Some(&part), part)
+    }
+
+    /// The first time everything has to be sent, without naming a part.
+    fn send(&self, named: Option<&RECT>, part: RECT) -> Result<()> {
+        unsafe {
+            let surface: ICompositionDrawingSurfaceInterop = self.surface.cast()?;
+            let mut at = POINT::default();
+            let texture: ID3D11Texture2D = surface.BeginDraw(named.map(|part| part as *const _), &mut at)?; // It may be a part of a larger picture.
+            let (left, top) = (at.x as u32, at.y as u32);
+            let to = D3D11_BOX { left, top, front: 0, right: left + (part.right - part.left) as u32, bottom: top + (part.bottom - part.top) as u32, back: 1 };
+            let from = &self.shown[(part.top * self.width + part.left) as usize..];
+            self.context.UpdateSubresource(&texture, 0, Some(&to), from.as_ptr() as _, self.width as u32 * 4, 0);
+            surface.EndDraw()
+        }
     }
 }
 
