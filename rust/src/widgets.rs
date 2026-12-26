@@ -39,7 +39,7 @@ const NEWS: u32 = WM_APP + 1;
 const LOOK_TIMER: usize = 1;
 const TICK_TIMER: usize = 2;
 const LOOK_STEP: u32 = 500;
-const TICK: u32 = 120; // Falls together with the snow and the status bar at every second or fourth step of theirs.
+const TICK: u32 = 160; // Always together with the snow and the status bar, so it adds no frames. 120 is livelier, but costs more.
 const GROW_STEP: u32 = 33;
 const GROW_TIME: f64 = 1.8;
 /// How far the mouse goes before it drags, in units.

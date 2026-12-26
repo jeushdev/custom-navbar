@@ -34,7 +34,7 @@ Easy to change later. Newest last.
 - Widgets find a free place by themselves, from the right. On a small screen the last ones land on top of others. A list of
   tasks keeps room for a few more. Dragged widgets keep their distance to the nearest corner of the screen.
 - A widget that is covered by apps stands still.
-- The widgets move every 120 ms instead of 110, so that they fall together with the snow (80 ms) and the status bar (160 ms).
+- The widgets move every 160 ms instead of 110, so that they fall together with the snow (80 ms) and the status bar (160 ms).
 - The weather comes from Open-Meteo.com, and nothing is asked before the person types a town. The town is then sent there,
   and its place with every later question. It goes through WinHTTP, because Windows' newer web client refuses the
   certificate of that service, although it is valid.
@@ -112,5 +112,6 @@ What made the difference: drawing with Windows' software device (the driver of t
 art without Direct2D, leaving pictures alone that asked for neither the tick nor the hour (`Look::seen`), and asking for the
 network, the speakers and the Claude usage every 5 seconds instead of every second (Windows tells when the network changes).
 What is left is mostly the compositor, and that goes by the number of frames: neither the blur nor the size of the window makes
-the snow dear. Widgets that step every 160 ms, together with the snow, would bring all 11 to 2.0 + 9.0 %. `measure own` measures
+the snow dear. Since then widgets step every 160 ms instead of 120, together with the snow:
+that brought all 11 to 2.0 + 9.0 %. `TICK` in `widgets.rs` changes it back. `measure own` measures
 the dock without the compositor, out of sight, so it can run at any time.
