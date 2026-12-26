@@ -1,14 +1,16 @@
 //! The Customize window, where people make the dock their own. It only shows pages and tells what was clicked: the pages
 //! are made anew from the settings after each choice, and every choice counts at once. To add settings, add a page or a
 //! row in `pages`, or push your own page to its result, with an `Action` of the dock for each option.
-use crate::dock::Action;
+//! The first time someone starts the dock, the window shows the pages of `setup_pages` instead, one after the other.
+use crate::dock::{Action, BarChange};
 use crate::graphics::{paint, Font, Graphics, Pen, Place, Text, LIGHT};
 use crate::layout::is_upright;
 use crate::look::*;
+use crate::newcomer::FoundApp;
 use crate::scene::{DockEdge, Scene, SceneKind};
-use crate::dock::BarChange;
 use crate::settings::{BarSpot, Settings};
 use crate::widgets;
+use std::borrow::Cow;
 use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Foundation::Numerics::Vector2;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
@@ -32,6 +34,7 @@ const GAP: f32 = 8.0;
 const CLOSE: Place = Place { x: WIDTH - 46.0, y: 14.0, width: 32.0, height: 32.0 };
 
 const FAINT_TEXT: u32 = 0xB4F2F2F5;
+const DARK: u32 = 0xFF1B1C1E; // On the highlight color.
 const CARD: u32 = 0x1AFFFFFF;
 const CARD_HOVERED: u32 = 0x2EFFFFFF;
 const CARD_EDGE: u32 = 0x26FFFFFF;
@@ -44,7 +47,7 @@ pub enum Row {
     /// One of these.
     Choice { name: &'static str, options: Vec<Choice> },
     /// On or off. The action is for a click.
-    Switch { name: &'static str, about: &'static str, is_on: bool, action: Action },
+    Switch { name: Cow<'static, str>, about: &'static str, is_on: bool, action: Action },
 }
 
 pub struct Choice { pub name: &'static str, pub face: Face, pub is_chosen: bool, pub action: Action }
@@ -72,7 +75,7 @@ pub fn pages(settings: &Settings) -> Vec<Page> {
     let sides = [("Bottom", DockEdge::Bottom), ("Top", DockEdge::Top), ("Left", DockEdge::Left), ("Right", DockEdge::Right)];
     let scenes = [("Snow", Some(SceneKind::Snow)), ("Grass", Some(SceneKind::Grass)), ("Cherry blossom", Some(SceneKind::CherryBlossom)), ("None", None)];
     let scene = if look.no_scenery { None } else { Some(settings.scene) };
-    let show = |name, about, piece| Row::Switch { name, about, is_on: look.shows(piece), action: Action::Change(Change::Show(piece, !look.shows(piece))) };
+    let show = |name: &'static str, about, piece| Row::Switch { name: name.into(), about, is_on: look.shows(piece), action: Action::Change(Change::Show(piece, !look.shows(piece))) };
     let sizes = Size::ALL.map(|size| (["Small", "Normal", "Large"][size as usize], size));
     let corners = Corners::ALL.map(|corners| (["Round", "Soft", "Square"][corners as usize], corners));
     let tints = Tint::ALL.map(|tint| (["Charcoal", "Night", "Forest", "Plum", "Cocoa", "Black"][tint as usize], tint));
@@ -107,25 +110,36 @@ pub fn pages(settings: &Settings) -> Vec<Page> {
         ] },
         Page { name: "What to show", symbol: "\u{E7B3}", rows: pieces },
         Page { name: "Keys and taskbar", symbol: "\u{E765}", rows: vec![
-            Row::Switch { name: "Windows key opens this Start", about: "Else it opens the one of Windows", is_on: settings.windows_key_opens_panel, action: Action::WindowsKeyOpensPanel },
-            Row::Switch { name: "Alt+Tab opens the dock's switcher", about: "With the scenery you chose", is_on: settings.alt_tab_opens_switcher, action: Action::AltTabOpensSwitcher },
-            Row::Switch { name: "Hide the Windows taskbar", about: "Ctrl+Alt+B always brings it back", is_on: settings.hide_taskbar, action: Action::HideTaskbar(!settings.hide_taskbar) },
+            Row::Switch { name: "Windows key opens this Start".into(), about: "Else it opens the one of Windows", is_on: settings.windows_key_opens_panel, action: Action::WindowsKeyOpensPanel },
+            Row::Switch { name: "Alt+Tab opens the dock's switcher".into(), about: "With the scenery you chose", is_on: settings.alt_tab_opens_switcher, action: Action::AltTabOpensSwitcher },
+            Row::Switch { name: "Hide the Windows taskbar".into(), about: "Ctrl+Alt+B always brings it back", is_on: settings.hide_taskbar, action: Action::HideTaskbar(!settings.hide_taskbar) },
         ] },
         Page { name: "Status bar", symbol: "\u{E823}", rows: vec![
-            Row::Switch { name: "Show the status bar", about: "Always there, with the readings and the time of the dock", is_on: settings.show_status_bar, action: Action::StatusBar(BarChange::Show(!settings.show_status_bar)) },
+            Row::Switch { name: "Show the status bar".into(), about: "Always there, with the readings and the time of the dock", is_on: settings.show_status_bar, action: Action::StatusBar(BarChange::Show(!settings.show_status_bar)) },
             Row::Choice { name: "Size of the status bar", options: vec![bar("Small", !settings.big_status_bar, BarChange::Big(false)), bar("Big", settings.big_status_bar, BarChange::Big(true))] },
             Row::Choice { name: "Place of the status bar", options: spots.map(|(name, spot)| bar(name, settings.status_bar_spot == spot, BarChange::Spot(spot))).into() },
         ] },
-        Page { name: "Widgets", symbol: "\u{E71D}", rows: vec![
+        Page { name: "Widgets", symbol: "\u{E8A9}", rows: vec![
             Row::Choice { name: "On the desktop. Drag one anywhere, right-click it for more", options: widgets::choices().into_iter().map(|(kind, is_chosen)| Choice { name: kind.name(), face: Face::Words, is_chosen, action: Action::Widget(kind) }).collect() },
-            Row::Switch { name: "Widgets may move", about: "They keep still behind apps in any case", is_on: widgets::may_move(), action: Action::MoveWidgets },
+            Row::Switch { name: "Widgets may move".into(), about: "They keep still behind apps in any case", is_on: widgets::may_move(), action: Action::MoveWidgets },
         ] },
     ]
 }
 
+/// The pages for someone new, with the apps that were found.
+pub fn setup_pages(settings: &Settings, found: &[FoundApp]) -> Vec<Page> {
+    let rows = found.iter().map(|app| {
+        let is_on = settings.pinned.iter().any(|key| key.to_lowercase() == app.key.to_lowercase());
+        Row::Switch { name: app.name.clone().into(), about: app.about, is_on, action: Action::Pin(app.key.clone(), !is_on) }
+    }).collect();
+    let mut all = vec![Page { name: "Your apps", symbol: "\u{E71D}", rows }];
+    all.extend(pages(settings).into_iter().filter(|page| page.name != "Colors")); // The setup stays short.
+    all
+}
+
 /// What can be clicked, or reached with the keyboard.
 #[derive(Clone, Debug, PartialEq)]
-enum What { Page(usize), Original, Close, Do(Action) }
+enum What { Page(usize), Next, Original, Close, Do(Action) }
 
 struct Spot { place: Place, what: What }
 
@@ -135,6 +149,8 @@ pub enum Wish { Act(Action), Close }
 pub struct Customize {
     pub window: HWND,
     pub is_open: bool,
+    /// Whether it shows the pages for someone new.
+    pub is_setup: bool,
     graphics: Graphics,
     root: ContainerVisual,
     content: SpriteVisual,
@@ -142,7 +158,7 @@ pub struct Customize {
     scale: f32,
     pages: Vec<Page>,
     page: usize,
-    spots: Vec<Spot>, // The pages, then the original look and closing, then the options.
+    spots: Vec<Spot>, // The pages, then the original look or the next page, then closing, then the options.
     hovered: Option<usize>,
     focused: Option<usize>,
 }
@@ -161,15 +177,18 @@ impl Customize {
             let (root, content) = (compositor.CreateContainerVisual()?, compositor.CreateSpriteVisual()?);
             target.SetRoot(&root)?;
             Ok(Customize {
-                window, is_open: false, graphics: graphics.clone(), root, content, _target: target, scale: 1.0,
+                window, is_open: false, is_setup: false, graphics: graphics.clone(), root, content, _target: target, scale: 1.0,
                 pages: vec![], page: 0, spots: vec![], hovered: None, focused: None,
             })
         }
     }
 
     /// Shows it in the middle of this part of the screen.
-    pub fn open(&mut self, pages: Vec<Page>, area: RECT, scale: f32) -> Result<()> {
+    pub fn open(&mut self, pages: Vec<Page>, is_setup: bool, area: RECT, scale: f32) -> Result<()> {
         self.scale = scale;
+        if is_setup != std::mem::replace(&mut self.is_setup, is_setup) {
+            self.page = 0;
+        }
         (self.hovered, self.focused) = (None, None);
         self.refresh(pages)?;
         let (width, height) = ((WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32);
@@ -241,16 +260,20 @@ impl Customize {
 
     fn choose(&mut self, i: usize) -> Result<Option<Wish>> {
         Ok(Some(match self.spots[i].what.clone() {
-            What::Page(page) => {
-                self.page = page;
-                self.place_spots();
-                self.draw()?;
-                return Ok(None);
-            }
+            What::Page(page) => return self.turn_to(page),
+            What::Next if self.page + 1 < self.pages.len() => return self.turn_to(self.page + 1),
+            What::Next => Wish::Close,
             What::Original => Wish::Act(Action::Change(Change::Original)),
             What::Close => Wish::Close,
             What::Do(action) => Wish::Act(action),
         }))
+    }
+
+    fn turn_to(&mut self, page: usize) -> Result<Option<Wish>> {
+        self.page = page;
+        self.place_spots();
+        self.draw()?;
+        Ok(None)
     }
 
     pub fn key(&mut self, key: VIRTUAL_KEY, shift: bool) -> Result<Option<Wish>> {
@@ -276,7 +299,11 @@ impl Customize {
     fn place_spots(&mut self) {
         let page = |i: usize| Place { x: 12.0, y: HEADER + 6.0 + i as f32 * 38.0, width: SIDE - 24.0, height: 34.0 };
         let mut spots: Vec<Spot> = (0..self.pages.len()).map(|i| Spot { place: page(i), what: What::Page(i) }).collect();
-        spots.push(Spot { place: Place { y: HEIGHT - 46.0, ..page(0) }, what: What::Original });
+        spots.push(if self.is_setup {
+            Spot { place: Place { x: WIDTH - 24.0 - 96.0, y: HEIGHT - 50.0, width: 96.0, height: 34.0 }, what: What::Next }
+        } else {
+            Spot { place: Place { y: HEIGHT - 46.0, ..page(0) }, what: What::Original }
+        });
         spots.push(Spot { place: CLOSE, what: What::Close });
         for (row, y) in self.rows() {
             match row {
@@ -328,7 +355,7 @@ impl Customize {
             // The side with the pages is a little darker, inside the glass's edge.
             let inner = (style.radius - 1.5) * scale;
             pen.fill_left(self.px(Place { x: 1.5, y: 1.5, width: SIDE - 1.5, height: HEIGHT - 3.0 }), inner, SHADE)?;
-            self.put(pen, &self.write("Customize", Font::Bold, 16.0, SIDE)?, 22.0, 31.0, LIGHT)?;
+            self.put(pen, &self.write(if self.is_setup { "Welcome" } else { "Customize" }, Font::Bold, 16.0, SIDE)?, 22.0, 31.0, LIGHT)?;
             self.put(pen, &self.write(self.pages[self.page].name, Font::Bold, 16.0, ROOM)?, LEFT, 31.0, LIGHT)?;
             for (i, spot) in self.spots.iter().enumerate() {
                 let is_hovered = self.hovered == Some(i);
@@ -339,6 +366,14 @@ impl Customize {
                             pen.fill(self.px(Place { y: spot.place.y + 9.0, width: 3.0, height: 16.0, ..spot.place }), 1.5 * scale, style.accent)?;
                         }
                         (self.pages[page].symbol, self.pages[page].name)
+                    }
+                    What::Next => {
+                        pen.fill(self.px(spot.place), 8.0 * scale, if is_hovered { LIGHT } else { style.accent })?;
+                        let name = if self.page + 1 < self.pages.len() { "Next" } else { "Done" };
+                        self.center(pen, &self.write(name, Font::Bold, 13.0, spot.place.width)?, spot.place, DARK)?;
+                        let tip = self.write("Change this later: right-click the dock, then Customize", Font::Text, 11.0, ROOM - 110.0)?;
+                        self.put(pen, &tip, LEFT, spot.place.y + spot.place.height / 2.0, FAINT_TEXT)?;
+                        continue;
                     }
                     What::Original => ("\u{E7A7}", "Original look"),
                     What::Close => ("\u{E711}", ""),
@@ -493,7 +528,9 @@ mod tests {
 
     #[test]
     fn every_page_fits_and_shows_one_choice_per_row() {
-        for page in pages(&Settings::default()) {
+        let app = |i: i32| FoundApp { key: i.to_string(), name: i.to_string(), about: "" };
+        let setup = setup_pages(&Settings::default(), &(0..6).map(app).collect::<Vec<_>>());
+        for (page, most) in pages(&Settings::default()).into_iter().map(|page| (page, HEIGHT)).chain(setup.into_iter().map(|page| (page, HEIGHT - 50.0))) {
             let mut y = HEADER + 8.0;
             for row in &page.rows {
                 y += match row {
@@ -506,7 +543,7 @@ mod tests {
                     Row::Switch { .. } => 48.0 + GAP,
                 };
             }
-            assert!(y <= HEIGHT, "{} is {y} high", page.name);
+            assert!(y <= most, "{} is {y} high", page.name);
         }
     }
 }

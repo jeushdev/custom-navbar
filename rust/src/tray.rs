@@ -176,6 +176,9 @@ fn stay_in_front() {
 }
 
 fn real_taskbar(own: HWND, class: &HSTRING) -> Option<HWND> {
+    if class != "Shell_TrayWnd" {
+        return None; // The next one belongs to another test.
+    }
     let mut found = HWND::default();
     loop {
         found = unsafe { FindWindowExW(None, found, class, None) }.ok()?;

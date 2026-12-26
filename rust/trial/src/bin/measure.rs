@@ -319,6 +319,46 @@ unsafe fn look(args: &[String], screen: RECT, backdrop: HWND, started: u32) {
     if stopped { println!("stopped: someone used the mouse or keyboard"); std::process::exit(4); }
 }
 
+/// Measures a dock without widgets, with the first three and with all, and takes a picture of all in each scene.
+/// Usage: measure widgets <folder> <program> [where to end at the right, if something else is open there]
+unsafe fn widgets(args: &[String], mut screen: RECT, backdrop: HWND, started: u32) {
+    use dockcraft::widget_state::{Kind, Shown, State};
+    screen.right = args.get(2).map_or(screen.right, |right| right.parse().expect("a number of pixels"));
+    let wait = |seconds: f64| {
+        let end = now() + seconds;
+        while now() < end && last_input() == started { thread::sleep(Duration::from_millis(20)); }
+        last_input() == started
+    };
+    for (count, scene) in [(0, 0), (3, 0), (11, 0), (11, 1), (11, 2)] {
+        let folder = std::path::Path::new(&args[0]).join(format!("widgets-{count}-{scene}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("settings.json"), "{}").unwrap();
+        let shown = Kind::ALL.into_iter().take(count).map(|kind| Shown { kind, spot: None }).collect();
+        State { shown, note: "Water the plants.".into(), ..State::load(&folder.join("none.json")) }.save(&folder.join("widgets.json")).unwrap();
+        let area = format!("{},{},{},{}", screen.left, screen.top, screen.right, screen.bottom);
+        let mut dock = Command::new(&args[1]).args(["--area", &area, "--edge", "0", "--scene", &scene.to_string(), "--settings"]).arg(folder.join("settings.json")).spawn().expect("the dock did not start");
+        let id = dock.id();
+        let mut going = wait(6.0);
+        if scene == 0 && going {
+            let measure = || (usage(|process, _| process == id), usage(|_, name| name.eq_ignore_ascii_case("dwm.exe")).cpu, now());
+            let before = measure();
+            going = wait(12.0);
+            let after = measure();
+            let percent = |from: f64, to: f64| (to - from) / (after.2 - before.2) * 100.0;
+            println!("{count} widgets: {:.1} MB, {:.2} % of one core, Windows' compositor {:.2} %", after.0.private_ws, percent(before.0.cpu, after.0.cpu), percent(before.1, after.1));
+        }
+        if going && count > 0 {
+            println!("picture saved: {}", picture(&format!("{}/widgets-{count}-{scene}.bmp", args[0]), backdrop, &[id], RECT { top: screen.top + 1, ..screen }));
+        }
+        let _ = dock.kill();
+        let _ = dock.wait();
+        if !going {
+            println!("stopped: someone used the mouse or keyboard");
+            std::process::exit(4);
+        }
+    }
+}
+
 /// Opens the Start panel of docks at three edges, one after the other, and searches in the last.
 /// Usage: measure panel <folder> <program> [where to end at the right, if something else is open there]
 unsafe fn panels(args: &[String], mut screen: RECT, backdrop: HWND, started: u32) {
@@ -453,6 +493,23 @@ unsafe fn customize(args: &[String], mut screen: RECT, backdrop: HWND, started: 
     }
 }
 
+/// Takes pictures of the pages that someone new sees.
+/// Usage: measure setup <folder> <program> [where to end at the right]
+unsafe fn setup(args: &[String], mut screen: RECT, backdrop: HWND, started: u32) {
+    screen.right = args.get(2).map_or(screen.right, |right| right.parse().expect("a number of pixels"));
+    let area = [screen.left, screen.top + 1, screen.right, screen.bottom];
+    let mut dock = Driver::start_with(&args[1], "setup-pictures", area, 0, 0, None);
+    dock.until("the setup opens", |dock| dock.sees("Dockcraft Customize"));
+    const NEXT: usize = 5;
+    for page in 1..=5 {
+        let end = now() + 2.6;
+        while now() < end && last_input() == started { thread::sleep(Duration::from_millis(20)); }
+        if last_input() != started { println!("stopped: someone used the mouse or keyboard"); return; }
+        println!("page {page}: {}", picture(&format!("{}/{page}.bmp", args[0]), backdrop, &[dock.process.id()], RECT { top: screen.top + 1, ..screen }));
+        dock.customize(NEXT);
+    }
+}
+
 unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     let (on, stop, frames) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(vec![])));
     let watcher = { let (on, stop, frames) = (on.clone(), stop.clone(), frames.clone()); thread::spawn(move || watch(screen, on, stop, frames)) };
@@ -467,8 +524,16 @@ unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
         look(&args[1..], screen, backdrop, started);
         return;
     }
+    if args[0] == "widgets" {
+        widgets(&args[1..], screen, backdrop, started);
+        return;
+    }
     if args[0] == "panel" {
         panels(&args[1..], screen, backdrop, started);
+        return;
+    }
+    if args[0] == "setup" {
+        setup(&args[1..], screen, backdrop, started);
         return;
     }
     if args[0] == "customize" {

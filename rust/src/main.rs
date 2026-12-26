@@ -43,10 +43,11 @@ fn main() -> Result<()> {
     } else {
         None
     };
-    let mut settings = Settings::load(&settings_file);
+    let is_new = !settings_file.exists();
+    let mut settings = if is_new { Settings::for_new_person(settings_file.with_file_name("claude-usage.json").exists()) } else { Settings::load(&settings_file) };
     settings.edge = choice("--edge").unwrap_or(settings.edge);
     settings.scene = choice("--scene").unwrap_or(settings.scene);
-    dock::run(Options { settings, settings_file, test_area })
+    dock::run(Options { settings, settings_file, test_area, is_new })
 }
 
 fn has(name: &str) -> bool {

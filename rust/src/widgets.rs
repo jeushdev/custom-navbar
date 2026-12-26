@@ -243,8 +243,17 @@ pub fn toggle(kind: Kind) -> Result<()> {
     with(|widgets| widgets.toggle(kind)).unwrap_or(Ok(()))
 }
 
+/// For a program that ends at once. Taking the windows apart then no longer works.
+pub fn abandon() {
+    if let Some(mut widgets) = WIDGETS.with(|cell| cell.try_borrow_mut().ok()?.take()) {
+        widgets.save_now();
+        std::mem::forget(widgets);
+    }
+}
+
 fn with<T>(act: impl FnOnce(&mut Widgets) -> T) -> Option<T> {
-    WIDGETS.with(|cell| cell.try_borrow_mut().ok()?.as_mut().map(act))
+    // While the program ends, its windows still get messages after this is gone.
+    WIDGETS.try_with(|cell| cell.try_borrow_mut().ok()?.as_mut().map(act)).ok().flatten()
 }
 
 /// The art's pixels are whole pixels of the screen, so everything goes along with their size.

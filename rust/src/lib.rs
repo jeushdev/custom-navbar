@@ -16,6 +16,7 @@ pub mod lookup;
 pub mod menu;
 pub mod motion;
 pub mod pages;
+pub mod newcomer;
 pub mod panel;
 pub mod pins;
 pub mod popup;
