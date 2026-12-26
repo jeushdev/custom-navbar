@@ -1,0 +1,370 @@
+//! Runs one test dock on the second screen, over a window of its own, and measures it.
+//! It stops as soon as someone uses the mouse or keyboard. Usage: measure <picture.bmp> <program> [flags]
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use std::{mem::size_of, process::Command, thread};
+use windows::core::*;
+use windows::Media::Control::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct3D::*;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Performance::*;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+#[link(name = "ntdll")]
+extern "system" {
+    fn NtQuerySystemInformation(class: u32, buffer: *mut u8, size: u32, needed: *mut u32) -> i32;
+}
+
+const COMMAND: u32 = WM_APP + 1;
+const REACH: i32 = 260; // How far above the screen's lower edge the watched column goes.
+
+fn now() -> f64 {
+    let (mut count, mut rate) = (0, 0);
+    unsafe {
+        let _ = QueryPerformanceCounter(&mut count);
+        let _ = QueryPerformanceFrequency(&mut rate);
+    }
+    count as f64 / rate as f64
+}
+
+fn last_input() -> u32 {
+    let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe { let _ = GetLastInputInfo(&mut info); }
+    info.dwTime
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+struct Usage { cpu: f64, private_ws: f64, ws: f64, private: f64 }
+
+/// What Windows itself keeps for each program: processor seconds and megabytes.
+fn usage(wanted: impl Fn(u32, &str) -> bool) -> Usage {
+    unsafe {
+        let mut buffer = vec![0u64; 1 << 18];
+        let mut needed = 0;
+        while NtQuerySystemInformation(5, buffer.as_mut_ptr() as _, (buffer.len() * 8) as u32, &mut needed) != 0 {
+            buffer = vec![0u64; buffer.len() * 2];
+        }
+        let mut entry = buffer.as_ptr() as *const u8;
+        let mut sum = Usage::default();
+        loop {
+            let read = |at: usize| (entry.add(at) as *const u64).read_unaligned();
+            let length = (entry.add(56) as *const u16).read() as usize / 2;
+            let name = if length == 0 { String::new() } else { String::from_utf16_lossy(std::slice::from_raw_parts(read(64) as *const u16, length)) };
+            if wanted(read(80) as u32, &name) {
+                let mb = 1048576.0;
+                sum.cpu += (read(40) + read(48)) as f64 / 1e7;
+                sum.private_ws += read(8) as f64 / mb;
+                sum.ws += read(144) as f64 / mb;
+                sum.private += read(200) as f64 / mb;
+            }
+            let next = (entry as *const u32).read();
+            if next == 0 { return sum; }
+            entry = entry.add(next as usize);
+        }
+    }
+}
+
+struct Counter { query: isize, counter: isize }
+
+impl Counter {
+    fn new(path: &str) -> Self {
+        unsafe {
+            let (mut query, mut counter) = (0isize, 0isize);
+            PdhOpenQueryW(None, 0, &mut query);
+            PdhAddEnglishCounterW(query, &HSTRING::from(path), 0, &mut counter);
+            PdhCollectQueryData(query);
+            Counter { query, counter }
+        }
+    }
+
+    fn sum(&self) -> f64 {
+        unsafe {
+            PdhCollectQueryData(self.query);
+            let (mut size, mut count) = (0, 0);
+            PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut count, None);
+            let mut items = vec![0u64; size as usize / 8 + 1];
+            if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut count, Some(items.as_mut_ptr() as _)) != 0 { return f64::NAN; }
+            std::slice::from_raw_parts(items.as_ptr() as *const PDH_FMT_COUNTERVALUE_ITEM_W, count as usize).iter().map(|i| i.FmtValue.Anonymous.doubleValue).sum()
+        }
+    }
+}
+
+struct Frame { time: f64, top: i32 }
+
+/// Notes every frame Windows shows on that screen while on, and how high up the dock reaches in one column of pixels.
+/// Only that column over our own window is read, and nothing is kept of it.
+fn watch(screen: RECT, on: Arc<AtomicBool>, stop: Arc<AtomicBool>, frames: Arc<Mutex<Vec<Frame>>>) -> Result<()> {
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+        let mut found = None;
+        for a in 0.. {
+            let Ok(adapter) = factory.EnumAdapters1(a) else { break };
+            for o in 0.. {
+                let Ok(output) = adapter.EnumOutputs(o) else { break };
+                if output.GetDesc()?.DesktopCoordinates == screen { found = Some((adapter.clone(), output)); }
+            }
+        }
+        let (adapter, output) = found.ok_or(Error::from(E_FAIL))?;
+        let (mut device, mut context) = (None, None);
+        D3D11CreateDevice(&adapter.cast::<IDXGIAdapter>()?, D3D_DRIVER_TYPE_UNKNOWN, None, D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context))?;
+        let (device, context) = (device.unwrap(), context.unwrap());
+        let mut rate = 0;
+        QueryPerformanceFrequency(&mut rate)?;
+        let mut empty: Option<Vec<u32>> = None; // The column without a dock.
+        while !stop.load(Relaxed) {
+            if !on.load(Relaxed) {
+                thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            let duplication = output.cast::<IDXGIOutput1>()?.DuplicateOutput(&device)?;
+            while on.load(Relaxed) {
+                let (mut info, mut resource) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
+                if duplication.AcquireNextFrame(50, &mut info, &mut resource).is_err() { continue; }
+                if info.LastPresentTime != 0 {
+                    let texture: ID3D11Texture2D = resource.unwrap().cast()?;
+                    let mut desc = D3D11_TEXTURE2D_DESC::default();
+                    texture.GetDesc(&mut desc);
+                    let (x, bottom) = (desc.Width / 2 - 60, desc.Height);
+                    let small = D3D11_TEXTURE2D_DESC { Width: 1, Height: REACH as u32, Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, MiscFlags: 0, MipLevels: 1, ArraySize: 1, ..desc };
+                    let mut copy = None;
+                    device.CreateTexture2D(&small, None, Some(&mut copy))?;
+                    let copy = copy.unwrap();
+                    context.CopySubresourceRegion(&copy, 0, 0, 0, 0, &texture, 0, Some(&D3D11_BOX { left: x, right: x + 1, top: bottom - REACH as u32, bottom, front: 0, back: 1 }));
+                    let mut data = D3D11_MAPPED_SUBRESOURCE::default();
+                    context.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut data))?;
+                    let column: Vec<u32> = (0..REACH as usize).map(|y| *((data.pData as *const u8).add(y * data.RowPitch as usize) as *const u32)).collect();
+                    context.Unmap(&copy, 0);
+                    let empty = empty.get_or_insert_with(|| column.clone());
+                    let top = column.iter().zip(empty.iter()).position(|(a, b)| a != b).map_or(REACH, |y| y as i32);
+                    frames.lock().unwrap().push(Frame { time: info.LastPresentTime as f64 / rate as f64, top });
+                }
+                duplication.ReleaseFrame()?;
+            }
+        }
+    }
+    Ok(())
+}
+
+extern "system" fn paint(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if message != WM_PAINT { return DefWindowProcW(hwnd, message, w, l); }
+        let mut info = PAINTSTRUCT::default();
+        let dc = BeginPaint(hwnd, &mut info);
+        let colors = [0x5B8C3A, 0xC98A2D, 0x3C62C7, 0xE8DCC8, 0x7A4BA0, 0x2F9CB5];
+        for y in 0..23 {
+            for x in 0..41 {
+                let brush = CreateSolidBrush(COLORREF(colors[((x * 5 + y * 7 + x * y) % 6) as usize]));
+                FillRect(dc, &RECT { left: x * 40, top: y * 40, right: x * 40 + 40, bottom: y * 40 + 40 }, brush);
+                let _ = DeleteObject(brush);
+            }
+        }
+        let _ = EndPaint(hwnd, &info);
+        LRESULT(0)
+    }
+}
+
+/// Saves what is on the screen there, but only if every window above our own backdrop in that place is ours too.
+unsafe fn picture(path: &str, backdrop: HWND, child: u32, area: RECT) -> bool {
+    let mut window = GetTopWindow(None).unwrap_or_default();
+    while window != backdrop && !window.is_invalid() {
+        let (mut owner, mut place, mut both) = (0, RECT::default(), RECT::default());
+        GetWindowThreadProcessId(window, Some(&mut owner));
+        let _ = GetWindowRect(window, &mut place);
+        if IsWindowVisible(window).as_bool() && owner != child && IntersectRect(&mut both, &place, &area).as_bool() {
+            let mut cloaked = 0u32;
+            let _ = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(window, windows::Win32::Graphics::Dwm::DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+            if cloaked == 0 { return false; }
+        }
+        window = GetWindow(window, GW_HWNDNEXT).unwrap_or_default();
+    }
+    let (width, height) = (area.right - area.left, area.bottom - area.top);
+    let screen = GetDC(None);
+    let memory = CreateCompatibleDC(screen);
+    let bitmap = CreateCompatibleBitmap(screen, width, height);
+    SelectObject(memory, bitmap);
+    let _ = BitBlt(memory, 0, 0, width, height, screen, area.left, area.top, SRCCOPY);
+    let mut info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    GetDIBits(memory, bitmap, 0, height as u32, Some(pixels.as_mut_ptr() as _), &mut info, DIB_RGB_COLORS);
+    let _ = (DeleteDC(memory), DeleteObject(bitmap), ReleaseDC(None, screen));
+    let mut file = b"BM".to_vec();
+    file.extend((54 + pixels.len() as u32).to_le_bytes());
+    file.extend([0, 0, 0, 0, 54, 0, 0, 0]);
+    file.extend(std::slice::from_raw_parts(&info.bmiHeader as *const _ as *const u8, 40));
+    file.extend(pixels);
+    std::fs::write(path, file).is_ok()
+}
+
+unsafe fn dock_window(process: u32) -> Option<HWND> {
+    let mut window = FindWindowExW(None, None, None, w!("Dock trial")).unwrap_or_default();
+    while !window.is_invalid() {
+        let mut owner = 0;
+        GetWindowThreadProcessId(window, Some(&mut owner));
+        if owner == process && IsWindowVisible(window).as_bool() { return Some(window); }
+        window = FindWindowExW(None, window, None, w!("Dock trial")).unwrap_or_default();
+    }
+    None
+}
+
+fn is_media_playing() -> Result<bool> {
+    let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?;
+    for session in manager.GetSessions()? {
+        if session.GetPlaybackInfo()?.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing { return Ok(true); }
+    }
+    Ok(false)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let started = last_input();
+        let idle = windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(started);
+        if idle < 60_000 || is_media_playing().unwrap_or(true) {
+            println!("not started: the PC is in use (idle {} s) or something is playing", idle / 1000);
+            std::process::exit(3);
+        }
+        let mut screen = RECT::default();
+        unsafe extern "system" fn find(_: HMONITOR, _: HDC, place: *mut RECT, found: LPARAM) -> BOOL {
+            if (*place).left != 0 || (*place).top != 0 { *(found.0 as *mut RECT) = *place; }
+            true.into()
+        }
+        let _ = EnumDisplayMonitors(None, None, Some(find), LPARAM(&mut screen as *mut _ as _));
+        if screen.right == 0 {
+            println!("not started: no second screen");
+            std::process::exit(3);
+        }
+        let module = GetModuleHandleW(None).unwrap();
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(paint), hInstance: module.into(), lpszClassName: w!("DockTrialBackdrop"), ..Default::default() });
+        // One pixel short of the full screen, so that Windows does not take it for a full screen app.
+        let backdrop = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("DockTrialBackdrop"), w!("Dock trial backdrop"), WS_POPUP,
+            screen.left, screen.top + 1, screen.right - screen.left, screen.bottom - screen.top - 1, None, None, module, None).unwrap();
+        let _ = ShowWindow(backdrop, SW_SHOWNOACTIVATE);
+        let back = backdrop.0 as isize;
+        thread::spawn(move || {
+            run(args, screen, HWND(back as _), started);
+            std::process::exit(0);
+        });
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).into() { DispatchMessageW(&message); }
+    }
+}
+
+unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
+    let (on, stop, frames) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(vec![])));
+    let watcher = { let (on, stop, frames) = (on.clone(), stop.clone(), frames.clone()); thread::spawn(move || watch(screen, on, stop, frames)) };
+    thread::sleep(Duration::from_millis(500));
+    on.store(true, Relaxed); // Remembers the empty column.
+    thread::sleep(Duration::from_millis(400));
+    let _ = InvalidateRect(backdrop, None, false);
+    thread::sleep(Duration::from_millis(400));
+    on.store(false, Relaxed);
+
+    let center = (screen.left + screen.right) / 2;
+    let mut child = None;
+    let wait = |seconds: f64, child: &mut Option<std::process::Child>| {
+        let end = now() + seconds;
+        while now() < end {
+            if last_input() != started {
+                if let Some(c) = child { let _ = c.kill(); }
+                println!("stopped: someone used the mouse or keyboard");
+                std::process::exit(4);
+            }
+            thread::sleep(Duration::from_secs_f64((end - now()).clamp(0.0, 0.02)));
+        }
+    };
+    let gpu = Counter::new(r"\GPU Engine(*)\Utilization Percentage");
+    let dwm = || usage(|_, name| name.eq_ignore_ascii_case("dwm.exe")).cpu;
+    // Processor use as a share of one core, over a phase: the dock's own and that of the DWM, which draws the screen.
+    let phase = |name: &str, seconds: f64, child: &mut Option<std::process::Child>, act: &mut dyn FnMut(&mut Option<std::process::Child>)| {
+        let id = child.as_ref().map(|c| c.id());
+        let own = || usage(|pid, _| Some(pid) == id);
+        let (from, before, dwm_before) = (now(), own(), dwm());
+        gpu.sum();
+        act(child);
+        wait(seconds, child);
+        let (time, after, dwm_after, gpu_now) = (now() - from, own(), dwm(), gpu.sum());
+        println!("{name:9} dock {:5.2}%  dwm {:5.2}%  gpu {gpu_now:5.2}%  memory: private in use {:6.1}  private {:6.1}  all {:6.1} MB",
+            (after.cpu - before.cpu) / time * 100.0, (dwm_after - dwm_before) / time * 100.0, after.private_ws, after.private, after.ws);
+    };
+    phase("empty", 4.0, &mut child, &mut |_| ());
+
+    let launched = now();
+    child = Some(Command::new(&args[1]).args([center.to_string(), screen.bottom.to_string()]).args(&args[2..]).spawn().expect("the dock did not start"));
+    let id = child.as_ref().unwrap().id();
+    let window = loop {
+        if let Some(window) = dock_window(id) { break window; }
+        if now() - launched > 10.0 {
+            let _ = child.unwrap().kill();
+            println!("the dock did not show up");
+            return;
+        }
+        thread::sleep(Duration::from_millis(2));
+    };
+    println!("start     {:.0} ms until its window shows", (now() - launched) * 1000.0);
+    let send = |what: usize, icon: isize| { let _ = PostMessageW(window, COMMAND, WPARAM(what), LPARAM(icon)); now() };
+    phase("growing", 3.0, &mut child, &mut |_| ());
+    phase("snowing", 12.0, &mut child, &mut |_| ());
+    println!("gpu memory {:.1} MB", Counter::new(&format!(r"\GPU Process Memory(pid_{id}_*)\Total Committed")).sum() / 1048576.0);
+
+    let mut slides = vec![];
+    phase("sliding", 0.0, &mut child, &mut |child| {
+        on.store(true, Relaxed);
+        wait(0.6, child);
+        for _ in 0..6 {
+            slides.push((1, send(1, 0)));
+            wait(0.7, child);
+            slides.push((2, send(2, 0)));
+            wait(0.9, child);
+        }
+    });
+    let mut hovers = vec![];
+    phase("hovering", 0.0, &mut child, &mut |child| {
+        send(5, 0); // No snow, so that every frame comes from the icons.
+        wait(0.5, child);
+        for i in 0..20 {
+            hovers.push(send(3, i % 10));
+            wait(0.25, child);
+        }
+        send(4, 0);
+        wait(0.4, child);
+        on.store(false, Relaxed);
+    });
+    phase("at rest", 6.0, &mut child, &mut |_| ());
+    let area = RECT { left: center - 330, top: screen.bottom - 230, right: center + 330, bottom: screen.bottom };
+    println!("picture   {}", if picture(&args[0], backdrop, id, area) { "saved" } else { "not taken: another window was in the way" });
+
+    stop.store(true, Relaxed);
+    if let Ok(Err(e)) = watcher.join() { println!("watching the frames failed: {e}"); }
+    let frames = frames.lock().unwrap();
+    for (what, name) in [(2, "slide in"), (1, "slide out")] {
+        let (mut shown, mut longest, mut delay, mut length) = (vec![], 0f64, vec![], vec![]);
+        for (_, from) in slides.iter().filter(|s| s.0 == what) {
+            let mut moves = vec![];
+            let mut last = None;
+            for f in frames.iter().filter(|f| f.time > from - 0.1 && f.time < from + 0.65) {
+                if f.time > *from && last.is_some_and(|l| l != f.top) { moves.push(f.time); }
+                last = Some(f.top);
+            }
+            if moves.len() < 2 { continue; }
+            shown.push(moves.len());
+            delay.push((moves[0] - from) * 1000.0);
+            length.push((moves[moves.len() - 1] - moves[0]) * 1000.0);
+            longest = moves.windows(2).map(|p| (p[1] - p[0]) * 1000.0).fold(longest, f64::max);
+        }
+        println!("{name:9} steps seen {shown:?}, lasting {:.0?} ms, longest wait between two {longest:.1} ms, starts after {delay:.0?} ms", length);
+    }
+    let seen: Vec<usize> = hovers.iter().map(|from| frames.iter().filter(|f| f.time > *from && f.time < from + 0.25).count()).collect();
+    println!("hover     frames seen for each 150 ms growth {seen:?}");
+    let _ = PostMessageW(window, WM_CLOSE, WPARAM(0), LPARAM(0));
+    thread::sleep(Duration::from_millis(1500));
+    let mut child = child.unwrap();
+    if !matches!(child.try_wait(), Ok(Some(_))) { let _ = child.kill(); println!("closing   had to be forced"); }
+}
