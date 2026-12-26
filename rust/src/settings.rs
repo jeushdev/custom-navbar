@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BarSpot { BottomRight, TopRight, TopMiddle }
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Settings {
@@ -18,9 +21,12 @@ pub struct Settings {
     pub hide_taskbar: bool,
     /// The taskbar's own auto-hide setting, kept only while the dock is hiding it.
     pub taskbar_state_before: Option<i32>,
-    /// Settings that only the other dock knows.
+    pub show_status_bar: bool,
+    pub big_status_bar: bool,
+    pub status_bar_spot: BarSpot,
     #[serde(deserialize_with = "look_or_original")]
     pub look: Look,
+    /// Settings that only the other dock knows.
     #[serde(flatten)]
     others: Map<String, Value>,
 }
@@ -37,6 +43,9 @@ impl Default for Settings {
             hide_taskbar: false,
             taskbar_state_before: None,
             look: Look::default(),
+            show_status_bar: true,
+            big_status_bar: false,
+            status_bar_spot: BarSpot::BottomRight,
             others: Map::new(),
         }
     }
@@ -84,6 +93,7 @@ macro_rules! as_number {
     };
 }
 as_number!(SceneKind: Snow = 0, Grass = 1, CherryBlossom = 2);
+as_number!(BarSpot: BottomRight = 0, TopRight = 1, TopMiddle = 2);
 as_number!(DockEdge: Bottom = 0, Top = 1, Left = 2, Right = 3);
 
 #[cfg(test)]
@@ -92,7 +102,7 @@ mod tests {
 
     #[test]
     fn keeps_a_file_of_the_csharp_dock_as_it_is() {
-        let text = r#"{"Edge":3,"Scene":2,"Pinned":["Brave"],"StartPinned":null,"WindowsKeyOpensPanel":false,"AltTabOpensSwitcher":true,"HideTaskbar":true,"TaskbarStateBefore":2,"BarSpot":1}"#;
+        let text = r#"{"Edge":3,"Scene":2,"Pinned":["Brave"],"StartPinned":null,"WindowsKeyOpensPanel":false,"AltTabOpensSwitcher":true,"HideTaskbar":true,"TaskbarStateBefore":2,"ShowStatusBar":false,"BigStatusBar":true,"StatusBarSpot":2,"Unknown":1}"#;
         let settings: Settings = serde_json::from_str(text).unwrap();
         assert_eq!((settings.edge, settings.scene, settings.taskbar_state_before), (DockEdge::Right, SceneKind::CherryBlossom, Some(2)));
         let value = |text: &str| serde_json::from_str::<Value>(text).unwrap();

@@ -90,14 +90,18 @@ impl Graphics {
 
     /// Blurred, tinted glass with a light edge.
     pub fn glass(&self, width: f32, height: f32, scale: f32) -> Result<ContainerVisual> {
+        self.glass_with_corners(width, height, scale, self.style().radius)
+    }
+
+    pub fn glass_with_corners(&self, width: f32, height: f32, scale: f32, radius: f32) -> Result<ContainerVisual> {
         let compositor = &self.compositor;
-        let Style { tint, radius, .. } = self.style();
+        let tint = self.style().tint;
         let size = Vector2 { X: width, Y: height };
         let shape = |inset: f32| -> Result<CompositionRoundedRectangleGeometry> {
             let shape = compositor.CreateRoundedRectangleGeometry()?;
             shape.SetOffset(Vector2 { X: inset, Y: inset })?;
             shape.SetSize(Vector2 { X: width - 2.0 * inset, Y: height - 2.0 * inset })?;
-            shape.SetCornerRadius(Vector2 { X: radius * scale - inset, Y: radius * scale - inset })?;
+            shape.SetCornerRadius(Vector2 { X: (radius * scale - inset).max(0.0), Y: (radius * scale - inset).max(0.0) })?;
             Ok(shape)
         };
         let whole = Place { x: 0.0, y: 0.0, width, height };

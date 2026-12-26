@@ -39,6 +39,12 @@ impl Test {
     pub const SWITCH_STEP: usize = 7;
     pub const SWITCH_FINISH: usize = 8;
     pub const SWITCHER: usize = 9;
+    /// What the status bar does.
+    pub const BAR: usize = 11;
+    /// The middle of the first reading, from the corner of the status bar.
+    pub const BAR_PART: usize = 40_000;
+    /// The middle of the first control, from the corner of the status bar's panel.
+    pub const STATUS_PANEL_PART: usize = 50_000;
     /// Acts as if drawing had failed.
     pub const FAIL: usize = 10;
     /// The middle of the first sign in the switcher.
@@ -138,13 +144,20 @@ impl Driver {
         }
     }
 
+    /// A dock without the status bar, unless the settings say otherwise.
     pub fn start(program: &str, name: &str, area: [i32; 4], edge: i32, scene: i32) -> Self {
+        Self::start_with(program, name, area, edge, scene, r#"{"ShowStatusBar":false}"#)
+    }
+
+    pub fn start_with(program: &str, name: &str, area: [i32; 4], edge: i32, scene: i32, settings: &str) -> Self {
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }; // Else places are not in real pixels.
         let folder = std::env::temp_dir().join(format!("dockcraft-test-{name}"));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join("files")).unwrap();
         for file in ["Holiday plans.txt", "Notes.txt", "Recipe ideas.txt", "Shopping list.txt"] {
             std::fs::write(folder.join("files").join(file), "").unwrap(); // What the Start panel finds.
         }
+        std::fs::write(folder.join("settings.json"), settings).unwrap();
         let process = Command::new(program)
             .args(["--area", &area.map(|side| side.to_string()).join(","), "--edge", &edge.to_string(), "--scene", &scene.to_string()])
             .arg("--settings").arg(folder.join("settings.json"))

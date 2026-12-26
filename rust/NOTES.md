@@ -15,6 +15,11 @@ Easy to change later. Newest last.
   under `Look` in the settings file. The C# dock drops them when it saves its own settings.
 - A dock that would be too long for its side of the screen is drawn smaller until it fits.
 - Without scenery, Alt+Tab still uses the scene that was chosen last.
+- The status bar is on by default. While it is on, the dock leaves out Claude usage, network, battery and time.
+- Windows has no official way for programs to switch battery saver, do not disturb or night light. Those open the page in
+  Settings.
+- The brightness is only set for the power source in use, as Windows' own slider does.
+- With the dock at the top, "Top middle" puts the status bar at the top right.
 
 # Building on this
 
@@ -22,6 +27,10 @@ To add settings, add a page or a row to `pages` in `customize.rs`, with an `Acti
 handles the mouse and keyboard, and is drawn again after every action. A page has room for about 420 units and doesn't
 scroll yet. Use `Graphics::style()` for the chosen glass color, corners and highlight color.
 
+
+`card.rs` is a piece of glass with a window of its own and scenery on its edge. `status_bar.rs` and `status_panel.rs` use it,
+`status_art.rs` draws their pictures, `quick_settings.rs` changes Wi-Fi, Bluetooth, volume and brightness, and
+`dock/status_area.rs` connects them to the dock. Tests can run beyond the left edge of all screens, where nobody sees them.
 
 `dock.rs` owns the window that shows everything and passes messages on. `graphics.rs` draws glass, text and icons,
 `popup.rs` is for small windows, `watch.rs` reads apps, battery, network, music and usage on its own thread,

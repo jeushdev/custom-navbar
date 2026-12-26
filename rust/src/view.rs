@@ -29,8 +29,38 @@ pub struct Facts {
     pub usage_resets_at: Option<i64>,
     pub network: Option<Network>,
     pub battery: Option<Battery>,
+    /// From 0 to 1, or None without speakers.
+    pub volume: Option<f64>,
+    /// Without any reading of Claude Code ever, there is no point in showing it.
+    pub uses_claude: bool,
     pub time: String,
     pub date: String,
+    /// The status bar shows the readings and the time, so the dock leaves them out.
+    pub is_short: bool,
+}
+
+impl Facts {
+    /// Only what the status bar and its panel show, so that nothing else makes them draw again.
+    pub fn for_bar(&self) -> Facts {
+        Facts {
+            usage: self.usage.clone(), usage_resets_at: self.usage_resets_at, network: self.network.clone(), battery: self.battery.clone(),
+            volume: self.volume, uses_claude: self.uses_claude, time: self.time.clone(), ..Facts::default()
+        }
+    }
+
+    /// Only what the dock shows, next to a status bar or without one.
+    pub fn for_dock(&self, is_short: bool, (time, date): (String, String)) -> Facts {
+        let (apps, track) = (self.apps.clone(), self.track.clone());
+        if is_short {
+            return Facts { apps, track, is_short, ..Facts::default() };
+        }
+        Facts { apps, track, usage: self.usage.clone(), usage_resets_at: self.usage_resets_at, network: self.network.clone(), battery: self.battery.clone(), time, date, ..Facts::default() }
+    }
+
+    /// How much is left of Claude's 5-hour limit, from 0 to 1.
+    pub fn claude_left(&self) -> f64 {
+        self.usage.as_ref().map_or(0.0, |(used, _)| (1.0 - used / 100.0).clamp(0.0, 1.0))
+    }
 }
 
 /// A text at a place on the dock.
@@ -93,7 +123,7 @@ impl View {
         if let Some(track) = facts.track.as_ref().filter(|_| look.shows(Piece::Music)) {
             groups[0].push(self.music(track, upright, &mut labels)?);
         }
-        if look.shows(Piece::Usage) {
+        if look.shows(Piece::Usage) && !facts.is_short {
             groups[0].push(self.usage(facts.usage.as_ref(), upright, &mut labels)?);
         }
         if look.shows(Piece::Tray) {
@@ -101,10 +131,10 @@ impl View {
             groups[1].push(Item::new(Part::Tray, tray.width + 12.0, tray.height + 6.0));
             labels.push((Part::Tray, Label { x: 6.0, y: 3.0, text: tray }));
         }
-        if look.shows(Piece::Status) {
+        if look.shows(Piece::Status) && !facts.is_short {
             groups[1].push(self.status(facts, upright, &mut labels)?);
         }
-        if look.shows(Piece::Clock) {
+        if look.shows(Piece::Clock) && !facts.is_short {
             groups[1].push(self.clock(facts, upright, &mut labels)?);
         }
         for group in groups.into_iter().filter(|group| !group.is_empty()) {

@@ -1,0 +1,371 @@
+//! The battery and quick settings that open from the status bar, in place of the ones from Windows.
+use crate::canvas::Canvas;
+use crate::card::{Card, Frame};
+use crate::graphics::{Font, Graphics, Pen, Place, Text, LIGHT};
+use crate::layout::{BORDER, GAP_TO_EDGE};
+use crate::quick_settings::{Ask, Radios};
+use crate::scene::SceneKind;
+use crate::settings::{BarSpot, Settings};
+use crate::status::Battery;
+use crate::status_art as art;
+use crate::view::{Facts, HOVERED};
+use crate::watch;
+use windows::core::{w, Result, PCWSTR};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+pub const CLASS: PCWSTR = w!("Dockcraft quick settings");
+const GAP_TO_BAR: f32 = 10.0;
+const PADDING: f32 = 11.0;
+const PICTURE_ROWS: i32 = 28;
+const SLIDER_ROWS: i32 = 10;
+const MUTED: u32 = 0xFFC9C9D2;
+const OFF: u32 = 0x80F2F2F5;
+const FOCUS: u32 = 0xB0FFFFFF;
+/// Windows has no official switch for these, so they open the page in its Settings.
+const LINKS: [(&str, &str); 4] = [("Battery saver", "batterysaver"), ("Do not disturb", "notifications"), ("Night light", "nightlight"), ("Wi-Fi networks", "network-wifi")];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Control { WiFi, Bluetooth, Volume, Brightness, Link(usize) }
+
+/// What the dock should do after a click or a key.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Deed { Ask(Ask), OpenPage(&'static str), Dismiss }
+
+struct Label { text: Text, x: f32, y: f32, color: u32 }
+
+#[derive(Clone, Copy)]
+struct Sizes { scene: SceneKind, big: bool, scale: f32, cell: i32, columns: i32, font: f32 }
+
+pub struct StatusPanel {
+    graphics: Graphics,
+    pub card: Card,
+    sizes: Option<Sizes>,
+    picture: Option<Place>,
+    labels: Vec<Label>,
+    controls: Vec<(Control, Place)>,
+    facts: Facts,
+    radios: Radios,
+    waits: bool, // For Windows to switch a radio.
+    volume: f64,
+    brightness: Option<f64>,
+    hovered: Option<Control>,
+    held: Option<Control>,
+    focused: Option<usize>, // Only once the keyboard is used.
+    tick: i32,
+}
+
+impl StatusPanel {
+    pub fn new(graphics: &Graphics) -> Result<Self> {
+        Ok(StatusPanel {
+            graphics: graphics.clone(), card: Card::new(graphics, CLASS, true)?, sizes: None, picture: None, labels: vec![], controls: vec![],
+            facts: Facts::default(), radios: Radios::default(), waits: false, volume: 0.0, brightness: None, hovered: None, held: None, focused: None, tick: 0,
+        })
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.card.is_shown
+    }
+
+    /// Opens next to the status bar, with the parts this PC has.
+    pub fn open(&mut self, facts: &Facts, brightness: Option<f64>, settings: &Settings, spot: BarSpot, bar: RECT, area: RECT, scale: f32) -> Result<()> {
+        let big = settings.big_status_bar;
+        let sizes = Sizes { scene: settings.scene, big, scale, cell: (3.0 * scale).round() as i32, columns: if big { 81 } else { 63 }, font: if big { 14.0 } else { 12.0 } };
+        (self.sizes, self.facts, self.brightness, self.volume) = (Some(sizes), facts.clone(), brightness, facts.volume.unwrap_or(0.0));
+        (self.hovered, self.held, self.focused, self.waits) = (None, None, None, false);
+        let (width, height) = self.arrange(sizes)?;
+
+        let gap = (GAP_TO_BAR * scale).round() as i32;
+        let left = if spot == BarSpot::TopMiddle { (bar.left + bar.right - width) / 2 } else { bar.right - width };
+        let to_edge = (GAP_TO_EDGE * scale).round() as i32;
+        let left = left.min(area.right - to_edge - width).max(area.left + to_edge);
+        let opens_up = spot == BarSpot::BottomRight;
+        let top = if opens_up { bar.top - gap - height } else { bar.bottom + (art::ROOM_ABOVE + 1) * sizes.cell };
+        let frame = Frame { scene: (!settings.look.no_scenery).then_some(sizes.scene), scale, rounding: 1.0, cell: sizes.cell, hangs: false, with_things: true };
+        self.card.arrange(RECT { left, top, right: left + width, bottom: top + height }, frame)?;
+        self.draw()?;
+        self.card.come_in(if opens_up { 12.0 } else { -12.0 } * scale)?;
+        self.card.show()
+    }
+
+    pub fn dismiss(&mut self) {
+        self.held = None;
+        self.card.hide();
+    }
+
+    /// Shows new readings. While the person drags a slider, their own value counts.
+    pub fn show(&mut self, facts: &Facts) -> Result<()> {
+        if !self.is_open() || self.facts == *facts {
+            return Ok(());
+        }
+        self.facts = facts.clone();
+        if let Some(volume) = facts.volume.filter(|_| self.held != Some(Control::Volume)) {
+            self.volume = volume;
+        }
+        if let Some(sizes) = self.sizes {
+            self.arrange(sizes)?; // Its height was settled when it opened.
+        }
+        self.draw()
+    }
+
+    pub fn show_radios(&mut self, radios: Radios) -> Result<()> {
+        (self.radios, self.waits) = (radios, false);
+        self.redraw()
+    }
+
+    fn redraw(&mut self) -> Result<()> {
+        if let (true, Some(sizes)) = (self.is_open(), self.sizes) {
+            self.arrange(sizes)?;
+            self.draw()?;
+        }
+        Ok(())
+    }
+
+    /// Lets the picture move on by one step.
+    pub fn step(&mut self) -> Result<()> {
+        if !self.is_open() {
+            return Ok(());
+        }
+        self.tick += 1;
+        self.draw()
+    }
+
+    /// Puts everything below each other, and returns the size of it all.
+    fn arrange(&mut self, sizes: Sizes) -> Result<(i32, i32)> {
+        let Sizes { big, scale, cell, columns, font, scene } = sizes;
+        let graphics = self.graphics.clone();
+        let (left, width) = (((PADDING + BORDER) * scale).round(), (columns * cell) as f32);
+        let text = |text: &str, font: Font, size: f32| graphics.text(text, font, size * scale, width);
+        let mut y = left;
+        let (mut labels, mut controls) = (vec![], vec![]);
+        self.picture = None;
+        if let Some(battery) = &self.facts.battery {
+            let height = (PICTURE_ROWS * cell) as f32;
+            self.picture = Some(Place { x: left, y, width, height });
+            y += height + (5.0 * scale).round();
+            let percent = text(&format!("{}%", battery.percent), Font::Bold, if big { 21.0 } else { 18.0 })?;
+            let mood = text(mood(battery, scene), Font::Text, font - 1.0)?;
+            let line = percent.height;
+            labels.push(Label { x: left + width - mood.width, y: y + ((line - mood.height) / 2.0).round(), text: mood, color: MUTED });
+            labels.push(Label { x: left, y, text: percent, color: LIGHT });
+            y += line.round() + (4.0 * scale).round();
+        }
+
+        let row = (if big { 36.0 } else { 28.0 } * scale).round();
+        for (i, (control, name, state)) in (0..).zip([(Control::WiFi, "Wi-Fi", self.radios.wifi), (Control::Bluetooth, "Bluetooth", self.radios.bluetooth)]) {
+            let half = (width / 2.0).round();
+            let place = Place { x: left + i as f32 * half, y, width: half - (6.0 * scale).round(), height: row };
+            let name = text(name, Font::Text, font)?;
+            labels.push(Label { x: place.x + (4.0 * scale).round(), y: y + ((row - name.height) / 2.0).round(), text: name, color: if state.is_some() { LIGHT } else { OFF } });
+            controls.push((control, place));
+        }
+        y += row + (2.0 * scale).round();
+
+        for (control, name, exists) in [(Control::Volume, "Volume", self.facts.volume.is_some()), (Control::Brightness, "Brightness", self.brightness.is_some())] {
+            if exists {
+                let name = text(name, Font::Text, font - 1.0)?;
+                let height = name.height.round();
+                labels.push(Label { x: left, y, text: name, color: MUTED });
+                y += height;
+                controls.push((control, Place { x: left, y, width, height: (SLIDER_ROWS * cell) as f32 }));
+                y += (SLIDER_ROWS * cell) as f32 + (5.0 * scale).round();
+            }
+        }
+
+        let mut line = |words: &str, size: f32, color: u32, y: &mut f32| -> Result<()> {
+            let words = text(words, Font::Text, size)?;
+            let height = words.height.round();
+            labels.push(Label { x: left, y: *y, text: words, color });
+            *y += height;
+            Ok(())
+        };
+        if self.facts.uses_claude {
+            line("Claude", font - 1.0, MUTED, &mut y)?;
+            let left = self.facts.usage_resets_at.map(|resets_at| format!("{:.0}% left, resets at {}", self.facts.claude_left() * 100.0, watch::local_time(resets_at)));
+            line(left.as_deref().unwrap_or("No current reading"), font, LIGHT, &mut y)?;
+            y += (4.0 * scale).round();
+        }
+        line("Open in Windows", font - 1.0, MUTED, &mut y)?;
+        let (pad_x, pad_y) = ((6.0 * scale).round(), (3.0 * scale).round());
+        let (mut x, mut line_height) = (left - pad_x, 0.0);
+        for (i, (name, _)) in LINKS.iter().enumerate() {
+            let name = text(name, Font::Text, font)?;
+            let size = ((name.width + 2.0 * pad_x).round(), (name.height + 2.0 * pad_y).round());
+            if x + size.0 > left + width + pad_x {
+                (x, y) = (left - pad_x, y + size.1);
+            }
+            controls.push((Control::Link(i), Place { x, y, width: size.0, height: size.1 }));
+            labels.push(Label { x: x + pad_x, y: y + pad_y, text: name, color: LIGHT });
+            (x, line_height) = (x + size.0, size.1);
+        }
+        y += line_height;
+        (self.labels, self.controls) = (labels, controls);
+        Ok(((width + 2.0 * left) as i32, (y + left - pad_y).round() as i32))
+    }
+
+    fn draw(&self) -> Result<()> {
+        let Some(sizes) = self.sizes else { return Ok(()) };
+        let Sizes { scene, scale, .. } = sizes;
+        self.card.draw(|pen| {
+            if let (Some(place), Some(battery)) = (self.picture, &self.facts.battery) {
+                let mut on = Canvas::new(sizes.columns, PICTURE_ROWS);
+                art::battery_scene(&mut on, scene, battery.percent as f64 / 100.0, battery.plugged_in, watch::hour(), self.tick);
+                round_corners(&mut on);
+                pen.picture(&on.premultiplied(), on.width, on.height, place, true)?;
+            }
+            for (i, (control, place)) in self.controls.iter().enumerate() {
+                let is_slider = matches!(control, Control::Volume | Control::Brightness);
+                if self.hovered == Some(*control) && !is_slider {
+                    pen.fill(*place, 7.0 * scale, HOVERED)?;
+                }
+                self.draw_control(pen, *control, *place, sizes)?;
+                if self.focused == Some(i) {
+                    pen.outline(*place, 7.0 * scale, scale.round().max(1.0), FOCUS)?;
+                }
+            }
+            self.labels.iter().try_for_each(|label| pen.text(&label.text, label.x.round(), label.y.round(), label.color))
+        })
+    }
+
+    fn draw_control(&self, pen: &Pen, control: Control, place: Place, Sizes { scene, big, scale, cell, columns, .. }: Sizes) -> Result<()> {
+        let mut slider = Canvas::new(columns, SLIDER_ROWS);
+        match control {
+            Control::WiFi | Control::Bluetooth => {
+                let is_on = if control == Control::WiFi { self.radios.wifi } else { self.radios.bluetooth };
+                let mut on = Canvas::new(14, 7);
+                art::switch(&mut on, scene, is_on == Some(true), self.graphics.style().accent);
+                let cell = if big { cell } else { ((2.0 * scale) as i32).max(1) } as f32;
+                let (width, height) = (14.0 * cell, 7.0 * cell);
+                let at = Place { x: place.x + place.width - width - (4.0 * scale).round(), y: place.y + ((place.height - height) / 2.0).round(), width, height };
+                return pen.picture(&on.premultiplied(), on.width, on.height, at, true);
+            }
+            Control::Volume => art::volume_slider(&mut slider, scene, self.volume),
+            Control::Brightness => art::brightness_slider(&mut slider, self.brightness.unwrap_or(0.0)),
+            Control::Link(_) => return Ok(()),
+        }
+        pen.picture(&slider.premultiplied(), slider.width, slider.height, place, true)
+    }
+
+    // The mouse and the keyboard.
+
+    pub fn control_at(&self, x: i32, y: i32) -> Option<Control> {
+        self.controls.iter().find(|(_, place)| place.contains(x as f32, y as f32)).map(|(control, _)| *control)
+    }
+
+    /// The middle of a control, in pixels from the corner.
+    pub fn middle_of(&self, i: usize) -> Option<(i32, i32)> {
+        self.controls.get(i).map(|(_, place)| ((place.x + place.width / 2.0) as i32, (place.y + place.height / 2.0) as i32))
+    }
+
+    pub fn mouse_moved(&mut self, x: i32, y: i32) -> Result<Option<Deed>> {
+        if let Some(held @ (Control::Volume | Control::Brightness)) = self.held {
+            return self.slide_to(held, x);
+        }
+        self.hover(self.control_at(x, y)).map(|_| None)
+    }
+
+    pub fn hover(&mut self, over: Option<Control>) -> Result<()> {
+        if over == std::mem::replace(&mut self.hovered, over) {
+            return Ok(());
+        }
+        self.draw()
+    }
+
+    pub fn press(&mut self, x: i32, y: i32) -> Result<Option<Deed>> {
+        self.held = self.control_at(x, y);
+        self.focused = None;
+        match self.held {
+            Some(slider @ (Control::Volume | Control::Brightness)) => self.slide_to(slider, x),
+            _ => self.draw().map(|_| None),
+        }
+    }
+
+    pub fn release(&mut self, x: i32, y: i32) -> Option<Deed> {
+        let held = self.held.take()?;
+        if self.control_at(x, y) == Some(held) { self.use_control(held) } else { None }
+    }
+
+    /// The mouse was taken away in the middle of a press.
+    pub fn let_go(&mut self) {
+        self.held = None;
+    }
+
+    pub fn wheel(&mut self, x: i32, y: i32, steps: f64) -> Result<Option<Deed>> {
+        self.control_at(x, y).map_or(Ok(None), |control| self.nudge(control, steps * 0.02))
+    }
+
+    fn slide_to(&mut self, slider: Control, x: i32) -> Result<Option<Deed>> {
+        let (Some((_, place)), Some(sizes)) = (self.controls.iter().find(|(control, _)| *control == slider), self.sizes) else { return Ok(None) };
+        let value = art::slider_value(sizes.columns, (x as f32 - place.x) as f64 / sizes.cell as f64 - 0.5);
+        self.set(slider, value)
+    }
+
+    fn nudge(&mut self, slider: Control, by: f64) -> Result<Option<Deed>> {
+        match slider {
+            Control::Volume => self.set(slider, self.volume + by),
+            Control::Brightness => self.set(slider, self.brightness.unwrap_or(0.0) + by),
+            _ => Ok(None),
+        }
+    }
+
+    fn set(&mut self, slider: Control, value: f64) -> Result<Option<Deed>> {
+        let value = (value * 100.0).round().clamp(0.0, 100.0) / 100.0;
+        let before = if slider == Control::Volume { std::mem::replace(&mut self.volume, value) } else { self.brightness.replace(value).unwrap_or(0.0) };
+        if value == before {
+            return Ok(None);
+        }
+        self.draw()?;
+        Ok(Some(Deed::Ask(if slider == Control::Volume { Ask::Volume(value) } else { Ask::Brightness(value) })))
+    }
+
+    fn use_control(&mut self, control: Control) -> Option<Deed> {
+        let switch = match control {
+            Control::WiFi => Ask::WiFi(!self.radios.wifi?),
+            Control::Bluetooth => Ask::Bluetooth(!self.radios.bluetooth?),
+            Control::Link(i) => return Some(Deed::OpenPage(LINKS[i].1)),
+            Control::Volume | Control::Brightness => return None,
+        };
+        (!std::mem::replace(&mut self.waits, true)).then_some(Deed::Ask(switch))
+    }
+
+    pub fn key(&mut self, key: VIRTUAL_KEY, shift: bool) -> Result<Option<Deed>> {
+        let count = self.controls.len();
+        let focused = self.focused.and_then(|i| self.controls.get(i)).map(|(control, _)| *control);
+        let is_slider = matches!(focused, Some(Control::Volume | Control::Brightness));
+        let back = match key {
+            VK_ESCAPE => return Ok(Some(Deed::Dismiss)),
+            VK_RETURN | VK_SPACE => return Ok(focused.and_then(|control| self.use_control(control))),
+            VK_LEFT | VK_RIGHT if is_slider => return focused.map_or(Ok(None), |slider| self.nudge(slider, if key == VK_LEFT { -0.02 } else { 0.02 })),
+            VK_TAB => shift,
+            VK_UP | VK_LEFT => true,
+            VK_DOWN | VK_RIGHT => false,
+            _ => return Ok(None),
+        };
+        self.focused = Some(match self.focused {
+            None => if back { count - 1 } else { 0 },
+            Some(i) => (i + if back { count - 1 } else { 1 }) % count,
+        });
+        self.draw().map(|_| None)
+    }
+}
+
+/// Leaves the corner pixels out, so the picture fits the round glass.
+fn round_corners(on: &mut Canvas) {
+    let (right, bottom) = (on.width - 1, on.height - 1);
+    for (x, y) in [(0, 0), (1, 0), (0, 1)] {
+        for (x, y) in [(x, y), (right - x, y), (x, bottom - y), (right - x, bottom - y)] {
+            on.erase(x, y);
+        }
+    }
+}
+
+fn mood(battery: &Battery, scene: SceneKind) -> &'static str {
+    let [snow, grass, cherry] = match battery {
+        Battery { saver_on: true, .. } => ["Battery saver is on"; 3],
+        Battery { plugged_in: true, percent: ..100, .. } => ["Freezing solid again", "Growing back", "Blossoming again"],
+        Battery { percent: 61.., .. } => ["Frosty and solid", "In full bloom", "Full of blossoms"],
+        Battery { percent: 30.., .. } => ["Starting to melt", "Getting thirsty", "Petals falling"],
+        _ => ["Melting, plug in", "Wilting, plug in", "Almost bare, plug in"],
+    };
+    match scene { SceneKind::Snow => snow, SceneKind::Grass => grass, SceneKind::CherryBlossom => cherry }
+}

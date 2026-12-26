@@ -319,7 +319,7 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
             }
             for day in first..first + length {
                 let cell = day - first + before;
-                let number = text((day - first + 1).to_string(), GRID + (cell / 7) as f32 * CELL, 11.0);
+                let number = text((day - first + 1).to_string(), GRID - 3.0 + (cell / 7) as f32 * CELL, 11.0);
                 let color = if day < live.today { FAINT } else { LIGHT };
                 pieces.push(number.within(LEFT + (cell % 7) as f32 * CELL, CELL).colored(color).to(Align::Middle));
             }

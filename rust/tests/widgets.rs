@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const AREA: [i32; 4] = [-6000, 100, -4080, 1140];
 /// Where the widgets start in the dock's menu.
-const FIRST_ENTRY: usize = 8;
+const FIRST_ENTRY: usize = 17;
 
 struct Desk(Driver);
 

@@ -3,7 +3,7 @@ use crate::apps::{Apps, StartMenu};
 use crate::settings;
 use crate::view::Facts;
 use crate::windows_list::Window;
-use crate::{status, usage};
+use crate::{quick_settings, status, usage};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
@@ -12,6 +12,7 @@ use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Globalization::*;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMessageW};
 
@@ -65,6 +66,8 @@ fn run(mut pinned: Vec<String>, asked: Receiver<Ask>, tell: impl Fn(Facts) -> bo
             usage_resets_at: usage.map(|usage| usage.resets_at),
             network: status::network(),
             battery: status::battery(),
+            volume: quick_settings::volume(),
+            uses_claude: usage_file.exists(),
             ..Facts::default()
         };
         if !tell(facts) {
@@ -101,6 +104,12 @@ fn is_own(window: Window) -> bool {
 /// The time and date now, the way the person's own Windows writes them, or shorter for an upright dock.
 pub fn clock(upright: bool) -> (String, String) {
     if upright { (time(None, w!("h:mm")), date(None, w!("d MMM"))) } else { (time(None, PCWSTR::null()), date(None, w!("ddd d MMM"))) }
+}
+
+/// The hour of the day, with the minutes as a part of it.
+pub fn hour() -> f64 {
+    let now = unsafe { GetLocalTime() };
+    now.wHour as f64 + now.wMinute as f64 / 60.0
 }
 
 fn time(at: Option<&SYSTEMTIME>, format: PCWSTR) -> String {

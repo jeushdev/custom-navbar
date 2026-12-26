@@ -1,5 +1,7 @@
 //! Runs the real dock in a corner of the screen with a pretended mouse, and checks what it does. Nothing of the person is
 //! clicked, opened or changed, but the docks can be seen: cargo test --test behaviour -- --ignored
+use dockcraft::quick_settings;
+use dockcraft::settings::BarSpot;
 use dockcraft::testing::{open_samples, tell_threads, window_of, Driver, Test};
 use std::cell::RefCell;
 use std::thread::sleep;
@@ -242,6 +244,180 @@ fn opens_the_start_panel_and_searches() {
     assert!(!dock.panel().open);
 }
 
+/// The status bar and its panel, with places from the corner of each.
+struct Bar<'a> { dock: &'a Driver, class: &'static str, first_part: usize }
+
+impl Bar<'_> {
+    fn place(&self) -> RECT {
+        let mut place = RECT::default();
+        unsafe { GetWindowRect(self.dock.window(self.class), &mut place).unwrap() };
+        place
+    }
+
+    fn tell(&self, message: u32, w: usize, (x, y): (i32, i32)) {
+        unsafe { SendMessageW(self.dock.window(self.class), message, WPARAM(w), LPARAM((y as isize) << 16 | x as u16 as isize)) };
+    }
+
+    fn part(&self, i: usize) -> (i32, i32) {
+        self.dock.pair(self.first_part + i)
+    }
+
+    fn click(&self, at: (i32, i32)) {
+        self.tell(WM_MOUSEMOVE, 0, at);
+        self.tell(WM_LBUTTONDOWN, 0, at);
+        self.tell(WM_LBUTTONUP, 0, at);
+    }
+}
+
+fn bar(dock: &Driver) -> Bar<'_> {
+    Bar { dock, class: "Dockcraft status bar", first_part: Test::BAR_PART }
+}
+
+fn bar_panel(dock: &Driver) -> Bar<'_> {
+    Bar { dock, class: "Dockcraft quick settings", first_part: Test::STATUS_PANEL_PART }
+}
+
+/// Beyond the left side of all screens, where nobody sees it.
+fn start_with_bar(name: &str, edge: i32) -> Driver {
+    Driver::start_with(env!("CARGO_BIN_EXE_dockcraft"), name, [-6000, 100, -4550, 800], edge, 0, "{}")
+}
+
+#[test]
+#[ignore = "starts docks"]
+fn the_status_bar_stays_and_follows_its_settings() {
+    let mut dock = start_with_bar("bar", 0);
+    let shown = |dock: &Driver| dock.ask(Test::BAR, 0) & 1 != 0;
+    let calm = |dock: &Driver| dock.ask(Test::BAR, 0) & 2 != 0;
+    let ticking = |dock: &Driver| dock.ask(Test::BAR, 0) & 8 != 0;
+    let [left, top, right, bottom] = dock.area;
+    let small = bar(&dock).place();
+    let gap = right - small.right;
+    assert!(shown(&dock) && gap > 0 && bottom - small.bottom == gap && small.left > (left + right) / 2, "{small:?}");
+    let short = dock.state().parts;
+
+    // Over an app it stays, but nothing moves. In full screen it goes.
+    dock.situation(APP);
+    dock.until("the dock hides", |dock| dock.state().away);
+    assert!(shown(&dock) && calm(&dock) && !ticking(&dock));
+    let time = dock.ask(Test::BAR, 0) >> 8;
+    let at = bar(&dock).part(time as usize - 1);
+    bar(&dock).tell(WM_MOUSEMOVE, 0, at);
+    dock.until("it tells the date, even with the dock away", |dock| dock.sees("Dockcraft tooltip"));
+    bar(&dock).tell(windows::Win32::UI::Controls::WM_MOUSELEAVE, 0, (0, 0));
+    dock.situation(APP | Test::FULL_SCREEN);
+    dock.until("it makes way for full screen", |dock| !shown(dock) && !dock.sees("Dockcraft status bar"));
+    dock.situation(0);
+    dock.until("it comes back", |dock| shown(dock) && !calm(dock) && dock.sees("Dockcraft status bar"));
+
+    // Its menu: big, then the other two places.
+    let choose = |dock: &Driver, i: isize| {
+        dock.ask(Test::SET_MENU_CHOICE, i);
+        bar(dock).tell(WM_RBUTTONUP, 0, (5, 5));
+    };
+    choose(&dock, 1);
+    let big = bar(&dock).place();
+    assert!(dock.settings().big_status_bar && big.bottom - big.top > small.bottom - small.top && big.right == small.right, "{big:?}");
+    choose(&dock, 0);
+    choose(&dock, 5);
+    let middle = bar(&dock).place();
+    assert!(middle.top == top + gap && ((middle.left + middle.right) / 2 - (left + right) / 2).abs() <= 1, "{middle:?}");
+    choose(&dock, 4);
+    assert_eq!((bar(&dock).place().top, bar(&dock).place().right), (top + gap, right - gap));
+    dock.situation(APP);
+    dock.until("it leaves room for a window's buttons", |dock| bar(dock).place().right < right - 10 * gap);
+    dock.situation(0);
+    dock.until("it takes its corner back", |dock| bar(dock).place().right == right - gap);
+
+    // Switched off, the dock shows the readings itself. Its own menu brings the bar back.
+    choose(&dock, 7);
+    dock.until("the dock has them", |dock| dock.state().parts > short + 2 && !dock.sees("Dockcraft status bar"));
+    let (x, y) = dock.part(0);
+    dock.ask(Test::SET_MENU_CHOICE, 15);
+    dock.send(WM_RBUTTONUP, x, y);
+    dock.until("the bar has them again", |dock| dock.state().parts == short && dock.sees("Dockcraft status bar"));
+
+    // The Customize window has the same choices, on its last page.
+    dock.ask(Test::SET_MENU_CHOICE, 28);
+    dock.send(WM_RBUTTONUP, x, y);
+    const PAGE: usize = 5;
+    const FIRST: usize = 9;
+    dock.customize(PAGE);
+    dock.customize(FIRST + 2);
+    dock.customize(FIRST + 5);
+    assert_eq!((dock.settings().big_status_bar, dock.settings().status_bar_spot), (true, BarSpot::TopMiddle));
+    dock.customize(FIRST);
+    assert!(!dock.settings().show_status_bar && !dock.sees("Dockcraft status bar"));
+}
+
+#[test]
+#[ignore = "starts docks"]
+fn the_dock_and_the_status_bar_keep_apart() {
+    for edge in 0..4 {
+        let dock = start_with_bar(&format!("apart-{edge}"), edge);
+        for spot in [3, 4, 5] {
+            dock.ask(Test::SET_MENU_CHOICE, spot);
+            bar(&dock).tell(WM_RBUTTONUP, 0, (5, 5));
+            let (a, b) = (dock.place(), bar(&dock).place());
+            assert!(a.left >= b.right || a.right <= b.left || a.top >= b.bottom || a.bottom <= b.top, "edge {edge}, spot {spot}: {a:?} and {b:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "starts docks"]
+fn the_battery_panel_works_with_mouse_and_keyboard() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut dock = start_with_bar("quick", 0);
+    let is_open = |dock: &Driver| dock.ask(Test::BAR, 0) & 4 != 0;
+    let toggle = |dock: &Driver| bar(dock).click(bar(dock).part((dock.ask(Test::BAR, 0) >> 8) as usize - 2));
+    let last_line = |dock: &Driver| dock.log().lines().last().unwrap_or_default().to_string();
+    toggle(&dock);
+    dock.until("it opens", |dock| is_open(dock) && dock.sees("Dockcraft quick settings"));
+    let (panel, around) = (bar_panel(&dock).place(), bar(&dock).place());
+    assert!(panel.bottom < around.top && panel.right == around.right && panel.top > dock.area[1], "{panel:?} over {around:?}");
+
+    bar_panel(&dock).click(bar_panel(&dock).part(0));
+    assert_eq!(last_line(&dock), "WiFi(false)");
+    bar_panel(&dock).click(bar_panel(&dock).part(0));
+    assert_eq!(last_line(&dock), "WiFi(true)");
+
+    // With the keyboard: to the first control and back again.
+    let press = |dock: &Driver, key: VIRTUAL_KEY| bar_panel(dock).tell(WM_KEYDOWN, key.0 as usize, (0, 0));
+    press(&dock, VK_TAB);
+    press(&dock, VK_SPACE);
+    assert_eq!(last_line(&dock), "WiFi(false)");
+    press(&dock, VK_TAB);
+    press(&dock, VK_RETURN);
+    assert_eq!(last_line(&dock), "Bluetooth(true)");
+    press(&dock, VK_ESCAPE);
+    assert!(!is_open(&dock) && !dock.sees("Dockcraft quick settings"));
+
+    // The last link opens a page of Settings and closes the panel.
+    toggle(&dock);
+    press(&dock, VK_UP);
+    press(&dock, VK_RETURN);
+    assert!(last_line(&dock) == "Page(network-wifi)" && !is_open(&dock), "{}", dock.log());
+
+    // A slider follows the mouse outside of the panel too.
+    if quick_settings::volume().is_some() {
+        toggle(&dock);
+        let (x, y) = bar_panel(&dock).part(2);
+        bar_panel(&dock).tell(WM_LBUTTONDOWN, 0, (x, y));
+        bar_panel(&dock).tell(WM_MOUSEMOVE, 0, (-300, y));
+        assert_eq!(last_line(&dock), "Volume(0.0)");
+        bar_panel(&dock).tell(WM_MOUSEMOVE, 0, (3000, y));
+        assert_eq!(last_line(&dock), "Volume(1.0)");
+        bar_panel(&dock).tell(WM_LBUTTONUP, 0, (3000, y));
+        bar_panel(&dock).tell(WM_MOUSEMOVE, 0, (0, 0));
+        assert_eq!(last_line(&dock), "Volume(1.0)");
+        toggle(&dock);
+    }
+
+    let clock = (dock.ask(Test::BAR, 0) >> 8) as usize - 1;
+    bar(&dock).click(bar(&dock).part(clock));
+    assert!(last_line(&dock) == "Notifications" && !is_open(&dock));
+}
+
 #[test]
 #[ignore = "shows docks on the screen"]
 fn switches_windows() {
@@ -384,12 +560,12 @@ fn customizes_the_dock() {
     use dockcraft::look::{Along, Look, Piece, Size, Tint};
     let mut dock = start("customize", 0);
     let (x, y) = dock.part(0);
-    dock.ask(Test::SET_MENU_CHOICE, 7 + 1 + 11); // After the submenu with all widgets.
+    dock.ask(Test::SET_MENU_CHOICE, 28);
     dock.send(WM_RBUTTONUP, x, y);
     assert!(dock.sees("Dockcraft Customize"));
-    const ORIGINAL: usize = 6; // After the pages.
-    const CLOSE: usize = 7;
-    const FIRST: usize = 8;
+    const ORIGINAL: usize = 7; // After the pages.
+    const CLOSE: usize = 8;
+    const FIRST: usize = 9;
     let [left, top, right, bottom] = dock.area;
     let still = |dock: &mut Driver| dock.until("it stands still", |dock| !dock.state().moving && !dock.state().scenery_away);
 
