@@ -10,7 +10,10 @@ Easy to change later. Newest last.
 - If drawing fails, for example because the graphics driver was updated, a new dock takes over. If that one fails within
   30 seconds, it gives up and the Windows taskbar comes back.
 - If the safeguard process ends, the dock starts a new one. Without a safeguard the taskbar is never hidden.
-- Both docks share their settings file and refuse to run at the same time.
+- This dock keeps its settings in `~/.dockcraft`. The first time, it copies those of the C# dock from `~/.custom-dock`, and it
+  never writes there. After that, a change in one doesn't reach the other. Both refuse to run at the same time.
+- The plan usage of Claude is read from whichever of the two folders has the newer file, because Claude Code may still tell
+  the C# dock.
 - The Customize window opens from the dock's menu. All choices start out as the original look, count at once and are saved
   under `Look` in the settings file. The C# dock drops them when it saves its own settings.
 - A dock that would be too long for its side of the screen is drawn smaller until it fits.
@@ -31,6 +34,7 @@ Easy to change later. Newest last.
 - Widgets find a free place by themselves, from the right. On a small screen the last ones land on top of others. A list of
   tasks keeps room for a few more. Dragged widgets keep their distance to the nearest corner of the screen.
 - A widget that is covered by apps stands still.
+- The widgets move every 120 ms instead of 110, so that they fall together with the snow (80 ms) and the status bar (160 ms).
 - The weather comes from Open-Meteo.com, and nothing is asked before the person types a town. The town is then sent there,
   and its place with every later question. It goes through WinHTTP, because Windows' newer web client refuses the
   certificate of that service, although it is valid.
@@ -47,8 +51,7 @@ Easy to change later. Newest last.
   runs and shows as it did, and comes back when the switch or the dock goes away. If the settings can't be read, they stay
   as they are.
 - Removing the dock keeps the person's settings unless they ask to delete them. The program can't delete itself while it
-  runs, so it goes to the folder for temporary files. On a PC with the C# dock, deleting the settings deletes that one's too,
-  because both share them.
+  runs, so it goes to the folder for temporary files. The settings of the C# dock always stay.
 - The finished installer file has not been run yet, not even in a test folder. `installer/tests/whole.rs` does that.
 
 # Signing the installer
@@ -94,3 +97,11 @@ once, each with files and sample windows of its own.
 `installer/build.ps1` builds `installer/out/Dockcraft-Setup-<version>.exe` with nothing but Rust. `pack.rs` in there gives both
 programs their icon and version, since the Rust setup here has no tool for it. `install.rs` does the work, `install_window.rs`
 asks, `claude_code.rs` changes Claude Code's settings. Tests use `Places::pretended`: a folder and a registry key of their own.
+
+What moves goes through `beat.rs`, one clock for all of it: Windows puts the screen together again for every moment at which
+something changes. Sending pixels costs a lot each time, however few they are. So snow, fireflies and petals are small pieces
+that Windows moves, and all widgets draw on one `Sheet` that is sent once. `measure cost` in `trial` tells what each part takes.
+
+Measured on 2026-12-27 in processor cycles, as a share of one core, dock and Windows' compositor together: the dock with snow
+6.6 %, with the status bar 6.8 % (9.4 % before), with 3 widgets 11.6 % (14.4 %), with all 11 about 15 to 16 % (18.6 %). The C#
+dock with the same snow took 11.1 %. Neither the blur nor the size of the window makes the snow dear, but each new frame does.

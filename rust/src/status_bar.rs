@@ -1,7 +1,7 @@
 //! A small bar that is always there, except in full screen, with the time, battery and other readings as part of the scene.
 use crate::canvas::{round, Canvas};
 use crate::card::{Card, Frame};
-use crate::graphics::{Font, Graphics, Place, Style, Text, LIGHT};
+use crate::graphics::{Font, Graphics, Pen, Place, Style, Text, LIGHT};
 use crate::layout::BORDER;
 use crate::scene::{DockEdge, SceneKind};
 use crate::settings::{BarSpot, Settings};
@@ -31,6 +31,7 @@ pub struct StatusBar {
     graphics: Graphics,
     pub card: Card,
     items: Vec<Item>,
+    pictures: Vec<Canvas>, // As they were drawn last.
     facts: Facts,
     choice: Option<Choice>,
     tick: i32,
@@ -43,7 +44,7 @@ pub struct StatusBar {
 impl StatusBar {
     pub fn new(graphics: &Graphics) -> Result<Self> {
         Ok(StatusBar {
-            graphics: graphics.clone(), card: Card::new(graphics, CLASS, false)?, items: vec![], facts: Facts::default(), choice: None, tick: 0,
+            graphics: graphics.clone(), card: Card::new(graphics, CLASS, false)?, items: vec![], pictures: vec![], facts: Facts::default(), choice: None, tick: 0,
             hovered: None, is_calm: false, beside_buttons: false,
         })
     }
@@ -162,21 +163,24 @@ impl StatusBar {
         })
     }
 
-    pub fn draw(&self) -> Result<()> {
-        let Some(Choice { scene, scale, .. }) = self.choice else { return Ok(()) };
-        self.card.draw(|pen| {
-            if let Some(item) = self.hovered.and_then(|i| self.items.get(i)) {
-                pen.fill(item.place, 7.0 * scale, HOVERED)?;
+    pub fn draw(&mut self) -> Result<()> {
+        let Some(Choice { scene, .. }) = self.choice else { return Ok(()) };
+        self.pictures = self.items.iter().map(|item| self.picture(item.reading, scene)).collect();
+        self.card.draw(|pen| self.draw_items(pen))
+    }
+
+    fn draw_items(&self, pen: &Pen) -> Result<()> {
+        let Some(Choice { scale, .. }) = self.choice else { return Ok(()) };
+        if let Some(item) = self.hovered.and_then(|i| self.items.get(i)) {
+            pen.fill(item.place, 7.0 * scale, HOVERED)?;
+        }
+        for (item, picture) in self.items.iter().zip(&self.pictures) {
+            pen.picture(&picture.premultiplied(), picture.width, picture.height, item.picture, true)?;
+            if let Some((text, x, y)) = &item.label {
+                pen.text(text, *x, *y, LIGHT)?;
             }
-            for item in &self.items {
-                let picture = self.picture(item.reading, scene);
-                pen.picture(&picture.premultiplied(), picture.width, picture.height, item.picture, true)?;
-                if let Some((text, x, y)) = &item.label {
-                    pen.text(text, *x, *y, LIGHT)?;
-                }
-            }
-            Ok(())
-        })
+        }
+        Ok(())
     }
 
     fn picture(&self, reading: Reading, scene: SceneKind) -> Canvas {
@@ -203,7 +207,17 @@ impl StatusBar {
     /// Lets the pictures move on by one step.
     pub fn step(&mut self) -> Result<()> {
         self.tick += 1;
-        self.draw()
+        let Some(Choice { scene, .. }) = self.choice else { return Ok(()) };
+        let mut changed: Option<Place> = None; // Around all that changed, to send it at once.
+        for i in 0..self.items.len().min(self.pictures.len()) {
+            let picture = self.picture(self.items[i].reading, scene);
+            if picture != self.pictures[i] {
+                self.pictures[i] = picture;
+                let place = self.items[i].picture;
+                changed = Some(changed.map_or(place, |other| other.with(place)));
+            }
+        }
+        changed.map_or(Ok(()), |place| self.card.draw_part(place, |pen| self.draw_items(pen)))
     }
 
     /// Which reading is at this place on the bar, in pixels.

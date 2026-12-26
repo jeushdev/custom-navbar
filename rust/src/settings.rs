@@ -59,7 +59,43 @@ fn look_or_original<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Look, D
 }
 
 pub fn folder() -> PathBuf {
-    PathBuf::from(std::env::var_os("USERPROFILE").expect("Windows always sets USERPROFILE")).join(".custom-dock")
+    home().join(".dockcraft")
+}
+
+/// Where the C# dock keeps its settings. This dock only reads there.
+fn csharp_folder() -> PathBuf {
+    home().join(".custom-dock")
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("USERPROFILE").expect("Windows always sets USERPROFILE").into()
+}
+
+/// Starts out with a copy of the C# dock's settings, if this dock has none of its own yet.
+pub fn take_over() {
+    let _ = copy_once(&csharp_folder(), &folder()); // Without them it starts as for someone new.
+}
+
+fn copy_once(from: &Path, to: &Path) -> std::io::Result<()> {
+    let (old, new) = (from.join("settings.json"), to.join("settings.json"));
+    if new.exists() || !old.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(to)?;
+    // Copied beside it first, so that a full disk can't leave half a file.
+    let part = to.join("settings.json.new");
+    std::fs::copy(old, &part)?;
+    std::fs::rename(part, new)
+}
+
+/// What Claude Code told last about the plan usage. It may still tell the C# dock, so the newer file counts.
+pub fn usage_file() -> PathBuf {
+    newer(folder().join("claude-usage.json"), csharp_folder().join("claude-usage.json"))
+}
+
+fn newer(own: PathBuf, other: PathBuf) -> PathBuf {
+    let written = |file: &Path| std::fs::metadata(file).and_then(|data| data.modified()).ok();
+    if written(&other) > written(&own) { other } else { own }
 }
 
 impl Settings {
@@ -107,6 +143,30 @@ as_number!(DockEdge: Bottom = 0, Top = 1, Left = 2, Right = 3);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copies_the_settings_of_the_csharp_dock_once() {
+        let folder = std::env::temp_dir().join(format!("dockcraft-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let (old, own) = (folder.join("old"), folder.join("own"));
+        std::fs::create_dir_all(&old).unwrap();
+        copy_once(&old, &own).unwrap();
+        assert!(!own.exists(), "there is nothing to copy for someone new");
+        std::fs::write(old.join("settings.json"), r#"{"Scene":1}"#).unwrap();
+        copy_once(&old, &own).unwrap();
+        std::fs::write(old.join("settings.json"), r#"{"Scene":2}"#).unwrap();
+        copy_once(&old, &own).unwrap();
+        assert_eq!(std::fs::read_to_string(own.join("settings.json")).unwrap(), r#"{"Scene":1}"#);
+
+        let (mine, theirs) = (own.join("claude-usage.json"), old.join("claude-usage.json"));
+        assert_eq!(newer(mine.clone(), theirs.clone()), mine);
+        std::fs::write(&theirs, "").unwrap();
+        assert_eq!(newer(mine.clone(), theirs.clone()), theirs);
+        std::fs::write(&mine, "").unwrap();
+        std::fs::File::options().write(true).open(&theirs).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        assert_eq!(newer(mine.clone(), theirs), mine);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn keeps_a_file_of_the_csharp_dock_as_it_is() {

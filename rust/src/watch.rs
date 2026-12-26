@@ -45,7 +45,6 @@ fn run(mut pinned: Vec<String>, asked: Receiver<Ask>, tell: impl Fn(Facts) -> bo
     if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() {
         return;
     }
-    let usage_file = settings::folder().join("claude-usage.json");
     let mut apps = Apps::default();
     if let Ok(menu) = StartMenu::load() {
         apps.set_start_menu(menu);
@@ -58,6 +57,7 @@ fn run(mut pinned: Vec<String>, asked: Receiver<Ask>, tell: impl Fn(Facts) -> bo
             active = front;
         }
         media = media.or_else(|| status::Media::new().ok());
+        let usage_file = settings::usage_file();
         let usage = usage::read(&usage_file);
         let facts = Facts {
             apps: apps.list(&pinned, active),

@@ -42,7 +42,7 @@ fn last_input() -> u32 {
 }
 
 #[derive(Clone, Copy, Default, Debug)]
-struct Usage { cpu: f64, private_ws: f64, ws: f64, private: f64 }
+struct Usage { cycles: f64, cpu: f64, private_ws: f64, ws: f64, private: f64 }
 
 /// What Windows itself keeps for each program: processor seconds and megabytes.
 fn usage(wanted: impl Fn(u32, &str) -> bool) -> Usage {
@@ -60,6 +60,7 @@ fn usage(wanted: impl Fn(u32, &str) -> bool) -> Usage {
             let name = if length == 0 { String::new() } else { String::from_utf16_lossy(std::slice::from_raw_parts(read(64) as *const u16, length)) };
             if wanted(read(80) as u32, &name) {
                 let mb = 1048576.0;
+                sum.cycles += read(24) as f64;
                 sum.cpu += (read(40) + read(48)) as f64 / 1e7;
                 sum.private_ws += read(8) as f64 / mb;
                 sum.ws += read(144) as f64 / mb;
@@ -319,6 +320,89 @@ unsafe fn look(args: &[String], screen: RECT, backdrop: HWND, started: u32) {
     if stopped { println!("stopped: someone used the mouse or keyboard"); std::process::exit(4); }
 }
 
+/// Measures what each part of the dock costs, for several versions in turn, and the C# dock with snow if its test copy is given.
+/// It counts processor cycles: the usual processor time comes in steps of 16 ms, which says little about such short work.
+/// Windows' own work on an empty screen is taken off its compositor's share.
+/// Usage: measure cost <folder> <where to end at the right> <rounds> <program>... [csharp:program]
+unsafe fn cost(args: &[String], mut screen: RECT, started: u32) {
+    use dockcraft::widget_state::{Kind, Shown, State};
+    screen.right = args[1].parse().expect("a number of pixels");
+    let rounds: usize = args[2].parse().expect("a number of rounds");
+    if let Ok(size) = std::env::var("COST_SIZE") {
+        // Only this much of the screen, such as 700x300, from the bottom.
+        let (width, height) = size.split_once('x').expect("a size such as 700x300");
+        screen.left = screen.right - width.parse::<i32>().unwrap();
+        screen.top = screen.bottom - height.parse::<i32>().unwrap();
+    }
+    let area = format!("{},{},{},{}", screen.left, screen.top, screen.right, screen.bottom);
+    let folder = std::path::Path::new(&args[0]).join("cost");
+    let plain = r#"{"ShowStatusBar":false,"Look":{"NoScenery":true}}"#;
+    let mut cases = vec![("empty".to_string(), None, String::new(), 0)];
+    for program in &args[3..] {
+        if let Some(program) = program.strip_prefix("csharp:") {
+            cases.push(("C# snow".into(), None, program.into(), 0));
+            continue;
+        }
+        let name = std::path::Path::new(program).file_stem().unwrap().to_string_lossy();
+        for (what, settings, count) in [("still", plain, 0), ("snow", r#"{"ShowStatusBar":false}"#, 0), ("snow, bar", "{}", 0), ("3 widgets", "{}", 3), ("11 widgets", "{}", 11)] {
+            cases.push((format!("{name}: {what}"), Some(settings), program.clone(), count));
+        }
+    }
+    let wait = |seconds: f64| {
+        let end = now() + seconds;
+        while now() < end && last_input() == started { thread::sleep(Duration::from_millis(20)); }
+        last_input() == started
+    };
+    let clock = |from: (f64, u64)| (std::arch::x86_64::_rdtsc() - from.1) as f64 / (now() - from.0);
+    let start = (now(), std::arch::x86_64::_rdtsc());
+    let mut seen: Vec<Vec<[f64; 3]>> = vec![vec![]; cases.len()];
+    'all: for round in 0..rounds {
+        for i in 0..cases.len() {
+            let i = if round % 2 == 0 { i } else { cases.len() - 1 - i };
+            let (_, settings, program, count) = &cases[i];
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut dock = (!program.is_empty()).then(|| match settings {
+                Some(settings) => {
+                    std::fs::write(folder.join("settings.json"), settings).unwrap();
+                    let shown = Kind::ALL.into_iter().take(*count).map(|kind| Shown { kind, spot: None }).collect();
+                    State { shown, note: "Water the plants.".into(), ..State::load(&folder.join("none.json")) }.save(&folder.join("widgets.json")).unwrap();
+                    Command::new(program).args(["--area", &area, "--edge", "0", "--scene", "0", "--settings"]).arg(folder.join("settings.json")).spawn()
+                }
+                None => Command::new(program).env("DOCK_TEST_AREA", &area).env("DOCK_TEST_FOLDER", &folder).spawn(),
+            }.expect("the dock did not start"));
+            let id = dock.as_ref().map(|dock| dock.id());
+            let mut going = wait(5.0);
+            if going {
+                let measure = || (usage(|process, _| Some(process) == id), usage(|_, name| name.eq_ignore_ascii_case("dwm.exe")).cycles, now());
+                let before = measure();
+                going = wait(8.0);
+                let after = measure();
+                let percent = |from: f64, to: f64| (to - from) / (after.2 - before.2) / clock(start) * 100.0;
+                if going { seen[i].push([after.0.private_ws, percent(before.0.cycles, after.0.cycles), percent(before.1, after.1)]); }
+            }
+            if let Some(dock) = &mut dock {
+                let _ = dock.kill();
+                let _ = dock.wait();
+            }
+            if !going {
+                println!("stopped: someone used the mouse or keyboard");
+                break 'all;
+            }
+        }
+    }
+    let middle = |i: usize, what: usize| {
+        let mut all: Vec<f64> = seen[i].iter().map(|one| one[what]).collect();
+        all.sort_by(f64::total_cmp);
+        if all.is_empty() { f64::NAN } else { (all[(all.len() - 1) / 2] + all[all.len() / 2]) / 2.0 }
+    };
+    for (i, (name, ..)) in cases.iter().enumerate() {
+        let compositor = middle(i, 2) - if i == 0 { 0.0 } else { middle(0, 2) };
+        let each: Vec<String> = seen[i].iter().map(|one| format!("{:.2}+{:.2}", one[1], one[2])).collect();
+        println!("{name:20} {:5.1} MB  dock {:5.2} %  compositor {compositor:5.2} %   each: {}", middle(i, 0), middle(i, 1), each.join("  "));
+    }
+}
+
 /// Measures a dock without widgets, with the first three and with all, and takes a picture of all in each scene.
 /// Usage: measure widgets <folder> <program> [where to end at the right, if something else is open there]
 unsafe fn widgets(args: &[String], mut screen: RECT, backdrop: HWND, started: u32) {
@@ -545,6 +629,10 @@ unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
 
     if args[0] == "look" {
         look(&args[1..], screen, backdrop, started);
+        return;
+    }
+    if args[0] == "cost" {
+        cost(&args[1..], screen, started);
         return;
     }
     if args[0] == "widgets" {

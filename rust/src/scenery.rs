@@ -1,5 +1,6 @@
 //! The pixel art around the dock or the Start panel: it grows, and snow, fireflies or petals move through it.
-use crate::graphics::{paint, Graphics, Place};
+use crate::beat;
+use crate::graphics::{color, Graphics, PixelArt};
 use crate::input::animates;
 use crate::scene::{DockEdge, Scene, SceneKind};
 use std::time::{Duration, Instant};
@@ -7,16 +8,19 @@ use windows::core::Result;
 use windows::Foundation::Numerics::{Vector2, Vector3};
 use windows::UI::Composition::*;
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 const GROW_TIME: f64 = 1.8;
 const GROW_STEP: u32 = 33;
 const PARTICLE_STEP: u32 = 80;
 
+/// A pixel of the snow, or of a firefly or petal. Windows only has to move it, which costs far less than a new picture.
+struct Dot { visual: SpriteVisual, shown: Option<(i32, i32, u32)> }
+
 pub struct Scenery {
     graphics: Graphics,
     pub visual: SpriteVisual,
-    picture: Option<CompositionDrawingSurface>,
+    dots: Vec<Dot>,
+    picture: Option<PixelArt>,
     scene: Option<Scene>,
     cell: i32,
     growth: f64, // From 0 for nothing to 1 for all of it.
@@ -35,7 +39,7 @@ impl Scenery {
     pub fn new(graphics: &Graphics, window: HWND, timer: usize) -> Result<Self> {
         let now = Instant::now();
         Ok(Scenery {
-            graphics: graphics.clone(), visual: graphics.compositor.CreateSpriteVisual()?, picture: None, scene: None, is_off: false, bounds: RECT::default(), cell: 1,
+            graphics: graphics.clone(), visual: graphics.compositor.CreateSpriteVisual()?, dots: vec![], picture: None, scene: None, is_off: false, bounds: RECT::default(), cell: 1,
             growth: 0.0, is_calm: false, is_moving: false, last_step: now, last_particle_step: now, window, timer,
         })
     }
@@ -50,6 +54,7 @@ impl Scenery {
             self.bounds = place;
             return self.clear();
         }
+        self.place_dots(&[])?; // They may get another size.
         self.cell = (3.0 * scale).round() as i32;
         let art = |pixels: i32| (pixels as f32 / self.cell as f32).round() as i32;
         let scene = Scene::new(kind, edge, art(place.right - place.left), art(place.bottom - place.top));
@@ -58,8 +63,8 @@ impl Scenery {
         self.bounds = RECT { left, top, right: left + width, bottom: top + height };
         self.visual.SetOffset(Vector3 { X: left as f32, Y: top as f32, Z: 0.0 })?;
         self.visual.SetSize(Vector2 { X: width as f32, Y: height as f32 })?;
-        let picture = self.graphics.surface(scene.width() as f32, scene.height() as f32)?;
-        let brush = self.graphics.compositor.CreateSurfaceBrushWithSurface(&picture)?;
+        let picture = PixelArt::new(&self.graphics, scene.width(), scene.height())?;
+        let brush = self.graphics.compositor.CreateSurfaceBrushWithSurface(&picture.surface)?;
         brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
         brush.SetStretch(CompositionStretch::Fill)?;
         self.visual.SetBrush(&brush)?;
@@ -73,10 +78,37 @@ impl Scenery {
     }
 
     fn draw(&mut self, move_particles: bool) -> Result<()> {
-        let (Some(scene), Some(picture)) = (&mut self.scene, &self.picture) else { return Ok(()) };
-        let (width, height) = (scene.width(), scene.height());
-        let pixels = scene.draw(self.growth, !self.is_calm, move_particles);
-        paint(picture, |pen| pen.picture(pixels, width, height, Place { x: 0.0, y: 0.0, width: width as f32, height: height as f32 }, true))
+        let (Some(scene), Some(picture)) = (&mut self.scene, &mut self.picture) else { return Ok(()) };
+        picture.show(scene.still(self.growth))?;
+        let dots = scene.particles(!self.is_calm, move_particles);
+        self.place_dots(&dots)
+    }
+
+    fn place_dots(&mut self, wanted: &[(i32, i32, u32)]) -> Result<()> {
+        while self.dots.len() < wanted.len() {
+            let visual = self.graphics.compositor.CreateSpriteVisual()?;
+            visual.SetIsVisible(false)?;
+            self.visual.Children()?.InsertAtTop(&visual)?;
+            self.dots.push(Dot { visual, shown: None });
+        }
+        let cell = self.cell as f32;
+        for (i, dot) in self.dots.iter_mut().enumerate() {
+            let (wanted, shown) = (wanted.get(i).copied(), dot.shown);
+            if wanted == shown {
+                continue;
+            }
+            dot.shown = wanted;
+            let Some((x, y, argb)) = wanted else { dot.visual.SetIsVisible(false)?; continue };
+            dot.visual.SetOffset(Vector3 { X: x as f32 * cell, Y: y as f32 * cell, Z: 0.0 })?;
+            if shown.is_none_or(|shown| shown.2 != argb) {
+                dot.visual.SetSize(Vector2 { X: cell, Y: cell })?;
+                dot.visual.SetBrush(&self.graphics.compositor.CreateColorBrushWithColor(color(argb))?)?;
+            }
+            if shown.is_none() {
+                dot.visual.SetIsVisible(true)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn grow_from(&mut self, growth: f64) -> Result<()> {
@@ -107,14 +139,11 @@ impl Scenery {
     }
 
     fn update_timer(&mut self) {
-        unsafe {
-            if self.is_moving && !self.is_off && (self.growth < 1.0 || !self.is_calm) && animates() {
-                self.last_step = Instant::now();
-                SetTimer(self.window, self.timer, if self.growth < 1.0 { GROW_STEP } else { PARTICLE_STEP }, None);
-            } else {
-                let _ = KillTimer(self.window, self.timer);
-            }
+        let moves = self.is_moving && !self.is_off && (self.growth < 1.0 || !self.is_calm) && animates();
+        if moves {
+            self.last_step = Instant::now();
         }
+        beat::set(self.window, self.timer, if !moves { 0 } else if self.growth < 1.0 { GROW_STEP } else { PARTICLE_STEP });
     }
 
     pub fn step(&mut self) -> Result<()> {
@@ -123,7 +152,7 @@ impl Scenery {
         let was_growing = self.growth < 1.0;
         self.growth = (self.growth + (now - self.last_step).as_secs_f64() / GROW_TIME).clamp(FIRST_SEEN, 1.0);
         self.last_step = now;
-        let moves = now - self.last_particle_step >= Duration::from_millis(PARTICLE_STEP as u64 * 9 / 10);
+        let moves = !was_growing || now - self.last_particle_step >= Duration::from_millis(PARTICLE_STEP as u64 * 9 / 10);
         if moves {
             self.last_particle_step = now;
         }
@@ -137,6 +166,7 @@ impl Scenery {
     /// Frees the pictures until it surrounds something again.
     pub fn clear(&mut self) -> Result<()> {
         (self.picture, self.scene) = (None, None);
+        self.place_dots(&[])?;
         self.visual.SetBrush(None)
     }
 }

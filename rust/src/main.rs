@@ -52,6 +52,9 @@ fn main() -> Result<()> {
     } else {
         None
     };
+    if test_area.is_none() && !has("--settings") {
+        settings::take_over();
+    }
     let is_new = !settings_file.exists();
     let mut settings = if is_new { Settings::for_new_person(settings_file.with_file_name("claude-usage.json").exists()) } else { Settings::load(&settings_file) };
     settings.edge = choice("--edge").unwrap_or(settings.edge);

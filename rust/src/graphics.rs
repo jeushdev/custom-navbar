@@ -8,7 +8,7 @@ use windows::Foundation::Numerics::{Matrix3x2, Vector2, Vector3};
 use windows::Foundation::Size;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::System::DispatcherQueueController;
-use windows::Win32::Foundation::{BOOL, POINT};
+use windows::Win32::Foundation::{BOOL, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
@@ -219,6 +219,12 @@ impl Place {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 
+    /// The smallest place around both.
+    pub fn with(self, other: Place) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        Place { x, y, width: (self.x + self.width).max(other.x + other.width) - x, height: (self.y + self.height).max(other.y + other.height) - y }
+    }
+
     pub fn scaled(self, by: f32) -> Self {
         Place { x: self.x * by, y: self.y * by, width: self.width * by, height: self.height * by }
     }
@@ -229,18 +235,71 @@ pub struct Pen(ID2D1DeviceContext);
 
 /// Clears the surface and draws on it.
 pub fn paint(surface: &CompositionDrawingSurface, draw: impl FnOnce(&Pen) -> Result<()>) -> Result<()> {
+    paint_part(surface, None, draw)
+}
+
+/// Clears and draws only this part of the surface, or all of it. Windows then only shows that part again.
+pub fn paint_part(surface: &CompositionDrawingSurface, part: Option<RECT>, draw: impl FnOnce(&Pen) -> Result<()>) -> Result<()> {
     unsafe {
         let surface: ICompositionDrawingSurfaceInterop = surface.cast()?;
         let mut at = POINT::default();
-        let context: ID2D1DeviceContext = surface.BeginDraw(None, &mut at)?; // It may be a part of a larger picture.
+        let context: ID2D1DeviceContext = surface.BeginDraw(part.as_ref().map(|part| part as *const _), &mut at)?; // It may be a part of a larger picture.
+        let (left, top) = part.map_or((0, 0), |part| (part.left, part.top));
         context.SetDpi(96.0, 96.0);
-        context.SetTransform(&Matrix3x2::translation(at.x as f32, at.y as f32));
+        context.SetTransform(&Matrix3x2::translation((at.x - left) as f32, (at.y - top) as f32));
         context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        if let Some(part) = part {
+            // Nothing around this part may change.
+            let place = Place { x: part.left as f32, y: part.top as f32, width: (part.right - part.left) as f32, height: (part.bottom - part.top) as f32 };
+            context.PushAxisAlignedClip(&rect(place), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
         context.Clear(Some(&D2D1_COLOR_F::default()));
-        let drawn = draw(&Pen(context));
+        let pen = Pen(context);
+        let drawn = draw(&pen);
+        if part.is_some() {
+            pen.0.PopAxisAlignedClip();
+        }
         surface.EndDraw()?;
         drawn
     }
+}
+
+/// Pixel art on the screen. Only the part that differs from the last time is sent there, at once: each time costs about as
+/// much as a few thousand pixels.
+pub struct PixelArt { pub surface: CompositionDrawingSurface, shown: Vec<u32>, width: i32 }
+
+impl PixelArt {
+    /// Starts out empty.
+    pub fn new(graphics: &Graphics, width: i32, height: i32) -> Result<Self> {
+        let surface = graphics.surface(width as f32, height as f32)?;
+        paint(&surface, |_| Ok(()))?;
+        Ok(PixelArt { surface, shown: vec![0; (width * height) as usize], width })
+    }
+
+    /// Shows these pixels, with colors already multiplied by their opacity.
+    pub fn show(&mut self, pixels: &[u32]) -> Result<()> {
+        assert_eq!(pixels.len(), self.shown.len());
+        let Some(part) = changed_part(&self.shown, pixels, self.width) else { return Ok(()) };
+        let (width, height) = (part.right - part.left, part.bottom - part.top);
+        let rows = (part.top..part.bottom).flat_map(|y| &pixels[(y * self.width + part.left) as usize..(y * self.width + part.right) as usize]);
+        let place = Place { x: part.left as f32, y: part.top as f32, width: width as f32, height: height as f32 };
+        paint_part(&self.surface, Some(part), |pen| pen.picture(&rows.copied().collect::<Vec<_>>(), width, height, place, true))?;
+        self.shown.copy_from_slice(pixels);
+        Ok(())
+    }
+}
+
+/// The smallest box around all pixels that differ.
+fn changed_part(old: &[u32], new: &[u32], width: i32) -> Option<RECT> {
+    let mut part: Option<RECT> = None;
+    for (y, (old, new)) in (0..).zip(old.chunks(width as usize).zip(new.chunks(width as usize))) {
+        let differs = |(a, b): (&u32, &u32)| a != b;
+        let Some(left) = old.iter().zip(new).position(differs) else { continue };
+        let right = old.iter().zip(new).rposition(differs).unwrap_or(left) as i32 + 1;
+        let left = left as i32;
+        part = Some(part.map_or(RECT { left, top: y, right, bottom: y + 1 }, |part| RECT { left: part.left.min(left), right: part.right.max(right), bottom: y + 1, ..part }));
+    }
+    part
 }
 
 impl Pen {
@@ -355,4 +414,18 @@ impl Pen {
 
 fn rect(place: Place) -> D2D_RECT_F {
     D2D_RECT_F { left: place.x, top: place.y, right: place.x + place.width, bottom: place.y + place.height }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_what_changed() {
+        let old = vec![0; 40]; // Ten wide.
+        let mut new = old.clone();
+        for at in [12, 25, 37] { new[at] = 1; }
+        assert_eq!(changed_part(&old, &new, 10), Some(RECT { left: 2, top: 1, right: 8, bottom: 4 }));
+        assert_eq!(changed_part(&old, &old, 10), None);
+    }
 }

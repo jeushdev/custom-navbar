@@ -1,5 +1,6 @@
 //! How the dock runs the status bar and its panel: when they show, and what a click on them does.
 use super::*;
+use crate::beat;
 use crate::quick_settings::{self, QuickSettings, Radios};
 use crate::settings::BarSpot;
 use crate::status_bar::{self, Reading, StatusBar};
@@ -100,9 +101,7 @@ impl Dock {
         let bar_moves = self.status.bar.as_ref().is_some_and(|bar| bar.card.is_shown && !bar.is_calm);
         let moves = (bar_moves || self.status.panel_is_open()) && animates();
         if moves != std::mem::replace(&mut self.status.is_moving, moves) {
-            unsafe {
-                if moves { SetTimer(self.input, STATUS_TIMER, STEP, None); } else { let _ = KillTimer(self.input, STATUS_TIMER); }
-            }
+            beat::set(self.input, STATUS_TIMER, if moves { STEP } else { 0 });
         }
     }
 

@@ -234,6 +234,16 @@ impl Scene {
 
     /// Draws a frame: the scenery as far as it has grown, and maybe the particles, a step further if they move.
     pub fn draw(&mut self, growth: f64, with_particles: bool, move_particles: bool) -> &[u32] {
+        self.still(growth);
+        self.frame.pixels.copy_from_slice(&self.still.pixels);
+        for (x, y, argb) in self.particles(with_particles, move_particles) {
+            self.frame.pixels[(y * self.still.width + x) as usize] = argb;
+        }
+        &self.frame.pixels
+    }
+
+    /// The scenery without particles, as far as it has grown.
+    pub fn still(&mut self, growth: f64) -> &[u32] {
         let growth = Growth(growth);
         if self.grown != Some(growth) {
             self.grown = Some(growth);
@@ -245,15 +255,21 @@ impl Scene {
                 DockEdge::Right => self.draw_upright(growth, -1),
             }
         }
-        self.tick += move_particles as i32;
-        self.frame.pixels.copy_from_slice(&self.still.pixels);
-        if with_particles {
-            (0..PARTICLES).for_each(|i| self.draw_particle(i, move_particles));
-        }
-        &self.frame.pixels
+        &self.still.pixels
     }
 
-    fn draw_particle(&mut self, i: usize, moves: bool) {
+    /// Where the pixels of the snow, fireflies or petals are, and their color. Nothing if they are not shown.
+    pub fn particles(&mut self, shown: bool, move_them: bool) -> Vec<(i32, i32, u32)> {
+        self.tick += move_them as i32;
+        let mut dots = vec![];
+        if shown {
+            (0..PARTICLES).for_each(|i| self.add_particle(i, move_them, &mut dots));
+        }
+        dots.retain(|(x, y, _)| (0..self.width()).contains(x) && (0..self.height()).contains(y));
+        dots
+    }
+
+    fn add_particle(&mut self, i: usize, moves: bool, dots: &mut Vec<(i32, i32, u32)>) {
         let (width, height, n, tick) = (self.width(), self.height(), i as i32, self.tick as f64);
         let wave = |speed: f64| tick / speed + i as f64;
         let x = (n * 37 % 100) as f64 / 100.0 * width as f64;
@@ -264,7 +280,7 @@ impl Scene {
             let home = if self.dock_y == ROOM_ABOVE { 20 + n * 11 % 34 } else { 6 + n * 53 % (height - 12) };
             let (x, y) = ((x + 4.0 * wave(25.0).sin()) as i32, (home as f64 + 3.0 * wave(20.0).cos()) as i32);
             if !self.is_dock(x, y) {
-                self.frame.dot(x, y, b'y');
+                dots.push((x, y, color(b'y')));
             }
             return;
         }
@@ -281,9 +297,9 @@ impl Scene {
         if self.is_dock(x, y) {
             return; // Behind it.
         }
-        self.frame.dot(x, y, if blossom { b'p' } else { b'w' });
+        dots.push((x, y, color(if blossom { b'p' } else { b'w' })));
         if blossom && i % 2 == 1 {
-            self.frame.dot(x + 1, y, b'p');
+            dots.push((x + 1, y, color(b'p')));
         }
     }
 

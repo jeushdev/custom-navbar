@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod beat;
 pub mod canvas;
 pub mod card;
 pub mod claude_code;

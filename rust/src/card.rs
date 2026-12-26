@@ -1,7 +1,7 @@
 //! A piece of glass of its own, with the scene growing along its top edge or hanging from its bottom edge. Like the dock,
 //! it has a window that shows it and that clicks go through, and an empty one that takes the mouse.
 use crate::canvas::Canvas;
-use crate::graphics::{paint, Graphics, Pen, Place, Style};
+use crate::graphics::{paint, paint_part, Graphics, Pen, Place, Style};
 use crate::scene::SceneKind;
 use crate::status_art::{hanging_edge, standing_edge, OVERHANG, ROOM_ABOVE, ROOM_BELOW};
 use crate::view::milliseconds;
@@ -133,6 +133,12 @@ impl Card {
     /// Draws what is on the glass, in pixels from its top left corner.
     pub fn draw(&self, draw: impl FnOnce(&Pen) -> Result<()>) -> Result<()> {
         self.surface.as_ref().map_or(Ok(()), |surface| paint(surface, draw))
+    }
+
+    /// Draws only this place again. All that is there has to be drawn, but nothing outside of it changes.
+    pub fn draw_part(&self, place: Place, draw: impl FnOnce(&Pen) -> Result<()>) -> Result<()> {
+        let part = RECT { left: place.x as i32, top: place.y as i32, right: (place.x + place.width).ceil() as i32, bottom: (place.y + place.height).ceil() as i32 };
+        self.surface.as_ref().map_or(Ok(()), |surface| paint_part(surface, Some(part), draw))
     }
 
     pub fn show(&mut self) -> Result<()> {

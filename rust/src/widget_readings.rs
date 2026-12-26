@@ -99,7 +99,6 @@ impl Readings {
 
 fn run(asked: Receiver<Ask>, report: impl Fn(News) -> bool) {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let usage_file = settings::folder().join("claude-usage.json");
     let mut wants = Wants::default();
     let mut media: Option<Media> = None;
     let mut before = processor_times();
@@ -116,7 +115,7 @@ fn run(asked: Receiver<Ask>, report: impl Fn(News) -> bool) {
             let busy = if all == 0 { 0.0 } else { 1.0 - idle as f64 / all as f64 };
             if !report(News::Load(busy.clamp(0.0, 1.0), memory())) { return; }
         }
-        if wants.usage && !report(News::Usage(usage::read(&usage_file).map(|usage| (usage.used_percent, usage.resets_at)))) {
+        if wants.usage && !report(News::Usage(usage::read(&settings::usage_file()).map(|usage| (usage.used_percent, usage.resets_at)))) {
             return;
         }
         // Without anything to read it sleeps until something is asked.

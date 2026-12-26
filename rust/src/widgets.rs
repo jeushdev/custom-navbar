@@ -1,9 +1,10 @@
 //! The widgets on the desktop. One window that clicks go through shows all of them behind the apps, and each has an empty
 //! window of its own that takes the mouse and the keyboard.
+use crate::beat;
 use crate::canvas::Canvas;
 use crate::dates;
 use crate::dock::start_over;
-use crate::graphics::{paint, Font, Graphics, Pen, Place, Style, LIGHT};
+use crate::graphics::{paint, Font, Graphics, Pen, PixelArt, Place, Style, LIGHT};
 use crate::input::{self, animates};
 use crate::menu::{self, Entry};
 use crate::scene::{DockEdge, SceneKind};
@@ -38,7 +39,7 @@ const NEWS: u32 = WM_APP + 1;
 const LOOK_TIMER: usize = 1;
 const TICK_TIMER: usize = 2;
 const LOOK_STEP: u32 = 500;
-const TICK: u32 = 110;
+const TICK: u32 = 120; // Falls together with the snow and the status bar at every second or fourth step of theirs.
 const GROW_STEP: u32 = 33;
 const GROW_TIME: f64 = 1.8;
 /// How far the mouse goes before it drags, in units.
@@ -61,30 +62,81 @@ thread_local! {
     static ORDERING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Pixel art that is only sent to the screen when it has changed.
-struct Picture { surface: CompositionDrawingSurface, canvas: Canvas }
+/// One long picture with the art of all widgets below each other. What moves together is then sent to the screen at once.
+struct Sheet { art: PixelArt, pixels: Vec<u32>, has_changed: bool }
 
-impl Picture {
-    fn new(graphics: &Graphics, parent: &ContainerVisual, (left, top): (f32, f32), (width, height): (i32, i32), cell: i32) -> Result<Self> {
-        let surface = graphics.surface(width as f32, height as f32)?;
-        let brush = graphics.compositor.CreateSurfaceBrushWithSurface(&surface)?;
-        brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
-        brush.SetStretch(CompositionStretch::Fill)?;
-        let place = Place { x: left.round(), y: top.round(), width: (width * cell) as f32, height: (height * cell) as f32 };
-        paint(&surface, |_| Ok(()))?;
-        graphics.sprite(parent, &brush.cast()?, place)?;
-        Ok(Picture { surface, canvas: Canvas::new(width, height) })
+/// Room for all widgets at their highest, about three times.
+const SHEET_HEIGHT: i32 = 2048;
+
+impl Sheet {
+    fn new(graphics: &Graphics) -> Result<Self> {
+        Ok(Sheet { art: PixelArt::new(graphics, WIDE, SHEET_HEIGHT)?, pixels: vec![0; (WIDE * SHEET_HEIGHT) as usize], has_changed: false })
     }
 
-    fn draw(&mut self, draw: impl FnOnce(&mut Canvas)) -> Result<()> {
+    fn put(&mut self, top: i32, canvas: &Canvas) {
+        let from = (top * WIDE) as usize;
+        self.pixels[from..from + canvas.pixels.len()].copy_from_slice(&canvas.premultiplied());
+        self.has_changed = true;
+    }
+
+    fn send(&mut self) -> Result<()> {
+        if std::mem::take(&mut self.has_changed) { self.art.show(&self.pixels) } else { Ok(()) }
+    }
+}
+
+/// The first row of the sheet with this much room below it, between the taken ones (from, height).
+fn free_rows(mut taken: Vec<(i32, i32)>, height: i32) -> i32 {
+    taken.sort();
+    taken.into_iter().fold(0, |top, (from, rows)| if from >= top + height { top.min(from) } else { top.max(from + rows) })
+}
+
+/// The art of a widget, in its place on the sheet.
+struct Picture { top: i32, canvas: Canvas }
+
+impl Picture {
+    fn new(graphics: &Graphics, sheet: &mut Sheet, top: i32, parent: &ContainerVisual, (left, y): (f32, f32), height: i32, cell: i32) -> Result<Self> {
+        let brush = graphics.compositor.CreateSurfaceBrushWithSurface(&sheet.art.surface)?;
+        brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
+        brush.SetStretch(CompositionStretch::None)?;
+        brush.SetHorizontalAlignmentRatio(0.0)?;
+        brush.SetVerticalAlignmentRatio(0.0)?;
+        brush.SetScale(Vector2 { X: cell as f32, Y: cell as f32 })?;
+        brush.SetOffset(Vector2 { X: 0.0, Y: -(top * cell) as f32 })?;
+        let place = Place { x: left.round(), y: y.round(), width: (WIDE * cell) as f32, height: (height * cell) as f32 };
+        graphics.sprite(parent, &brush.cast()?, place)?;
+        let canvas = Canvas::new(WIDE, height);
+        sheet.put(top, &canvas); // Another widget may have been there.
+        Ok(Picture { top, canvas })
+    }
+
+    fn draw(&mut self, sheet: &mut Sheet, draw: impl FnOnce(&mut Canvas)) {
         let mut canvas = Canvas::new(self.canvas.width, self.canvas.height);
         draw(&mut canvas);
         if canvas != self.canvas {
-            let place = Place { x: 0.0, y: 0.0, width: canvas.width as f32, height: canvas.height as f32 };
-            paint(&self.surface, |pen| pen.picture(&canvas.premultiplied(), canvas.width, canvas.height, place, true))?;
+            sheet.put(self.top, &canvas);
             self.canvas = canvas;
         }
-        Ok(())
+    }
+}
+
+/// The scenery on the top edge of a widget. It has its own picture, since it hardly ever changes.
+struct Edge { art: PixelArt }
+
+impl Edge {
+    fn new(graphics: &Graphics, parent: &ContainerVisual, (left, top): (f32, f32), (width, height): (i32, i32), cell: i32) -> Result<Self> {
+        let art = PixelArt::new(graphics, width, height)?;
+        let brush = graphics.compositor.CreateSurfaceBrushWithSurface(&art.surface)?;
+        brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
+        brush.SetStretch(CompositionStretch::Fill)?;
+        let place = Place { x: left.round(), y: top.round(), width: (width * cell) as f32, height: (height * cell) as f32 };
+        graphics.sprite(parent, &brush.cast()?, place)?;
+        Ok(Edge { art })
+    }
+
+    fn draw(&mut self, draw: impl FnOnce(&mut Canvas)) -> Result<()> {
+        let mut canvas = Canvas::new(EDGE_SIZE.0, EDGE_SIZE.1);
+        draw(&mut canvas);
+        self.art.show(&canvas.premultiplied())
     }
 }
 
@@ -102,7 +154,7 @@ struct Widget {
     texts: SpriteVisual,
     surface: Option<CompositionDrawingSurface>,
     drawn: Option<Drawn>,
-    scenery: Picture,
+    scenery: Edge,
     scenery_of: Option<(Option<SceneKind>, Option<usize>, i32)>,
     size: (i32, i32),
     at: (i32, i32), // In the area.
@@ -117,6 +169,7 @@ struct Typing { kind: Kind, field: Field, text: TextBox, high: Option<u16> }
 
 pub struct Widgets {
     graphics: Graphics,
+    sheet: Sheet,
     picture: HWND,
     root: ContainerVisual,
     area: Area,
@@ -165,7 +218,7 @@ pub fn open(graphics: &Graphics, area: Area, scale: f32, (scene, has_scenery): (
         let now = Instant::now();
         let (today, hour) = dates::now();
         let mut widgets = Widgets {
-            graphics: graphics.clone(), picture, root, area, cell, unit, scene, has_scenery, style: graphics.style(), state: State::load(&file), is_saved: true,
+            graphics: graphics.clone(), sheet: Sheet::new(graphics)?, picture, root, area, cell, unit, scene, has_scenery, style: graphics.style(), state: State::load(&file), is_saved: true,
             live: Live { today, hour, now: usage::now(), ..Live::default() },
             readings: Readings::start(Window(picture.0 as isize), NEWS, is_test),
             test: is_test.then(|| Test::new(file.with_extension("log"))),
@@ -226,7 +279,7 @@ pub fn set_area(area: Area, scale: f32) -> Result<()> {
 pub fn choices() -> Vec<(Kind, bool)> {
     with(|widgets| {
         // Plan usage is only for those who use Claude Code.
-        let has_usage = widgets.test.is_some() || crate::settings::folder().join("claude-usage.json").exists();
+        let has_usage = widgets.test.is_some() || crate::settings::usage_file().exists();
         Kind::ALL.into_iter().map(|kind| (kind, widgets.state.is_shown(kind))).filter(|(kind, shown)| *kind != Kind::Usage || has_usage || *shown).collect()
     }).unwrap_or_else(|| Kind::ALL.into_iter().map(|kind| (kind, false)).collect())
 }
@@ -331,7 +384,7 @@ impl Widgets {
             visual.Children()?.InsertAtTop(&part)?;
         }
         let above = -(crate::widget_art::EDGE_ABOVE * self.cell) as f32;
-        let scenery = Picture::new(&self.graphics, &visual, (0.0, above), EDGE_SIZE, self.cell)?;
+        let scenery = Edge::new(&self.graphics, &visual, (0.0, above), EDGE_SIZE, self.cell)?;
         self.root.Children()?.InsertAtTop(&visual)?;
         Ok(Widget {
             kind, window, visual, glass: None, pictures, art: vec![], texts, surface: None, drawn: None, scenery, scenery_of: None, size: (0, 0), at: (0, 0),
@@ -421,6 +474,7 @@ impl Widgets {
         for i in 0..self.widgets.len() {
             self.show(i, all_art)?;
         }
+        self.sheet.send()?;
         self.update_timer();
         Ok(())
     }
@@ -452,14 +506,18 @@ impl Widgets {
             typing: typing.map(|typing| (typing.field, typing.text.text(), typing.text.anchor, typing.text.caret)),
             pieces: card.pieces,
         };
-        let widget = &mut self.widgets[i];
+        let mut taken: Vec<_> = self.widgets.iter().enumerate().filter(|(other, _)| *other != i)
+            .flat_map(|(_, widget)| &widget.art).map(|(_, _, _, picture)| (picture.top, picture.canvas.height)).collect();
+        let (widget, sheet) = (&mut self.widgets[i], &mut self.sheet);
 
         let fits = widget.art.len() == card.art.len() && widget.art.iter().zip(&card.art).all(|(old, new)| (old.0, old.1, old.2.height()) == (new.0, new.1, new.2.height()));
         if !fits {
             widget.pictures.Children()?.RemoveAll()?;
             widget.art.clear();
             for (x, y, art) in card.art {
-                let picture = Picture::new(&graphics, &widget.pictures, (x * unit, y * unit), (WIDE, art.height()), cell)?;
+                let top = free_rows(taken.clone(), art.height());
+                taken.push((top, art.height()));
+                let picture = Picture::new(&graphics, sheet, top, &widget.pictures, (x * unit, y * unit), art.height(), cell)?;
                 widget.art.push((x, y, art, picture));
             }
         } else {
@@ -467,7 +525,7 @@ impl Widgets {
         }
         if all_art || !fits || !widget.covered {
             for (_, _, art, picture) in &mut widget.art {
-                picture.draw(|on| art.draw(on, &look))?;
+                picture.draw(sheet, |on| art.draw(on, &look));
             }
         }
         let tasks = (widget.kind == Kind::Tasks).then_some(tasks);
@@ -549,7 +607,7 @@ impl Widgets {
         if step != self.timer {
             if self.timer == 0 { self.last_step = Instant::now(); }
             self.timer = step;
-            unsafe { if step > 0 { SetTimer(self.picture, TICK_TIMER, step, None); } else { let _ = KillTimer(self.picture, TICK_TIMER); } }
+            beat::set(self.picture, TICK_TIMER, step);
         }
     }
 
@@ -558,7 +616,7 @@ impl Widgets {
         let growth = (now - self.last_step).as_secs_f64().min(0.1) / GROW_TIME;
         self.last_step = now;
         self.widgets.iter_mut().for_each(|widget| widget.growth = (widget.growth + growth).min(1.0));
-        if now - self.last_tick >= Duration::from_millis(TICK as u64 * 9 / 10) {
+        if self.timer == TICK || now - self.last_tick >= Duration::from_millis(TICK as u64 * 9 / 10) {
             self.last_tick = now;
             self.tick += 1;
             self.live.hop = (self.live.hop - 1).max(0);
