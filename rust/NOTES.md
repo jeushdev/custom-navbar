@@ -47,7 +47,8 @@ Easy to change later. Newest last.
   runs and shows as it did, and comes back when the switch or the dock goes away. If the settings can't be read, they stay
   as they are.
 - Removing the dock keeps the person's settings unless they ask to delete them. The program can't delete itself while it
-  runs, so it goes to the folder for temporary files.
+  runs, so it goes to the folder for temporary files. On a PC with the C# dock, deleting the settings deletes that one's too,
+  because both share them.
 - The finished installer file has not been run yet, not even in a test folder. `installer/tests/whole.rs` does that.
 
 # Signing the installer
