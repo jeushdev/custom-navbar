@@ -712,8 +712,9 @@ impl Dock {
 
     // Dragging.
 
-    fn press(&mut self, x: i32, y: i32) {
+    fn press(&mut self, x: i32, y: i32) -> Result<()> {
         let part = self.view.part_at(x as f32, y as f32);
+        self.view.hold(part)?;
         let on_button = part.is_some_and(|part| !matches!(part, Part::Music | Part::Usage));
         self.tip.hide();
         let _ = unsafe { KillTimer(self.input, TIP_TIMER) };
@@ -721,6 +722,7 @@ impl Dock {
         if self.test.is_none() {
             unsafe { SetCapture(self.input) }; // Else a fast mouse would leave the dock unnoticed.
         }
+        Ok(())
     }
 
     fn mouse_moved(&mut self, x: i32, y: i32) -> Result<()> {
@@ -791,6 +793,7 @@ impl Dock {
     /// Returns what was clicked, if it wasn't dragged.
     fn release(&mut self, x: i32, y: i32) -> Option<Part> {
         let press = self.pressed.take()?;
+        let _ = self.view.hold(None); // If it fails, so does the next drawing, which is noticed.
         if self.test.is_none() {
             let _ = unsafe { ReleaseCapture() };
         }
@@ -803,6 +806,7 @@ impl Dock {
 
     fn end_drag(&mut self) {
         self.pressed = None;
+        let _ = self.view.hold(None);
         if std::mem::take(&mut self.is_dragging) {
             self.motion.let_go();
             self.keep_moving();
@@ -1201,7 +1205,7 @@ impl Dock {
             WM_TIMER if w.0 == LOOK_TIMER => self.look_around(),
             WM_MOUSEMOVE => self.mouse_moved(x, y),
             WM_MOUSELEAVE => self.hover(None),
-            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => { self.press(x, y); Ok(()) }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => self.press(x, y),
             WM_LBUTTONUP => {
                 let part = self.release(x, y);
                 return Some(part.map_or((Ok(()), None), |part| self.click(part)));

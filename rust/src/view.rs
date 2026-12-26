@@ -327,6 +327,11 @@ impl View {
         Ok(())
     }
 
+    /// Makes a held down icon fainter, or none.
+    pub fn hold(&self, part: Option<Part>) -> Result<()> {
+        self.icons.iter().try_for_each(|(icon, sprite, _)| sprite.SetOpacity(if Some(*icon) == part { 0.7 } else { 1.0 }))
+    }
+
     /// Puts the dock's top left corner here in the window.
     pub fn place(&self, x: i32, y: i32) -> Result<()> {
         self.dock.SetOffset(Vector3 { X: x as f32, Y: y as f32, Z: 0.0 })

@@ -376,6 +376,57 @@ unsafe fn switchers(args: &[String], mut screen: RECT, backdrop: HWND, started: 
     }
 }
 
+/// Measures the finished dock doing everything, and at rest next to another program that is only watched.
+/// Usage: measure full <program> <name of the other program> [where to end at the right]
+unsafe fn full(args: &[String], mut screen: RECT, started: u32) {
+    screen.right = args.get(2).map_or(screen.right, |right| right.parse().expect("a number of pixels"));
+    let wait = |seconds: f64| {
+        let end = now() + seconds;
+        while now() < end && last_input() == started { thread::sleep(Duration::from_millis(5)); }
+    };
+    let launched = now();
+    let dock = Driver::start(&args[0], "full", [screen.left, screen.top + 1, screen.right, screen.bottom], 0, 0);
+    let id = dock.process.id();
+    println!("answers after {:.0} ms", (now() - launched) * 1000.0);
+    wait(5.0);
+    let phase = |name: &str, act: &mut dyn FnMut()| {
+        let read = || (now(), usage(|pid, _| pid == id), usage(|_, name| name == args[1]), usage(|_, name| name == "dwm.exe"));
+        let (from, own, other, dwm) = read();
+        act();
+        let (to, own_after, other_after, dwm_after) = read();
+        if last_input() != started { println!("stopped: someone used the mouse or keyboard"); return; }
+        let share = |after: Usage, before: Usage| (after.cpu - before.cpu) / (to - from) * 100.0;
+        println!("{name:12} dock {:5.2}% {:6.1} of {:6.1} MB   {} {:5.2}% {:6.1} of {:6.1} MB   dwm {:5.2}%", share(own_after, own), own_after.private_ws, own_after.private,
+            args[1], share(other_after, other), other_after.private_ws, other_after.private, share(dwm_after, dwm));
+    };
+    phase("snowing", &mut || wait(10.0));
+    dock.ask(Test::SET_SITUATION, Test::COVERED as isize); // An app is over the scenery, so nothing moves.
+    wait(1.0);
+    phase("still", &mut || wait(15.0));
+    println!("shown while still: {}", !dock.state().away);
+    dock.ask(Test::SET_SITUATION, 0);
+    let mouse = |x: i32, y: i32| dock.ask(Test::SET_MOUSE, (y as isize) << 16 | (x as isize & 0xFFFF));
+    let parts = dock.state().parts.min(10);
+    phase("hovering", &mut || for i in 0..20 {
+        let (x, y) = dock.part(i % parts);
+        dock.send(WM_MOUSEMOVE, x, y);
+        wait(0.25);
+    });
+    phase("hiding", &mut || for _ in 0..5 {
+        mouse(-1, -1);
+        dock.ask(Test::SET_SITUATION, 9);
+        wait(0.9);
+        dock.ask(Test::SET_SITUATION, 0);
+        wait(0.9);
+    });
+    phase("Start panel", &mut || for _ in 0..4 {
+        let (x, y) = dock.part(0);
+        dock.click((x, y), WM_LBUTTONDOWN, WM_LBUTTONUP);
+        wait(0.8);
+    });
+    phase("after it all", &mut || wait(6.0));
+}
+
 unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     let (on, stop, frames) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(vec![])));
     let watcher = { let (on, stop, frames) = (on.clone(), stop.clone(), frames.clone()); thread::spawn(move || watch(screen, on, stop, frames)) };
@@ -392,6 +443,10 @@ unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     }
     if args[0] == "panel" {
         panels(&args[1..], screen, backdrop, started);
+        return;
+    }
+    if args[0] == "full" {
+        full(&args[1..], screen, started);
         return;
     }
     if args[0] == "switcher" {
