@@ -8,8 +8,10 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
 use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Globalization::*;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMessageW};
 
@@ -98,12 +100,12 @@ fn is_own(window: Window) -> bool {
 
 /// The time and date now, the way the person's own Windows writes them, or shorter for an upright dock.
 pub fn clock(upright: bool) -> (String, String) {
-    if upright { (time(w!("h:mm")), date(w!("d MMM"))) } else { (time(PCWSTR::null()), date(w!("ddd d MMM"))) }
+    if upright { (time(None, w!("h:mm")), date(w!("d MMM"))) } else { (time(None, PCWSTR::null()), date(w!("ddd d MMM"))) }
 }
 
-fn time(format: PCWSTR) -> String {
+fn time(at: Option<&SYSTEMTIME>, format: PCWSTR) -> String {
     let mut text = [0u16; 64];
-    let length = unsafe { GetTimeFormatEx(None, TIME_NOSECONDS, None, format, Some(&mut text)) };
+    let length = unsafe { GetTimeFormatEx(None, TIME_NOSECONDS, at.map(|at| at as *const _), format, Some(&mut text)) };
     String::from_utf16_lossy(&text[..(length as usize).saturating_sub(1)])
 }
 
@@ -115,5 +117,16 @@ fn date(format: PCWSTR) -> String {
 
 /// The day in full, for the clock's tooltip.
 pub fn long_clock() -> String {
-    format!("{}, {}", date(w!("dddd d MMMM")), time(PCWSTR::null()))
+    format!("{}, {}", date(w!("dddd d MMMM")), time(None, PCWSTR::null()))
+}
+
+/// The time of day at this many seconds since 1970, where the person is.
+pub fn local_time(seconds: i64) -> String {
+    let ticks = (seconds + 11_644_473_600) * 10_000_000;
+    let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    let ok = unsafe {
+        FileTimeToSystemTime(&FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 }, &mut utc)
+            .and_then(|_| SystemTimeToTzSpecificLocalTime(None, &utc, &mut local))
+    };
+    if ok.is_ok() { time(Some(&local), PCWSTR::null()) } else { String::new() }
 }

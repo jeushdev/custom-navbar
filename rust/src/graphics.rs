@@ -23,6 +23,7 @@ pub const LIGHT: u32 = 0xFFF2F2F5;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Font { Text, Symbols }
 
+#[derive(Clone)]
 pub struct Graphics {
     pub compositor: Compositor,
     device: CompositionGraphicsDevice,
@@ -135,6 +136,15 @@ impl Pen {
 
     pub fn fill(&self, place: Place, radius: f32, argb: u32) -> Result<()> {
         unsafe { self.0.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(place), radiusX: radius, radiusY: radius }, &self.brush(argb)?) };
+        Ok(())
+    }
+
+    /// A line along the inside of the place's border.
+    pub fn outline(&self, place: Place, radius: f32, thick: f32, argb: u32) -> Result<()> {
+        let half = thick / 2.0;
+        let inside = Place { x: place.x + half, y: place.y + half, width: place.width - thick, height: place.height - thick };
+        let shape = D2D1_ROUNDED_RECT { rect: rect(inside), radiusX: radius - half, radiusY: radius - half };
+        unsafe { self.0.DrawRoundedRectangle(&shape, &self.brush(argb)?, thick, None) };
         Ok(())
     }
 

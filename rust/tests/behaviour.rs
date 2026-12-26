@@ -1,129 +1,17 @@
 //! Runs the real dock in a corner of the screen with a pretended mouse, and checks what it does. Nothing of the person is
 //! clicked, opened or changed, but the docks can be seen: cargo test --test behaviour -- --ignored
-use dockcraft::settings::Settings;
-use dockcraft::testing::Test;
-use std::path::PathBuf;
-use std::process::{Child, Command};
+use dockcraft::testing::{Driver, Test};
+use std::cell::RefCell;
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use windows::core::w;
 use windows::Win32::Foundation::*;
-use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const APP: u32 = Test::APP_IN_FRONT | Test::COVERED;
 
-struct Dock { process: Child, window: HWND, folder: PathBuf, area: [i32; 4] }
-
-#[derive(Debug)]
-struct State { away: bool, moving: bool, scenery_away: bool, calm: bool, dragging: bool, edge: i32, parts: usize }
-
-impl Dock {
-    fn start(name: &str, edge: i32) -> Self {
-        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        // The bottom right part of the farthest screen to the right.
-        let (right, area_height) = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN), 700) };
-        let area = [right - 1500, 100, right - 50, 100 + area_height];
-        let folder = std::env::temp_dir().join(format!("dockcraft-test-{name}"));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        let process = Command::new(env!("CARGO_BIN_EXE_dockcraft"))
-            .args(["--area", &area.map(|side| side.to_string()).join(","), "--edge", &edge.to_string()])
-            .arg("--settings").arg(folder.join("settings.json"))
-            .spawn().unwrap();
-        let mut dock = Dock { process, window: HWND::default(), folder, area };
-        dock.until("it is there", |dock| {
-            dock.window = dock.find();
-            !dock.window.is_invalid() && !dock.state().away
-        });
-        dock.until("it stands still", |dock| !dock.state().moving);
-        dock
-    }
-
-    fn find(&self) -> HWND {
-        let mut after = HWND::default();
-        loop {
-            let Ok(window) = (unsafe { FindWindowExW(None, after, w!("Dockcraft"), w!("Dockcraft")) }) else { return HWND::default() };
-            let mut process = 0;
-            unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
-            if process == self.process.id() {
-                return window;
-            }
-            after = window;
-        }
-    }
-
-    fn until(&mut self, what: &str, mut is_so: impl FnMut(&mut Self) -> bool) {
-        let start = Instant::now();
-        while !is_so(self) {
-            assert!(start.elapsed() < Duration::from_secs(8), "it never happened that {what}: {:?}", self.state());
-            sleep(Duration::from_millis(15));
-        }
-    }
-
-    fn ask(&self, about: usize, value: isize) -> isize {
-        unsafe { SendMessageW(self.window, Test::MESSAGE, WPARAM(about), LPARAM(value)) }.0
-    }
-
-    fn state(&self) -> State {
-        let bits = self.ask(Test::STATE, 0);
-        let on = |i: i32| bits >> i & 1 == 1;
-        State { away: on(0), moving: on(2), scenery_away: on(3), calm: on(4), dragging: on(5), edge: (bits >> 8 & 0xFF) as i32, parts: (bits >> 16) as usize }
-    }
-
-    fn pair(&self, about: usize) -> (i32, i32) {
-        let answer = self.ask(about, 0);
-        ((answer >> 32) as i32, answer as i32)
-    }
-
-    fn situation(&self, bits: u32) {
-        self.ask(Test::SET_SITUATION, bits as isize);
-    }
-
-    fn place(&self) -> RECT {
-        let mut place = RECT::default();
-        unsafe { GetWindowRect(self.window, &mut place).unwrap() };
-        place
-    }
-
-    /// Moves the pretended mouse to this place on the screen.
-    fn mouse(&self, x: i32, y: i32) -> LPARAM {
-        self.ask(Test::SET_MOUSE, (x as isize) << 32 | (y as u32) as isize);
-        let place = self.place();
-        LPARAM(((y - place.top) as i16 as u16 as isize) << 16 | (x - place.left) as i16 as u16 as isize)
-    }
-
-    fn send(&self, message: u32, x: i32, y: i32) {
-        let at = self.mouse(x, y);
-        unsafe { SendMessageW(self.window, message, WPARAM(0), at) };
-    }
-
-    fn part(&self, i: usize) -> (i32, i32) {
-        let ((x, y), place) = (self.pair(Test::PART + i), self.place());
-        (place.left + x, place.top + y)
-    }
-
-    fn click(&self, (x, y): (i32, i32), down: u32, up: u32) {
-        self.send(WM_MOUSEMOVE, x, y);
-        self.send(down, x, y);
-        self.send(up, x, y);
-    }
-
-    fn log(&self) -> String {
-        std::fs::read_to_string(self.folder.join("settings.log")).unwrap_or_default()
-    }
-
-    fn settings(&self) -> Settings {
-        Settings::load(&self.folder.join("settings.json"))
-    }
-}
-
-impl Drop for Dock {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-        let _ = std::fs::remove_dir_all(&self.folder);
-    }
+fn start(name: &str, edge: i32) -> Driver {
+    Driver::start(env!("CARGO_BIN_EXE_dockcraft"), name, Driver::usual_area(), edge, 0)
 }
 
 /// Each edge has a test of its own, so they run side by side.
@@ -133,7 +21,7 @@ macro_rules! at_edges {
 at_edges!(hides_and_comes_back_at_the_bottom = 0, hides_and_comes_back_at_the_top = 1, hides_and_comes_back_at_the_left = 2, hides_and_comes_back_at_the_right = 3);
 
 fn hides_over_an_app_and_comes_back(edge: i32) {
-    let mut dock = Dock::start(&format!("hide-{edge}"), edge);
+    let mut dock = start(&format!("hide-{edge}"), edge);
     dock.situation(APP);
     dock.until("it hides", |dock| dock.state().away);
     let (x, y) = dock.pair(Test::OFFSET);
@@ -163,7 +51,7 @@ fn hides_over_an_app_and_comes_back(edge: i32) {
 #[test]
 #[ignore = "shows docks on the screen"]
 fn drags_from_edge_to_edge() {
-    let mut dock = Dock::start("drag", 0);
+    let mut dock = start("drag", 0);
     let [left, top, right, bottom] = dock.area;
     let start = dock.part(0);
     dock.send(WM_LBUTTONDOWN, start.0, start.1);
@@ -196,7 +84,7 @@ fn drags_from_edge_to_edge() {
 #[test]
 #[ignore = "shows docks on the screen"]
 fn clicks_and_menus_do_what_they_say() {
-    let dock = Dock::start("click", 0);
+    let dock = start("click", 0);
     let parts = dock.state().parts;
     dock.click(dock.part(0), WM_LBUTTONDOWN, WM_LBUTTONUP);
     dock.click(dock.part(1), WM_LBUTTONDOWN, WM_LBUTTONUP);
@@ -222,4 +110,81 @@ fn clicks_and_menus_do_what_they_say() {
     let pinned = dock.settings().pinned;
     dock.click(dock.part(2), WM_RBUTTONDOWN, WM_RBUTTONUP); // Closed without a choice.
     assert_eq!(dock.settings().pinned, pinned);
+}
+
+const CALLBACK: u32 = WM_APP + 7;
+thread_local!(static HEARD: RefCell<Vec<(usize, isize)>> = const { RefCell::new(vec![]) });
+
+extern "system" fn hear(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if message == CALLBACK {
+        HEARD.with_borrow_mut(|heard| heard.push((w.0, l.0)));
+    }
+    unsafe { DefWindowProcW(window, message, w, l) }
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn lists_tray_icons_and_passes_clicks_on() {
+    let mut dock = start("tray", 0);
+    let tray = dock.part(dock.state().parts - 3);
+    dock.click(tray, WM_LBUTTONDOWN, WM_LBUTTONUP);
+    assert!(!dock.sees("Dockcraft popup"), "there is nothing to list");
+
+    // This test is the app that the icons belong to.
+    let class = WNDCLASSW { lpfnWndProc: Some(hear), lpszClassName: w!("Dockcraft test app"), ..Default::default() };
+    let app = unsafe {
+        RegisterClassW(&class);
+        CreateWindowExW(Default::default(), class.lpszClassName, None, WS_POPUP, 0, 0, 0, 0, HWND_MESSAGE, None, None, None).unwrap()
+    };
+    let image = unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap();
+    for id in 1..=6 {
+        dock.send_tray_icon(|icon| {
+            (icon.window, icon.id, icon.flags, icon.callback, icon.icon) = (app.0 as u32, id, 1 | 2 | 4, CALLBACK, image.0 as u32);
+            icon.tip[0] = 'T' as u16;
+        });
+    }
+    dock.send_tray_icon(|icon| (icon.message, icon.window, icon.id, icon.version) = (4, app.0 as u32, 2, 4));
+    dock.send_tray_icon(|icon| (icon.message, icon.window, icon.id) = (2, app.0 as u32, 6));
+    dock.click(tray, WM_LBUTTONDOWN, WM_LBUTTONUP);
+    dock.until("the list opens", |dock| dock.sees("Dockcraft popup"));
+    let list = dock.window("Dockcraft popup");
+    let mut place = RECT::default();
+    unsafe { GetWindowRect(list, &mut place).unwrap() };
+    let (width, height, dock_top) = (place.right - place.left, place.bottom - place.top, dock.place().top);
+    assert!(place.bottom < dock_top && (width as f64 / height as f64 - 198.0 / 54.0).abs() < 0.1, "{place:?} over {dock_top}");
+
+    let cell = (width - height) / 4;
+    let press = |i: i32, message: u32| unsafe {
+        SendMessageW(list, message, WPARAM(0), LPARAM((height / 2 << 16 | (height / 2 + i * cell)) as isize));
+        sleep(Duration::from_millis(50));
+        let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE); // Lets in what was sent.
+        HEARD.take()
+    };
+    // An older app gets the icon's number and the mouse message, a newer one the place too.
+    assert_eq!(press(0, WM_LBUTTONDOWN), [(1, WM_LBUTTONDOWN as isize), (1, WM_LBUTTONUP as isize)]);
+    let new = press(1, WM_RBUTTONUP);
+    assert_eq!(new.iter().map(|(_, l)| *l).collect::<Vec<_>>(), [WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU].map(|m| (2 << 16 | m) as isize));
+    assert_eq!((new[0].0 >> 16) as i32, place.top + (height - cell) / 2);
+
+    press(1, WM_MOUSEMOVE);
+    dock.until("the name of the icon shows", |dock| dock.sees("Dockcraft tooltip"));
+    dock.click(tray, WM_LBUTTONDOWN, WM_LBUTTONUP);
+    assert!(!dock.sees("Dockcraft popup") && !dock.sees("Dockcraft tooltip"));
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn says_what_is_under_the_mouse() {
+    let mut dock = start("tips", 3);
+    for i in [0, dock.state().parts - 1] {
+        let (x, y) = dock.part(i);
+        dock.send(WM_MOUSEMOVE, x, y);
+        assert!(!dock.sees("Dockcraft tooltip"), "not at once");
+        dock.until("it shows", |dock| dock.sees("Dockcraft tooltip"));
+        let mut tip = RECT::default();
+        unsafe { GetWindowRect(dock.window("Dockcraft tooltip"), &mut tip).unwrap() };
+        assert!(tip.right < dock.place().left && tip.top < y && tip.bottom > y, "{tip:?} beside {x}, {y}");
+    }
+    dock.send(windows::Win32::UI::Controls::WM_MOUSELEAVE, 0, 0);
+    assert!(!dock.sees("Dockcraft tooltip"));
 }

@@ -1,16 +1,18 @@
 //! The dock itself: where it is, when it shows, and what happens when it is clicked or dragged.
 use crate::apps::{self, DockItem};
-use crate::graphics::Graphics;
+use crate::graphics::{Font, Graphics, Place, Text, LIGHT};
 use crate::hiding::{Hiding, Situation};
 use crate::input::{self, InputWatch};
 use crate::layout::{is_upright, Part};
 use crate::menu::{self, Entry};
 use crate::motion::Motion;
+use crate::popup::{keep_on, Popup, BACK};
 use crate::scene::{DockEdge, SceneKind};
 use crate::settings::Settings;
 use crate::testing::Test;
-use crate::view::{corner_in, Facts, View};
-use crate::watch::{clock, Ask, Watch};
+use crate::tray::{Tray, TrayIcon};
+use crate::view::{corner_in, Facts, View, HOVERED};
+use crate::watch::{self, clock, Ask, Watch};
 use crate::windows_list::{is_covered, Window};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -36,13 +38,16 @@ const FACTS_READY: u32 = WM_APP + 1;
 const FRAME: u32 = WM_APP + 2;
 const SCREEN_CHANGED: u32 = WM_APP + 3;
 const EDGE_NEWS: u32 = WM_APP + 4;
+const TRAY_CHANGED: u32 = WM_APP + 5;
 
 const SCENE_TIMER: usize = 1;
 const LOOK_TIMER: usize = 2;
+const TIP_TIMER: usize = 3;
 const GROW_TIME: f64 = 1.8;
 const GROW_STEP: u32 = 33;
 const PARTICLE_STEP: u32 = 80;
 const LOOK_STEP: u32 = 100;
+const TIP_DELAY: u32 = 600;
 
 // How far the mouse goes before it drags. Longer on a button, so an unsteady click still counts as a click.
 const DRAG_FROM: f64 = 6.0;
@@ -106,8 +111,22 @@ pub struct Dock {
     pressed: Option<Press>,
     is_dragging: bool,
     reachable: Vec<DockEdge>, // The mouse has been away from these, so coming near them counts.
+    hovered: Option<Hovered>,
+    tip: Popup,
+    tray: Tray,
+    tray_list: Popup,
+    tray_icons: Vec<TrayIcon>, // As the open list shows them.
     _target: DesktopWindowTarget,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hovered { Part(Part), TrayIcon(usize) }
+
+// The list of tray icons.
+const TRAY_CELL: f32 = 36.0;
+const TRAY_ICON: f32 = 18.0;
+const TRAY_PADDING: f32 = 9.0;
+const TRAY_COLUMNS: usize = 5;
 
 pub struct Options { pub settings: Settings, pub settings_file: PathBuf, pub test_area: Option<Area> }
 
@@ -235,7 +254,11 @@ impl Dock {
         let tell = Window(input.0 as isize);
         let watch = Watch::start(settings.pinned.clone(), tell, FACTS_READY);
         let now = Instant::now();
+        let tip = Popup::new(view.graphics(), input, None)?;
+        let tray_list = Popup::new(view.graphics(), input, Some(Some(on_message)))?;
+        let tray = Tray::start(tell, TRAY_CHANGED, test_area.map(|_| "Dockcraft test tray"));
         Ok(Dock {
+            hovered: None, tip, tray, tray_list, tray_icons: vec![],
             test: test_area.map(|_| Test::new(settings_file.with_extension("log"))),
             settings, settings_file, view, seen, input, area, scale, watch, motion,
             screen: test_area.unwrap_or_else(main_screen),
@@ -312,6 +335,7 @@ impl Dock {
     fn show_facts(&mut self) -> Result<()> {
         let before = self.view.size();
         self.view.show(&self.facts, self.settings.edge)?;
+        if let Some(Hovered::Part(part)) = self.hovered { self.view.hover(Some(part))?; }
         if self.view.size() != before { self.put_in_place(None)?; }
         Ok(())
     }
@@ -431,7 +455,7 @@ impl Dock {
             return Ok(());
         }
         let (mouse, screen, place) = (self.mouse(), rect(self.screen), self.place());
-        let menu_open = self.menu_open || self.is_dragging;
+        let menu_open = self.menu_open || self.is_dragging || self.tray_list.is_open;
         let common = Situation { edge: self.settings.edge, place, screen, mouse, menu_open, acted: false, app_in_front: None, full_screen: false, covered: false };
         let now = match &mut self.test {
             Some(test) => test.situation(common),
@@ -453,6 +477,9 @@ impl Dock {
             }
             if show {
                 self.set_away(false)?;
+            } else {
+                self.hover(None)?;
+                self.tray_list.hide();
             }
             self.motion.slide(show);
             self.keep_moving();
@@ -518,6 +545,8 @@ impl Dock {
     fn press(&mut self, x: i32, y: i32) {
         let part = self.view.part_at(x as f32, y as f32);
         let on_button = part.is_some_and(|part| !matches!(part, Part::Music | Part::Usage));
+        self.tip.hide();
+        let _ = unsafe { KillTimer(self.input, TIP_TIMER) };
         self.pressed = Some(Press { at: self.mouse(), part, distance: if on_button { DRAG_FROM_BUTTON } else { DRAG_FROM } });
         if self.test.is_none() {
             unsafe { SetCapture(self.input) }; // Else a fast mouse would leave the dock unnoticed.
@@ -528,24 +557,26 @@ impl Dock {
         let mouse = self.mouse();
         if !self.is_dragging {
             let Some(press) = &self.pressed else {
-                self.watch_for_leaving();
-                return self.view.hover(self.view.part_at(x as f32, y as f32));
+                self.watch_for_leaving(self.input);
+                let part = self.view.part_at(x as f32, y as f32);
+                return self.hover(part.map(Hovered::Part));
             };
             if distance(mouse, press.at) < press.distance * self.scale as f64 {
                 return Ok(());
             }
             self.is_dragging = true;
             self.reachable.clear();
-            self.view.hover(None)?;
+            self.hover(None)?;
+            self.tray_list.hide();
             self.let_scenery_move(false)?;
             self.hold_from(mouse);
         }
         self.change_edge_near(mouse)
     }
 
-    fn watch_for_leaving(&self) {
+    fn watch_for_leaving(&self, window: HWND) {
         if self.test.is_none() {
-            let mut event = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.input, dwHoverTime: 0 };
+            let mut event = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: window, dwHoverTime: 0 };
             let _ = unsafe { TrackMouseEvent(&mut event) };
         }
     }
@@ -636,6 +667,173 @@ impl Dock {
         None
     }
 
+    // Tooltips.
+
+    fn hover(&mut self, over: Option<Hovered>) -> Result<()> {
+        if over == self.hovered {
+            return Ok(());
+        }
+        let was_over_list = matches!(self.hovered, Some(Hovered::TrayIcon(_)));
+        self.hovered = over;
+        self.tip.hide();
+        unsafe {
+            if over.is_some() { SetTimer(self.input, TIP_TIMER, TIP_DELAY, None); } else { let _ = KillTimer(self.input, TIP_TIMER); }
+        }
+        self.view.hover(if let Some(Hovered::Part(part)) = over { Some(part) } else { None })?;
+        if self.tray_list.is_open && (was_over_list || matches!(over, Some(Hovered::TrayIcon(_)))) {
+            self.show_tray_list()?;
+        }
+        Ok(())
+    }
+
+    fn tip_text(&self, over: Hovered) -> Option<String> {
+        let facts = &self.facts;
+        let track = || facts.track.as_ref().map(|track| track.label.clone());
+        Some(match over {
+            Hovered::TrayIcon(i) => self.tray_icons.get(i)?.tip.clone(),
+            Hovered::Part(Part::Start) => "Start".into(),
+            Hovered::Part(Part::Search) => "Search".into(),
+            Hovered::Part(Part::App(i)) => facts.apps.get(i)?.name.clone(),
+            Hovered::Part(Part::Previous) => "Previous".into(),
+            Hovered::Part(Part::Next) => "Next".into(),
+            Hovered::Part(Part::Music | Part::PlayPause) => track()?,
+            Hovered::Part(Part::Usage) => match (&facts.usage, facts.usage_resets_at) {
+                (Some((used, _)), Some(resets_at)) => format!("{used:.0}% of the 5-hour limit used, resets at {}", watch::local_time(resets_at)),
+                _ => "No current Claude Code usage reading".into(),
+            },
+            Hovered::Part(Part::Tray) => "Background apps".into(),
+            Hovered::Part(Part::Status) => {
+                let charging = facts.battery.as_ref().is_some_and(|battery| battery.plugged_in);
+                format!("{}{}", facts.network.as_ref().map_or("No internet", |network| &network.name), if charging { ", charging" } else { "" })
+            }
+            Hovered::Part(Part::Clock) => format!("{}\nNotifications and calendar", watch::long_clock()),
+            Hovered::Part(Part::Line) => return None,
+        }).filter(|text| !text.trim().is_empty())
+    }
+
+    /// Where the thing under the mouse is on the screen.
+    fn hovered_place(&self, over: Hovered) -> Option<RECT> {
+        let (origin, place) = match over {
+            Hovered::Part(part) => (self.place(), self.view.place_of(part)?),
+            Hovered::TrayIcon(i) => {
+                let mut list = RECT::default();
+                unsafe { GetWindowRect(self.tray_list.window, &mut list) }.ok()?;
+                (list, self.tray_cell(i))
+            }
+        };
+        let (left, top) = (origin.left + place.x as i32, origin.top + place.y as i32);
+        Some(RECT { left, top, right: left + place.width as i32, bottom: top + place.height as i32 })
+    }
+
+    fn show_tip(&mut self) -> Result<()> {
+        let _ = unsafe { KillTimer(self.input, TIP_TIMER) };
+        let Some(over) = self.hovered.filter(|_| !self.menu_open && !self.is_away) else { return Ok(()) };
+        let (Some(text), Some(place)) = (self.tip_text(over), self.hovered_place(over)) else { return Ok(()) };
+        let scale = self.scale;
+        let lines = text.lines().map(|line| self.view.graphics().text(line, Font::Text, 12.0 * scale, 420.0 * scale)).collect::<Result<Vec<Text>>>()?;
+        let (pad_x, pad_y) = (10.0 * scale, 6.0 * scale);
+        let width = (lines.iter().map(|line| line.width).fold(0.0, f32::max) + 2.0 * pad_x).ceil();
+        let height = (lines.iter().map(|line| line.height).sum::<f32>() + 2.0 * pad_y).ceil();
+        let clear = if let Hovered::Part(_) = over { self.place() } else { place }; // It stays off the whole dock.
+        let place = self.beside(place, clear, (width as i32, height as i32), 8.0);
+        self.tip.show(place, |pen, whole| {
+            pen.fill(whole, 6.0 * scale, BACK)?;
+            pen.outline(whole, 6.0 * scale, scale.round().max(1.0), 0x40FFFFFF)?;
+            let mut y = pad_y;
+            for line in &lines {
+                pen.text(line, pad_x, y.round(), LIGHT)?;
+                y += line.height;
+            }
+            Ok(())
+        })
+    }
+
+    /// A place of this size at the side of the dock where there is room, centered on this part of it.
+    fn beside(&self, part: RECT, clear: RECT, (width, height): (i32, i32), gap: f32) -> RECT {
+        let gap = (gap * self.scale).round() as i32;
+        let (x, y) = middle(part);
+        let (left, top) = match self.settings.edge {
+            DockEdge::Bottom => (x - width / 2, clear.top - gap - height),
+            DockEdge::Top => (x - width / 2, clear.bottom + gap),
+            DockEdge::Left => (clear.right + gap, y - height / 2),
+            DockEdge::Right => (clear.left - gap - width, y - height / 2),
+        };
+        keep_on(rect(self.screen), RECT { left, top, right: left + width, bottom: top + height })
+    }
+
+    // The tray icons.
+
+    fn toggle_tray_list(&mut self) -> Result<()> {
+        if self.tray_list.is_open {
+            self.tray_list.hide();
+            return Ok(());
+        }
+        if self.test.is_none() {
+            let _ = unsafe { SetForegroundWindow(self.input) }; // Without focus, the list would not notice a click elsewhere.
+        }
+        self.tip.hide();
+        self.show_tray_list()
+    }
+
+    /// A tray icon's cell, in pixels inside the list.
+    fn tray_cell(&self, i: usize) -> Place {
+        let at = |i: usize| ((TRAY_PADDING + i as f32 * TRAY_CELL) * self.scale).round();
+        let (column, row) = (i % TRAY_COLUMNS, i / TRAY_COLUMNS);
+        Place { x: at(column), y: at(row), width: at(column + 1) - at(column), height: at(row + 1) - at(row) }
+    }
+
+    fn show_tray_list(&mut self) -> Result<()> {
+        self.tray_icons = self.tray.visible();
+        let icons = &self.tray_icons;
+        if icons.is_empty() {
+            self.tray_list.hide();
+            return Ok(());
+        }
+        let scale = self.scale;
+        let (columns, rows) = (icons.len().min(TRAY_COLUMNS), icons.len().div_ceil(TRAY_COLUMNS));
+        let size = |cells: usize| ((cells as f32 * TRAY_CELL + 2.0 * TRAY_PADDING) * scale).round() as i32;
+        let Some(button) = self.view.place_of(Part::Tray) else { return Ok(()) };
+        let dock = self.place();
+        let button = RECT { left: dock.left + button.x as i32, top: dock.top + button.y as i32, right: dock.left + (button.x + button.width) as i32, bottom: dock.top + (button.y + button.height) as i32 };
+        let place = self.beside(button, dock, (size(columns), size(rows)), 8.0);
+        let cells: Vec<Place> = (0..icons.len()).map(|i| self.tray_cell(i)).collect();
+        let hovered = self.hovered;
+        self.tray_list.show(place, |pen, whole| {
+            pen.fill(whole, 12.0 * scale, BACK)?;
+            pen.outline(whole, 12.0 * scale, scale.round().max(1.0), 0x5CFFFFFF)?;
+            for (i, (icon, cell)) in icons.iter().zip(cells).enumerate() {
+                if hovered == Some(Hovered::TrayIcon(i)) {
+                    pen.fill(cell, 8.0 * scale, HOVERED)?;
+                }
+                let side = (TRAY_ICON * scale).round();
+                let at = Place { x: cell.x + ((cell.width - side) / 2.0).round(), y: cell.y + ((cell.height - side) / 2.0).round(), width: side, height: side };
+                if let Some(image) = &icon.image {
+                    pen.icon(image, at)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn handle_tray_list(&mut self, message: u32, x: i32, y: i32) -> Option<Result<()>> {
+        let over = (0..self.tray_icons.len()).find(|i| self.tray_cell(*i).contains(x as f32, y as f32));
+        Some(match message {
+            WM_MOUSEMOVE => {
+                self.watch_for_leaving(self.tray_list.window);
+                self.hover(over.map(Hovered::TrayIcon))
+            }
+            WM_MOUSELEAVE => self.hover(None),
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONUP => {
+                if let Some((i, place)) = over.and_then(|i| Some((i, self.hovered_place(Hovered::TrayIcon(i))?))) {
+                    self.tip.hide();
+                    self.tray_icons[i].click(message == WM_RBUTTONUP, message == WM_LBUTTONDBLCLK, (middle(place).0, place.top));
+                }
+                Ok(())
+            }
+            _ => return None,
+        })
+    }
+
     fn front(&self) -> Window {
         self.test.as_ref().map_or_else(Window::foreground, |test| test.front)
     }
@@ -689,6 +887,8 @@ impl Dock {
 
     fn menu(&mut self, place: RECT, entries: Vec<Entry<Action>>) -> Menu {
         self.menu_open = true;
+        self.tip.hide();
+        self.tray_list.hide();
         Menu { place, edge: self.settings.edge, owner: self.input, entries, chosen_by_test: self.test.as_mut().map(|test| test.menu_choice.take()) }
     }
 
@@ -720,6 +920,7 @@ impl Dock {
                 self.settings.alt_tab_opens_switcher ^= true;
                 self.save();
             }
+            Action::Tray => self.toggle_tray_list().expect("the dock could not draw"),
             Action::Quit => unsafe { PostQuitMessage(0) },
             _ if !is_real => (),
             Action::Open(key) => { apps::launch(&key, false); self.watch.ask(Ask::LookAgainSoon) }
@@ -730,7 +931,6 @@ impl Dock {
             Action::PlayOrPause => self.watch.ask(Ask::PlayOrPause),
             Action::Next => self.watch.ask(Ask::Next),
             Action::Start => input::press(&[VK_CONTROL, VK_ESCAPE]), // Until the dock has its own.
-            Action::Tray => (),
             Action::QuickSettings => input::press(&[VK_LWIN, VK_A]),
             Action::Notifications => input::press(&[VK_LWIN, VK_N]),
         }
@@ -763,16 +963,22 @@ impl Dock {
     }
 
     /// None if it doesn't concern the dock.
-    fn handle(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Option<(Result<()>, Option<Menu>)> {
+    fn handle(&mut self, window: HWND, message: u32, w: WPARAM, l: LPARAM) -> Option<(Result<()>, Option<Menu>)> {
         let (x, y) = ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16) as i16 as i32);
+        if window == self.tray_list.window {
+            return self.handle_tray_list(message, x, y).map(|done| (done, None));
+        }
         let done = match message {
+            TRAY_CHANGED => if self.tray_list.is_open { self.show_tray_list() } else { Ok(()) },
+            WM_TIMER if w.0 == TIP_TIMER => self.show_tip(),
+            WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => { self.tray_list.hide(); Ok(()) }
             FACTS_READY => self.update_facts(),
             FRAME => self.step_motion(),
             SCREEN_CHANGED => self.screen_changed(),
             WM_TIMER if w.0 == SCENE_TIMER => self.step_scene(),
             WM_TIMER if w.0 == LOOK_TIMER => self.look_around(),
             WM_MOUSEMOVE => self.mouse_moved(x, y),
-            WM_MOUSELEAVE => self.view.hover(None),
+            WM_MOUSELEAVE => self.hover(None),
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => { self.press(x, y); Ok(()) }
             WM_LBUTTONUP => {
                 let part = self.release(x, y);
@@ -832,7 +1038,7 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
         if message == Test::MESSAGE {
             return dock.answer_test(w.0, l.0).map(|answer| (Ok(()), None, answer));
         }
-        dock.handle(message, w, l).map(|(result, menu)| (result, menu, 0))
+        dock.handle(window, message, w, l).map(|(result, menu)| (result, menu, 0))
     });
     match done {
         Some((result, menu, answer)) => {

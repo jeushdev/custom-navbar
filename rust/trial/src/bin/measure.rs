@@ -158,8 +158,8 @@ extern "system" fn paint(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRES
         let mut info = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut info);
         let colors = [0x5B8C3A, 0xC98A2D, 0x3C62C7, 0xE8DCC8, 0x7A4BA0, 0x2F9CB5];
-        for y in 0..23 {
-            for x in 0..41 {
+        for y in 0..31 {
+            for x in 0..49 {
                 let brush = CreateSolidBrush(COLORREF(colors[((x * 5 + y * 7 + x * y) % 6) as usize]));
                 FillRect(dc, &RECT { left: x * 40, top: y * 40, right: x * 40 + 40, bottom: y * 40 + 40 }, brush);
                 let _ = DeleteObject(brush);
@@ -238,8 +238,8 @@ fn main() {
         }
         let _ = EnumDisplayMonitors(None, None, Some(find), LPARAM(&mut screen as *mut _ as _));
         if screen.right == 0 {
-            println!("not started: no second screen");
-            std::process::exit(3);
+            // Without a second screen it covers the main one, for as short as it takes.
+            screen = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
         }
         let module = GetModuleHandleW(None).unwrap();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(paint), hInstance: module.into(), lpszClassName: w!("DockTrialBackdrop"), ..Default::default() });

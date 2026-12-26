@@ -1,10 +1,19 @@
 //! Stands in for the mouse, the windows and the apps of the person, so tests never touch the real ones. Another program
 //! sends messages to the dock to say where the mouse is and what is going on, and to ask what the dock did.
 use crate::hiding::Situation;
+use crate::settings::Settings;
+use crate::tray::TrayMessage;
 use crate::windows_list::Window;
 use std::io::Write;
 use std::path::PathBuf;
-use windows::Win32::UI::WindowsAndMessaging::WM_APP;
+use std::process::{Child, Command};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+use windows::core::HSTRING;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub struct Test {
     pub mouse: (i32, i32),
@@ -43,5 +52,139 @@ impl Test {
     pub fn log(&self, line: &str) {
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&self.log).expect("the test's log");
         writeln!(file, "{line}").expect("the test's log");
+    }
+}
+
+/// Starts a dock that listens to the test, and drives it.
+pub struct Driver { pub process: Child, pub window: HWND, folder: PathBuf, pub area: [i32; 4] }
+
+#[derive(Debug)]
+pub struct State { pub away: bool, pub moving: bool, pub scenery_away: bool, pub calm: bool, pub dragging: bool, pub edge: i32, pub parts: usize }
+
+impl Driver {
+    /// The bottom right part of the farthest screen to the right.
+    pub fn usual_area() -> [i32; 4] {
+        unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let right = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            [right - 1500, 100, right - 50, 800]
+        }
+    }
+
+    pub fn start(program: &str, name: &str, area: [i32; 4], edge: i32, scene: i32) -> Self {
+        let folder = std::env::temp_dir().join(format!("dockcraft-test-{name}"));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let process = Command::new(program)
+            .args(["--area", &area.map(|side| side.to_string()).join(","), "--edge", &edge.to_string(), "--scene", &scene.to_string()])
+            .arg("--settings").arg(folder.join("settings.json"))
+            .spawn().unwrap();
+        let mut dock = Driver { process, window: HWND::default(), folder, area };
+        dock.until("it is there", |dock| {
+            dock.window = dock.window("Dockcraft");
+            !dock.window.is_invalid() && !dock.state().away
+        });
+        dock.until("it stands still", |dock| !dock.state().moving);
+        dock
+    }
+
+    /// The dock's window of this class, if it is there.
+    pub fn window(&self, class: &str) -> HWND {
+        let mut after = HWND::default();
+        loop {
+            let Ok(window) = (unsafe { FindWindowExW(None, after, &HSTRING::from(class), None) }) else { return HWND::default() };
+            let mut process = 0;
+            unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+            let is_picture = class == "Dockcraft" && Window(window.0 as isize).title() != "Dockcraft";
+            if process == self.process.id() && !is_picture {
+                return window;
+            }
+            after = window;
+        }
+    }
+
+    pub fn sees(&self, class: &str) -> bool {
+        unsafe { IsWindowVisible(self.window(class)) }.as_bool()
+    }
+
+    /// Acts as an app that has a tray icon.
+    pub fn send_tray_icon(&self, change: impl FnOnce(&mut TrayMessage)) {
+        let mut data: TrayMessage = unsafe { std::mem::zeroed() };
+        (data.signature, data.size) = (0x34753423, size_of::<TrayMessage>() as u32);
+        change(&mut data);
+        let copy = COPYDATASTRUCT { dwData: 1, cbData: data.size, lpData: &mut data as *mut _ as _ };
+        unsafe { SendMessageW(self.window("Dockcraft test tray"), WM_COPYDATA, WPARAM(0), LPARAM(&copy as *const _ as isize)) };
+    }
+
+    pub fn until(&mut self, what: &str, mut is_so: impl FnMut(&mut Self) -> bool) {
+        let start = Instant::now();
+        while !is_so(self) {
+            assert!(start.elapsed() < Duration::from_secs(8), "it never happened that {what}: {:?}", self.state());
+            sleep(Duration::from_millis(15));
+        }
+    }
+
+    pub fn ask(&self, about: usize, value: isize) -> isize {
+        unsafe { SendMessageW(self.window, Test::MESSAGE, WPARAM(about), LPARAM(value)) }.0
+    }
+
+    pub fn state(&self) -> State {
+        let bits = self.ask(Test::STATE, 0);
+        let on = |i: i32| bits >> i & 1 == 1;
+        State { away: on(0), moving: on(2), scenery_away: on(3), calm: on(4), dragging: on(5), edge: (bits >> 8 & 0xFF) as i32, parts: (bits >> 16) as usize }
+    }
+
+    pub fn pair(&self, about: usize) -> (i32, i32) {
+        let answer = self.ask(about, 0);
+        ((answer >> 32) as i32, answer as i32)
+    }
+
+    pub fn situation(&self, bits: u32) {
+        self.ask(Test::SET_SITUATION, bits as isize);
+    }
+
+    pub fn place(&self) -> RECT {
+        let mut place = RECT::default();
+        unsafe { GetWindowRect(self.window, &mut place).unwrap() };
+        place
+    }
+
+    /// Moves the pretended mouse to this place on the screen.
+    pub fn mouse(&self, x: i32, y: i32) -> LPARAM {
+        self.ask(Test::SET_MOUSE, (x as isize) << 32 | (y as u32) as isize);
+        let place = self.place();
+        LPARAM(((y - place.top) as i16 as u16 as isize) << 16 | (x - place.left) as i16 as u16 as isize)
+    }
+
+    pub fn send(&self, message: u32, x: i32, y: i32) {
+        let at = self.mouse(x, y);
+        unsafe { SendMessageW(self.window, message, WPARAM(0), at) };
+    }
+
+    pub fn part(&self, i: usize) -> (i32, i32) {
+        let ((x, y), place) = (self.pair(Test::PART + i), self.place());
+        (place.left + x, place.top + y)
+    }
+
+    pub fn click(&self, (x, y): (i32, i32), down: u32, up: u32) {
+        self.send(WM_MOUSEMOVE, x, y);
+        self.send(down, x, y);
+        self.send(up, x, y);
+    }
+
+    pub fn log(&self) -> String {
+        std::fs::read_to_string(self.folder.join("settings.log")).unwrap_or_default()
+    }
+
+    pub fn settings(&self) -> Settings {
+        Settings::load(&self.folder.join("settings.json"))
+    }
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        let _ = std::fs::remove_dir_all(&self.folder);
     }
 }

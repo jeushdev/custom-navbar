@@ -17,7 +17,7 @@ const START_ICON: f32 = 21.0;
 const TINT: u32 = 0xAD262624;
 const OUTLINE: u32 = 0x5CFFFFFF;
 const FAINT: u32 = 0x33FFFFFF;
-const HOVERED: u32 = 0x26FFFFFF;
+pub const HOVERED: u32 = 0x26FFFFFF;
 const USED: u32 = 0xFF6CC24A;
 
 /// What the dock says at the moment.
@@ -63,6 +63,10 @@ impl View {
         let light = graphics.compositor.CreateShapeVisual()?;
         let layout = Layout { width: 0.0, height: 0.0, places: vec![] };
         Ok(View { graphics, root, dock, scenery, picture: None, scene: None, icons: vec![], music_buttons: vec![], light, layout, scale, hovered: None })
+    }
+
+    pub fn graphics(&self) -> &Graphics {
+        &self.graphics
     }
 
     pub fn compositor(&self) -> &Compositor {
