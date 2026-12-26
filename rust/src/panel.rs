@@ -154,6 +154,7 @@ impl Panel {
 
     // Opening and closing.
 
+    #[allow(clippy::too_many_arguments)]
     /// Gets ready to slide in from behind the dock. The area is where the dock's window is on the screen.
     pub fn open(&mut self, dock: RECT, edge: DockEdge, kind: SceneKind, area: RECT, scale: f32, pins: &[String], covered: impl Fn(RECT) -> bool) -> Result<()> {
         if scale != self.scale {

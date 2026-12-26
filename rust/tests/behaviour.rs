@@ -156,7 +156,7 @@ fn lists_tray_icons_and_passes_clicks_on() {
 
     let cell = (width - height) / 4;
     let press = |i: i32, message: u32| unsafe {
-        SendMessageW(list, message, WPARAM(0), LPARAM((height / 2 << 16 | (height / 2 + i * cell)) as isize));
+        SendMessageW(list, message, WPARAM(0), LPARAM(((height / 2) << 16 | (height / 2 + i * cell)) as isize));
         sleep(Duration::from_millis(50));
         let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE); // Lets in what was sent.
         HEARD.take()

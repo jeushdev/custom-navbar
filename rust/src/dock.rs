@@ -136,6 +136,7 @@ pub struct Dock {
     switcher: Switcher,
     taskbar: Taskbar,
     looks: u32,
+    had_focus: bool, // The panel or the list of tray icons, so losing it closes them.
     keys_allowed: Arc<Allowed>,
     _target: DesktopWindowTarget,
 }
@@ -295,7 +296,7 @@ impl Dock {
             keys::listen(tell, Messages { start: START_KEY, step: SWITCH_STEP, finish: SWITCH_FINISH }, keys_allowed.clone());
         }
         Ok(Dock {
-            taskbar: Taskbar::new(&settings_file, test_area.is_some()), looks: 0,
+            taskbar: Taskbar::new(&settings_file, test_area.is_some()), looks: 0, had_focus: false,
             panel, switcher, keys_allowed,
             hovered: None, tip, tray, tray_list, tray_icons: vec![],
             test: test_area.map(|_| Test::new(settings_file.with_extension("log"))),
@@ -426,6 +427,15 @@ impl Dock {
         if self.looks % 10 == 0 && self.settings.hide_taskbar && self.settings.taskbar_state_before.is_some() {
             self.taskbar.keep_hidden();
         }
+        // Windows tells about this too, but not while the dock itself is what brings another window up.
+        if self.had_focus && (self.panel.is_open || self.tray_list.is_open) {
+            let front = Window::foreground().process();
+            if front != 0 && front != std::process::id() {
+                self.had_focus = false;
+                self.dismiss_panel(false);
+                self.tray_list.hide();
+            }
+        }
         self.keys_allowed.update(self.settings.windows_key_opens_panel, self.settings.alt_tab_opens_switcher && !self.full_screen);
         if !self.has_content() {
             return Ok(());
@@ -547,6 +557,7 @@ impl Dock {
         unsafe { SetWindowPos(window, HWND_TOPMOST, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOACTIVATE | SWP_SHOWWINDOW)? };
         if self.test.is_none() {
             input::take_focus(window);
+            self.had_focus = Window::foreground().process() == std::process::id();
         }
         self.scenery.set_moving(false);
         self.scenery.visual.SetIsVisible(false)?;
@@ -932,6 +943,7 @@ impl Dock {
         if self.test.is_none() {
             self.dismiss_panel(false);
             let _ = unsafe { SetForegroundWindow(self.input) }; // Without focus, the list would not notice a click elsewhere.
+            self.had_focus = Window::foreground().process() == std::process::id();
         }
         self.tip.hide();
         self.show_tray_list()

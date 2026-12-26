@@ -241,7 +241,7 @@ impl SwitchScene {
             let chosen = self.chosen as f32;
             moves = match &mut self.scenery {
                 Scenery::Trail { at, .. } => at.step(chosen, 240.0, 25.0, STEP),
-                Scenery::Branch { angles, .. } => angles.iter_mut().fold(false, |moves, angle| angle.step(0.0, 70.0, 3.6, STEP) || moves),
+                Scenery::Branch { angles, .. } => angles.iter_mut().filter_map(|angle| angle.step(0.0, 70.0, 3.6, STEP).then_some(())).count() > 0,
                 Scenery::Train { middle, .. } => middle.step(chosen, 170.0, 21.0, STEP),
             };
         }
