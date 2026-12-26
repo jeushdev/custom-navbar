@@ -10,7 +10,7 @@ use windows::Win32::UI::Shell::{FolderItem2, IShellDispatch, Shell, ShellExecute
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 /// What the dock draws for one app. The key is the app's ID in the Start menu, or its exe path if it has none.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DockItem {
     pub key: String,
     pub name: String,

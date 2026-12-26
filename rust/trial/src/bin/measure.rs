@@ -257,6 +257,23 @@ fn main() {
     }
 }
 
+/// Shows the new dock on each edge with each scene and takes a picture. Usage: measure look <folder> <program>
+unsafe fn look(args: &[String], screen: RECT, backdrop: HWND, started: u32) {
+    let area = format!("{},{},{},{}", screen.left, screen.top, screen.right, screen.bottom);
+    let below = RECT { top: screen.top + 1, ..screen };
+    for (edge, scene) in [(0, 0), (1, 1), (2, 2), (3, 0)] {
+        let mut child = Command::new(&args[1]).args(["--area", &area, "--edge", &edge.to_string(), "--scene", &scene.to_string()]).spawn().expect("the dock did not start");
+        let end = now() + 5.0;
+        while now() < end && last_input() == started { thread::sleep(Duration::from_millis(20)); }
+        let stopped = last_input() != started;
+        let saved = !stopped && picture(&format!("{}/edge-{edge}.bmp", args[0]), backdrop, child.id(), below);
+        let memory = usage(|pid, _| pid == child.id());
+        println!("edge {edge} scene {scene}: picture saved: {saved}, still running: {}, memory {:.1} MB", matches!(child.try_wait(), Ok(None)), memory.private_ws);
+        let _ = child.kill();
+        if stopped { println!("stopped: someone used the mouse or keyboard"); std::process::exit(4); }
+    }
+}
+
 unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     let (on, stop, frames) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(vec![])));
     let watcher = { let (on, stop, frames) = (on.clone(), stop.clone(), frames.clone()); thread::spawn(move || watch(screen, on, stop, frames)) };
@@ -267,6 +284,10 @@ unsafe fn run(args: Vec<String>, screen: RECT, backdrop: HWND, started: u32) {
     thread::sleep(Duration::from_millis(400));
     on.store(false, Relaxed);
 
+    if args[0] == "look" {
+        look(&args[1..], screen, backdrop, started);
+        return;
+    }
     let center = (screen.left + screen.right) / 2;
     let mut child = None;
     let wait = |seconds: f64, child: &mut Option<std::process::Child>| {

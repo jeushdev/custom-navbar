@@ -7,7 +7,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, HICON, ICONINFO};
 
 const SIZE_TO_LOAD: i32 = 96;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Icon { pub width: i32, pub height: i32, pub pixels: Vec<u32> }
 
 /// The full-size icon Windows shows for an app or file.

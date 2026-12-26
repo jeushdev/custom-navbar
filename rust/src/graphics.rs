@@ -1,0 +1,164 @@
+//! Draws text, icons and pixel art into surfaces that Windows' compositor then shows and moves by itself.
+use crate::icon::Icon;
+use windows::core::{h, w, Interface, Result, HSTRING, PCWSTR};
+use windows::Foundation::Numerics::{Matrix3x2, Vector2, Vector3};
+use windows::Foundation::Size;
+use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
+use windows::System::DispatcherQueueController;
+use windows::Win32::Foundation::POINT;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::System::WinRT::Composition::{ICompositionDrawingSurfaceInterop, ICompositorInterop};
+use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT};
+use windows::UI::Color;
+use windows::UI::Composition::*;
+
+pub const LIGHT: u32 = 0xFFF2F2F5;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Font { Text, Symbols }
+
+pub struct Graphics {
+    pub compositor: Compositor,
+    device: CompositionGraphicsDevice,
+    writer: IDWriteFactory,
+    _queue: DispatcherQueueController, // The compositor needs it to stay alive.
+}
+
+/// 0xAARRGGBB as the compositor wants it.
+pub fn color(argb: u32) -> Color {
+    let [a, r, g, b] = argb.to_be_bytes();
+    Color { A: a, R: r, G: g, B: b }
+}
+
+impl Graphics {
+    /// Needs a thread that keeps handling its messages.
+    pub fn new() -> Result<Self> {
+        unsafe {
+            let queue = CreateDispatcherQueueController(DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_NONE,
+            })?;
+            let compositor = Compositor::new()?;
+            let mut device = None;
+            let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, None, flags, None, D3D11_SDK_VERSION, Some(&mut device), None, None)?;
+            let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let drawing = factory.CreateDevice(&device.expect("it was just made").cast::<IDXGIDevice>()?)?;
+            let device = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&drawing)?;
+            Ok(Graphics { compositor, device, writer: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, _queue: queue })
+        }
+    }
+
+    pub fn surface(&self, width: f32, height: f32) -> Result<CompositionDrawingSurface> {
+        self.device.CreateDrawingSurface(Size { Width: width, Height: height }, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied)
+    }
+
+    pub fn sprite(&self, parent: &ContainerVisual, brush: &CompositionBrush, place: Place) -> Result<SpriteVisual> {
+        let sprite = self.compositor.CreateSpriteVisual()?;
+        sprite.SetBrush(brush)?;
+        sprite.SetOffset(Vector3 { X: place.x, Y: place.y, Z: 0.0 })?;
+        sprite.SetSize(Vector2 { X: place.width, Y: place.height })?;
+        parent.Children()?.InsertAtTop(&sprite)?;
+        Ok(sprite)
+    }
+
+    /// The text laid out on one line, cut off with dots at the widest it may be.
+    pub fn text(&self, text: &str, font: Font, size: f32, widest: f32) -> Result<Text> {
+        unsafe {
+            let family = match font { Font::Text => w!("Segoe UI Variable Text"), Font::Symbols => w!("Segoe Fluent Icons") };
+            let format = self.writer.CreateTextFormat(family, None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, PCWSTR(h!("").as_ptr()))?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let dots = self.writer.CreateEllipsisTrimmingSign(&format)?;
+            format.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
+            let layout = self.writer.CreateTextLayout(HSTRING::from(text).as_wide(), &format, widest, 1000.0)?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            Ok(Text { layout, width: metrics.width.min(widest), height: metrics.height })
+        }
+    }
+}
+
+pub struct Text { layout: IDWriteTextLayout, pub width: f32, pub height: f32 }
+
+impl Text {
+    /// Sizes in the units of the layout. It is still drawn in pixels.
+    pub fn scaled(self, scale: f32) -> Self {
+        Text { width: self.width / scale, height: self.height / scale, ..self }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Place { pub x: f32, pub y: f32, pub width: f32, pub height: f32 }
+
+impl Place {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+}
+
+/// What can be drawn on a surface.
+pub struct Pen(ID2D1DeviceContext);
+
+/// Clears the surface and draws on it.
+pub fn paint(surface: &CompositionDrawingSurface, draw: impl FnOnce(&Pen) -> Result<()>) -> Result<()> {
+    unsafe {
+        let surface: ICompositionDrawingSurfaceInterop = surface.cast()?;
+        let mut at = POINT::default();
+        let context: ID2D1DeviceContext = surface.BeginDraw(None, &mut at)?; // It may be a part of a larger picture.
+        context.SetDpi(96.0, 96.0);
+        context.SetTransform(&Matrix3x2::translation(at.x as f32, at.y as f32));
+        context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        context.Clear(Some(&D2D1_COLOR_F::default()));
+        let drawn = draw(&Pen(context));
+        surface.EndDraw()?;
+        drawn
+    }
+}
+
+impl Pen {
+    fn brush(&self, argb: u32) -> Result<ID2D1SolidColorBrush> {
+        let [a, r, g, b] = argb.to_be_bytes().map(|part| part as f32 / 255.0);
+        unsafe { self.0.CreateSolidColorBrush(&D2D1_COLOR_F { r, g, b, a }, None) }
+    }
+
+    pub fn text(&self, text: &Text, x: f32, y: f32, argb: u32) -> Result<()> {
+        unsafe { self.0.DrawTextLayout(D2D_POINT_2F { x, y }, &text.layout, &self.brush(argb)?, D2D1_DRAW_TEXT_OPTIONS_CLIP) };
+        Ok(())
+    }
+
+    pub fn fill(&self, place: Place, radius: f32, argb: u32) -> Result<()> {
+        unsafe { self.0.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(place), radiusX: radius, radiusY: radius }, &self.brush(argb)?) };
+        Ok(())
+    }
+
+    pub fn picture(&self, pixels: &[u32], width: i32, height: i32, place: Place, sharp: bool) -> Result<()> {
+        assert_eq!(pixels.len(), (width * height) as usize);
+        let format = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        let quality = if sharp { D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR } else { D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
+        unsafe {
+            let bitmap = self.0.CreateBitmap(D2D_SIZE_U { width: width as u32, height: height as u32 }, Some(pixels.as_ptr() as _), width as u32 * 4, &format)?;
+            self.0.DrawBitmap(&bitmap, Some(&rect(place)), 1.0, quality, None, None);
+        }
+        Ok(())
+    }
+
+    pub fn icon(&self, icon: &Icon, place: Place) -> Result<()> {
+        self.picture(&icon.pixels, icon.width, icon.height, place, false)
+    }
+}
+
+fn rect(place: Place) -> D2D_RECT_F {
+    D2D_RECT_F { left: place.x, top: place.y, right: place.x + place.width, bottom: place.y + place.height }
+}

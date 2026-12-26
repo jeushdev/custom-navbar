@@ -1,7 +1,10 @@
 pub mod apps;
+pub mod graphics;
 pub mod icon;
+pub mod layout;
 pub mod scene;
 pub mod settings;
 pub mod status;
 pub mod usage;
+pub mod view;
 pub mod windows_list;
