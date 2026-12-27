@@ -64,6 +64,8 @@ struct Keys {
 struct Key {
     key: VIRTUAL_KEY,
     released: bool,
+    /// Whether it was down already, so that this only repeats it.
+    held: bool,
     alt: bool,
     shift: bool,
     control: bool,
@@ -73,6 +75,9 @@ impl Keys {
     /// Returns whether to keep the key from Windows and the apps, and what to tell the dock.
     fn press(&mut self, key: &Key, can_open_start: bool, can_switch: bool) -> (bool, Vec<Told>) {
         let mut told = vec![];
+        if !key.released && !key.held {
+            self.forget(key.key);
+        }
         if self.keeps(key, can_switch, &mut told) {
             self.alone = false;
             return (true, told);
@@ -91,6 +96,20 @@ impl Keys {
             }
         }
         (false, told)
+    }
+
+    /// On the lock screen and for administrators' windows, keys are let go without anyone hearing of it.
+    fn forget(&mut self, key: VIRTUAL_KEY) {
+        self.kept.retain(|kept| *kept != key);
+        match key {
+            VK_LWIN | VK_RWIN => self.windows_down = false,
+            VK_MENU | VK_LMENU | VK_RMENU => self.switching = false,
+            _ => (),
+        }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.kept.is_empty() && !self.switching && !self.windows_down
     }
 
     /// Ctrl+Alt+Tab stays with Windows.
@@ -138,6 +157,9 @@ impl Keys {
     }
 }
 
+/// Windows stops asking a program that was too slow a few times, for example right after sleep, and doesn't tell it.
+const ASK_AGAIN: u32 = 30_000;
+
 struct Listener {
     keys: Keys,
     dock: Window,
@@ -153,8 +175,18 @@ pub fn listen(dock: Window, messages: Messages, allowed: Arc<Allowed>) {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         LISTENER.set(Some(Listener { keys: Keys::default(), dock, messages, allowed }));
         // If Windows refuses, the keys just keep their usual meaning.
-        let _hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), GetModuleHandleW(None).unwrap_or_default(), 0);
-        while GetMessageW(&mut MSG::default(), None, 0, 0).0 > 0 {}
+        let hook = || SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), GetModuleHandleW(None).unwrap_or_default(), 0);
+        let mut current = hook();
+        SetTimer(None, 0, ASK_AGAIN, None);
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+            let is_idle = LISTENER.with_borrow(|listener| listener.as_ref().is_some_and(|l| l.keys.is_idle()));
+            if message.message == WM_TIMER && is_idle {
+                if let Ok(old) = std::mem::replace(&mut current, hook()) {
+                    let _ = UnhookWindowsHookEx(old); // It fails if Windows had dropped it.
+                }
+            }
+        }
     });
 }
 
@@ -165,6 +197,7 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let key = Key {
             key: VIRTUAL_KEY(info.vkCode as u16),
             released: info.flags.contains(LLKHF_UP),
+            held: is_down(VIRTUAL_KEY(info.vkCode as u16)), // Windows only updates this afterwards.
             alt: info.flags.contains(LLKHF_ALTDOWN),
             shift: is_down(VK_SHIFT),
             control: is_down(VK_CONTROL),
@@ -207,7 +240,7 @@ mod tests {
     use super::*;
 
     fn down(key: VIRTUAL_KEY, alt: bool) -> Key {
-        Key { key, released: false, alt, shift: false, control: false }
+        Key { key, released: false, held: false, alt, shift: false, control: false }
     }
 
     fn up(key: VIRTUAL_KEY, alt: bool) -> Key {
@@ -218,7 +251,7 @@ mod tests {
     fn the_windows_key_alone_opens_the_panel() {
         let mut keys = Keys::default();
         assert_eq!(keys.press(&down(VK_LWIN, false), true, true), (false, vec![]));
-        assert_eq!(keys.press(&down(VK_LWIN, false), true, true), (false, vec![]), "held down, it repeats");
+        assert_eq!(keys.press(&Key { held: true, ..down(VK_LWIN, false) }, true, true), (false, vec![]), "it repeats");
         assert_eq!(keys.press(&up(VK_LWIN, false), true, true), (false, vec![Told::Start]));
         for (first, then) in [(VK_LWIN, VK_E), (VK_RWIN, VK_TAB)] {
             keys.press(&down(first, false), true, true);
@@ -230,6 +263,23 @@ mod tests {
         assert_eq!(keys.press(&up(VK_LWIN, false), true, true), (false, vec![]));
         keys.press(&down(VK_LWIN, false), false, true);
         assert_eq!(keys.press(&up(VK_LWIN, false), false, true), (false, vec![]), "turned off");
+    }
+
+    #[test]
+    fn forgets_keys_that_were_let_go_on_the_lock_screen() {
+        let mut keys = Keys::default();
+        keys.press(&down(VK_LWIN, false), true, true);
+        keys.press(&down(VK_L, false), true, true); // Windows locks, and the dock doesn't hear of the rest.
+        assert!(!keys.is_idle());
+        keys.press(&down(VK_LWIN, false), true, true);
+        assert_eq!(keys.press(&up(VK_LWIN, false), true, true), (false, vec![Told::Start]));
+
+        keys.press(&down(VK_TAB, true), true, true);
+        keys.press(&down(VK_LMENU, true), true, true);
+        assert_eq!(keys.press(&down(VK_LEFT, true), true, true), (false, vec![]), "the switcher is long gone");
+        assert_eq!(keys.press(&down(VK_TAB, false), true, true), (false, vec![]));
+        assert_eq!(keys.press(&up(VK_TAB, false), true, true), (false, vec![]), "the app got its press too");
+        assert!(keys.is_idle());
     }
 
     #[test]

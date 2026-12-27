@@ -33,6 +33,15 @@ impl Dock {
                 test.situation = l as u32;
                 0
             }
+            Test::SET_SCALE => {
+                test.new_screen = Some((self.area, l as f32 / 100.0));
+                0
+            }
+            Test::SET_AREA => {
+                let side = |i: i32| (l >> (16 * i)) as i16 as i32;
+                test.new_screen.as_mut()?.0 = (side(3), side(2), side(1), side(0));
+                0
+            }
             Test::SET_MENU_CHOICE => {
                 test.menu_choice = Some(l as usize);
                 0

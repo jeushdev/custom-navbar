@@ -24,6 +24,8 @@ pub struct Test {
     pub situation: u32,
     pub menu_choice: Option<usize>,
     pub front: Window,
+    /// Its area and scale, once it has changed.
+    pub new_screen: Option<((i32, i32, i32, i32), f32)>,
     log: PathBuf,
 }
 
@@ -46,6 +48,9 @@ impl Test {
     pub const BAR_PART: usize = 40_000;
     /// The middle of the first control, from the corner of the status bar's panel.
     pub const STATUS_PANEL_PART: usize = 50_000;
+    /// Another area, as four numbers of 16 bits. The scale in percent comes first.
+    pub const SET_SCALE: usize = 12;
+    pub const SET_AREA: usize = 13;
     /// Acts as if drawing had failed.
     pub const FAIL: usize = 10;
     /// The middle of the first sign in the switcher.
@@ -66,7 +71,7 @@ impl Test {
     pub const COVERED: u32 = 8;
 
     pub fn new(log: PathBuf) -> Self {
-        Test { mouse: (-1, -1), situation: 0, menu_choice: None, front: Window(0), log }
+        Test { mouse: (-1, -1), situation: 0, menu_choice: None, front: Window(0), new_screen: None, log }
     }
 
     /// Whether this is a window that the same run of the tests opened. Another run may be going on at the same time.
@@ -166,6 +171,24 @@ pub fn tell_threads(process: u32, message: u32) {
             goes_on = Thread32Next(all, &mut entry).is_ok();
         }
         let _ = CloseHandle(all);
+    }
+}
+
+/// The process that was started by this one, also when this one has ended.
+pub fn child_of(process: u32) -> Option<u32> {
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).unwrap();
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut found = None;
+        let mut goes_on = Process32FirstW(all, &mut entry).is_ok();
+        while goes_on {
+            if entry.th32ParentProcessID == process {
+                found = Some(entry.th32ProcessID);
+            }
+            goes_on = Process32NextW(all, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(all);
+        found
     }
 }
 
@@ -285,20 +308,11 @@ impl Driver {
 
     /// The process that was started by the dock.
     pub fn child(&self) -> Option<u32> {
-        unsafe {
-            let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).unwrap();
-            let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-            let mut found = None;
-            let mut goes_on = Process32FirstW(all, &mut entry).is_ok();
-            while goes_on {
-                if entry.th32ParentProcessID == self.process.id() {
-                    found = Some(entry.th32ProcessID);
-                }
-                goes_on = Process32NextW(all, &mut entry).is_ok();
-            }
-            let _ = CloseHandle(all);
-            found
-        }
+        child_of(self.process.id())
+    }
+
+    pub fn settings_file(&self) -> PathBuf {
+        self.folder.join("settings.json")
     }
 
     pub fn sees(&self, class: &str) -> bool {
@@ -390,6 +404,15 @@ impl Driver {
     pub fn pair(&self, about: usize) -> (i32, i32) {
         let answer = self.ask(about, 0);
         ((answer >> 32) as i32, answer as i32)
+    }
+
+    /// Acts as if the screen had changed.
+    pub fn change_screen(&mut self, area: [i32; 4], percent: isize) {
+        let packed = area.iter().fold(0u64, |all, side| all << 16 | *side as i16 as u16 as u64);
+        self.ask(Test::SET_SCALE, percent);
+        self.ask(Test::SET_AREA, packed as isize);
+        self.area = area;
+        unsafe { SendMessageW(self.window, WM_DISPLAYCHANGE, WPARAM(0), LPARAM(0)) };
     }
 
     pub fn situation(&self, bits: u32) {

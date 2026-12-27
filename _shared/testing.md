@@ -32,6 +32,12 @@ cargo test --manifest-path rust/Cargo.toml --test behaviour -- --ignored
 cargo test --manifest-path rust/Cargo.toml --test widgets -- --ignored
 ```
 
+Long use, about ten minutes, also out of sight. It does everything many times over and fails if memory or handles keep growing:
+
+```powershell
+cargo test --manifest-path rust/Cargo.toml --test endurance -- --ignored --nocapture
+```
+
 The finished installer, in a folder for temporary files. It shows windows, so ask first:
 
 ```powershell

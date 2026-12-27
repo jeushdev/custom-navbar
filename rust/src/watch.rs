@@ -7,7 +7,7 @@ use crate::{quick_settings, status, usage};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Globalization::*;
@@ -19,6 +19,9 @@ use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMess
 
 /// Every how many seconds it asks again for what costs a lot to ask.
 const CLOSE_LOOK: u64 = 5;
+
+/// Reading the Start menu again is slow, so many new programs at once wait this long for it.
+const MENU_LASTS: Duration = Duration::from_secs(60);
 
 /// What the dock asks of the thread.
 pub enum Ask {
@@ -61,9 +64,7 @@ fn run(mut pinned: Vec<String>, asked: Receiver<Ask>, tell: impl Fn(Facts) -> bo
         return;
     }
     let mut apps = Apps::default();
-    if let Ok(menu) = StartMenu::load() {
-        apps.set_start_menu(menu);
-    }
+    let mut menu_read_at = None;
     let mut media = status::Media::new().ok();
     let mut active = Window(0);
     // These cost far more to ask for than all the rest, and hardly ever change.
@@ -71,6 +72,13 @@ fn run(mut pinned: Vec<String>, asked: Receiver<Ask>, tell: impl Fn(Facts) -> bo
     let (mut speakers, mut usage, mut uses_claude) = (None, None, false);
     for second in 0u64.. {
         let look_closely = second % CLOSE_LOOK == 0;
+        let is_old = menu_read_at.is_none_or(|at: Instant| at.elapsed() > MENU_LASTS);
+        if (look_closely && apps.lacks_menu()) || (is_old && apps.has_new_stranger()) {
+            if let Ok(menu) = StartMenu::load() {
+                apps.set_start_menu(menu);
+            }
+            menu_read_at = Some(Instant::now());
+        }
         if network_news.swap(false, Ordering::Relaxed) || look_closely {
             network = status::network();
         }

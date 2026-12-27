@@ -8,7 +8,7 @@ use dockcraft::dock::{self, Options};
 use dockcraft::install::Places;
 use dockcraft::install_window::{self, Job};
 use dockcraft::settings::{self, Settings};
-use dockcraft::{taskbar, usage};
+use dockcraft::{recovery, taskbar, usage};
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -51,7 +51,7 @@ fn main() -> Result<()> {
     }
     // Two docks would fight over the taskbar and the keys. The C# dock has this name too. It is held until the end.
     let _only_one = if test_area.is_none() {
-        let wait = if has(dock::RESTARTED) { 10_000 } else { 0 }; // Until the one that failed has ended.
+        let wait = if has(recovery::RESTARTED) { 10_000 } else { 0 }; // Until the one that failed has ended.
         let mutex = unsafe { CreateMutexW(None, false, w!("CustomDock.SingleInstance"))? };
         let answer = unsafe { WaitForSingleObject(mutex, wait) };
         if answer != WAIT_OBJECT_0 && answer != WAIT_ABANDONED {
@@ -64,6 +64,8 @@ fn main() -> Result<()> {
     if test_area.is_none() && !has("--settings") {
         settings::take_over();
     }
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    std::thread::sleep(recovery::wait(&arguments, test_area.is_some()));
     let is_new = !settings_file.exists();
     let mut settings = if is_new {
         Settings::for_new_person(settings_file.with_file_name("claude-usage.json").exists())
@@ -72,7 +74,10 @@ fn main() -> Result<()> {
     };
     settings.edge = choice("--edge").unwrap_or(settings.edge);
     settings.scene = choice("--scene").unwrap_or(settings.scene);
+    let start = std::time::Instant::now();
+    // Right after signing in, Windows may not be ready to draw yet.
     dock::run(Options { settings, settings_file, test_area, is_new })
+        .inspect_err(|_| recovery::start_another(&arguments, start.elapsed()))
 }
 
 fn has(name: &str) -> bool {

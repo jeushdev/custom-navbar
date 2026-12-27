@@ -30,6 +30,7 @@ pub mod popup;
 pub mod power;
 pub mod quick_settings;
 pub mod recent;
+pub mod recovery;
 pub mod registry;
 pub mod saved;
 pub mod scene;

@@ -10,8 +10,14 @@ Easy to change later. Newest last.
 - The switcher shows live previews only. The C# dock also took still pictures, because its frames lagged behind the
   previews. Here both move in the same step.
 - What the dock keeps is replaced in one step by `saved.rs`. A file that can't be read stays beside it as `*.unreadable.json`.
-- If drawing fails, for example because the graphics driver was updated, a new dock takes over. If that one fails within
-  30 seconds, it gives up and the Windows taskbar comes back.
+- If drawing fails, for example because the graphics driver was updated, a new dock takes over. The next ones wait 2, 10 and
+  30 seconds. If the fourth fails within 30 seconds too, the Windows taskbar stays. `recovery.rs` counts.
+- After a crash the safeguard brings the taskbar back and starts a new dock. It doesn't after Ctrl+Alt+B or Task Manager.
+  There is only a safeguard while the taskbar is hidden.
+- A music player gets 0.4 seconds to answer, so one that hangs doesn't hold up the clock and the apps.
+- The Start menu is read again if it was empty, as can happen right after signing in, and when an unknown program opens.
+- The dock asks for the keys again every 30 seconds, because Windows drops a listener that was slow without saying so.
+- When the screen or its scaling changes, whatever is open closes, except Customize, which opens again at its new place.
 - If the safeguard process ends, the dock starts a new one. Without a safeguard the taskbar is never hidden.
 - This dock keeps its settings in `~/.dockcraft`. The first time, it copies those of the C# dock from `~/.custom-dock`, and it
   never writes there. After that, a change in one doesn't reach the other. Both refuse to run at the same time.

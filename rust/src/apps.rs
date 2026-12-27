@@ -1,7 +1,7 @@
 //! The apps on the dock: the pinned ones first, then the other open ones, each with its windows.
 use crate::icon::{self, Icon};
 use crate::windows_list::{app_windows, Window};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use windows::core::{h, PWSTR};
@@ -98,12 +98,27 @@ pub struct Apps {
     keys: HashMap<Window, String>,
     icons: HashMap<Folded, Option<Arc<Icon>>>,
     order: Vec<String>,
+    /// Programs that were not in the Start menu when it was read. They may be new.
+    strangers: HashSet<Folded>,
+    has_new_stranger: bool,
 }
 
 impl Apps {
     pub fn set_start_menu(&mut self, menu: StartMenu) {
         self.menu = menu;
         self.keys.clear(); // Windows seen before the app list loaded were filed under their exe path.
+        self.icons.retain(|_, icon| icon.is_some());
+        self.has_new_stranger = false;
+    }
+
+    /// Whether the Start menu could not be read, as can happen right after signing in.
+    pub fn lacks_menu(&self) -> bool {
+        self.menu.apps.is_empty()
+    }
+
+    /// Whether a program opened that could have been installed since the Start menu was read.
+    pub fn has_new_stranger(&self) -> bool {
+        self.has_new_stranger
     }
 
     pub fn list(&mut self, pinned: &[String], active: Window) -> Vec<DockItem> {
@@ -139,7 +154,10 @@ impl Apps {
         }
         let path = window.process_path().unwrap_or_default();
         let id = window.app_id().filter(|id| path.is_empty() || self.menu.names.contains_key(&id.as_str().into()));
-        let key = id.or_else(|| self.menu.ids_by_path.get(&path.as_str().into()).cloned()).unwrap_or(path);
+        let key = id.or_else(|| self.menu.ids_by_path.get(&path.as_str().into()).cloned()).unwrap_or_else(|| {
+            self.has_new_stranger |= !path.is_empty() && self.strangers.insert(path.as_str().into());
+            path
+        });
         self.keys.insert(window, key.clone());
         key
     }

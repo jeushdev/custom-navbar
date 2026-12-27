@@ -2,13 +2,14 @@
 //! clicked, opened or changed, but the docks can be seen: cargo test --test behaviour -- --ignored
 use dockcraft::quick_settings;
 use dockcraft::settings::BarSpot;
-use dockcraft::testing::{open_samples, tell_threads, window_of, Driver, Test};
+use dockcraft::testing::{child_of, open_samples, tell_threads, window_of, Driver, Test};
 use dockcraft::widget_state::Kind;
 use std::cell::RefCell;
 use std::thread::sleep;
 use std::time::Duration;
 use windows::core::w;
 use windows::Win32::Foundation::*;
+use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const APP: u32 = Test::APP_IN_FRONT | Test::COVERED;
@@ -545,6 +546,14 @@ fn switches_windows() {
         "{}",
         dock.log()
     );
+
+    // Another screen closes it.
+    dock.ask(Test::SWITCH_STEP, 1);
+    dock.until("it shows again", |dock| dock.switcher().0);
+    let [left, top, right, bottom] = dock.area;
+    dock.change_screen([left, top, right - 200, bottom], 100);
+    dock.until("it closes", |dock| !dock.switcher().0);
+    assert_eq!(dock.log().lines().count(), 2, "it goes to no window");
 }
 
 /// A window that the dock takes for the taskbar. The real one is left alone.
@@ -646,6 +655,27 @@ fn gives_the_taskbar_back_whatever_happens() {
         is_given_back(&mut dock, "closing");
         assert!(dock.settings().hide_taskbar);
     }
+
+    // A crash that also damages the settings. A new dock comes, and it starts as for the person's other settings.
+    let mut dock = start("taskbar", 0);
+    let guard = hide(&mut dock);
+    sleep(Duration::from_millis(500)); // The safeguard has read them by then.
+    std::fs::write(dock.settings_file(), "{ broken").unwrap();
+    crash(dock.process.id());
+    dock.process.wait().unwrap();
+    let start = std::time::Instant::now();
+    let new = loop {
+        let new = child_of(guard).filter(|new| unsafe { IsWindowVisible(window_of(*new, "Dockcraft")) }.as_bool());
+        if let Some(new) = new {
+            break new;
+        }
+        assert!(start.elapsed() < Duration::from_secs(8), "no new dock");
+        sleep(Duration::from_millis(15));
+    };
+    let is_back = is_shown() && dock.log().ends_with("Taskbar state 2\n");
+    crash(new);
+    assert!(is_back, "{}", dock.log());
+    assert!(dock.settings_file().with_extension("unreadable.json").exists());
 }
 
 #[test]
@@ -663,13 +693,59 @@ fn starts_over_when_drawing_fails() {
         assert!(start.elapsed() < Duration::from_secs(8), "the second dock does not show");
         sleep(Duration::from_millis(15));
     }
-    // Failing again at once, it gives up.
-    unsafe {
-        let _ = PostMessageW(window_of(second, "Dockcraft"), Test::MESSAGE, WPARAM(Test::FAIL), None);
+    // Failing again and again, it gives up.
+    let (mut failing, mut count) = (second, 1);
+    loop {
+        unsafe {
+            let _ = PostMessageW(window_of(failing, "Dockcraft"), Test::MESSAGE, WPARAM(Test::FAIL), None);
+        }
+        while !window_of(failing, "Dockcraft").is_invalid() {
+            assert!(start.elapsed() < Duration::from_secs(40), "dock {count} goes on");
+            sleep(Duration::from_millis(15));
+        }
+        let wait = std::time::Instant::now();
+        let next = loop {
+            let next = child_of(failing).filter(|next| !window_of(*next, "Dockcraft").is_invalid());
+            if next.is_some() || wait.elapsed() > Duration::from_secs(4) {
+                break next;
+            }
+            sleep(Duration::from_millis(15));
+        };
+        let Some(next) = next else { break };
+        (failing, count) = (next, count + 1);
     }
-    while !window_of(second, "Dockcraft").is_invalid() {
-        assert!(start.elapsed() < Duration::from_secs(10), "it goes on");
-        sleep(Duration::from_millis(15));
+    assert_eq!(count, 4, "new docks");
+}
+
+/// Ends a process the way a crash does, without a report to Microsoft.
+fn crash(process: u32) {
+    unsafe {
+        let process = OpenProcess(PROCESS_TERMINATE, false, process).unwrap();
+        TerminateProcess(process, 0xC000_0005).unwrap();
+        let _ = CloseHandle(process);
+    }
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn joins_a_new_explorer() {
+    let dock = start("explorer", 0);
+    unsafe { SendMessageW(dock.window, RegisterWindowMessageW(w!("TaskbarCreated")), None, None) };
+    assert_eq!(dock.log(), "Explorer is back\n");
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn starts_with_damaged_settings() {
+    for (i, text) in
+        ["", "{ broken", "[]", r#"{"Edge":9,"Pinned":5}"#, "{\"Look\":null}", "\u{0}\u{0}\u{0}"].iter().enumerate()
+    {
+        let folder = Driver::new_folder(&format!("damaged-{i}"));
+        std::fs::write(folder.join("settings.json"), text).unwrap();
+        std::fs::write(folder.join("widgets.json"), text).unwrap();
+        let program = std::path::Path::new(env!("CARGO_BIN_EXE_dockcraft"));
+        let mut dock = Driver::start_in(folder, program, Driver::usual_area(), 0, 0);
+        dock.until("it shows", |dock| !dock.state().away);
     }
 }
 
@@ -901,4 +977,44 @@ fn installs_with_one_click() {
     assert_eq!(std::fs::read(places.program()).unwrap(), b"not a real program");
     Places::forget_pretended(&folder);
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn follows_a_changed_screen() {
+    let mut dock = start_with_bar("screen", 0);
+    let whole = dock.area;
+    let [left, top, _, bottom] = whole;
+    let small = [left + 100, top, left + 1000, bottom - 100];
+    // With everything open that can be.
+    dock.ask(Test::SET_MENU_CHOICE, 28);
+    let (x, y) = dock.part(1);
+    dock.send(WM_RBUTTONUP, x, y);
+    dock.click(dock.part(0), WM_LBUTTONDOWN, WM_LBUTTONUP);
+    dock.until("Start opens", |dock| dock.panel().open);
+    for (area, percent) in [(small, 100), (whole, 130), ([0; 4], 100), (small, 115), (whole, 100)] {
+        let is_real = area != [0; 4];
+        let before = dock.place();
+        dock.change_screen(area, percent);
+        if !is_real {
+            sleep(Duration::from_millis(200));
+            assert_eq!(dock.place(), before, "without a screen it waits for the next");
+            continue;
+        }
+        dock.until("it follows", |dock| dock.place() != before && !dock.panel().open && !dock.state().moving);
+        assert!(dock.sees("Dockcraft Customize"));
+        let mut customize = RECT::default();
+        unsafe { GetWindowRect(dock.window("Dockcraft Customize"), &mut customize).unwrap() };
+        let (place, bar) = (dock.place(), bar(&dock).place());
+        for place in [place, bar, customize] {
+            let is_inside =
+                place.left >= area[0] && place.top >= area[1] && place.right <= area[2] && place.bottom <= area[3];
+            assert!(is_inside, "{place:?} in {area:?} at {percent} %");
+        }
+        assert!(area[3] - place.bottom < 40 && place.right <= bar.left, "{place:?} beside {bar:?}");
+        let (x, y) = dock.part(0);
+        assert!(x > place.left && x < place.right && y > place.top && y < place.bottom);
+    }
+    dock.click(dock.part(0), WM_LBUTTONDOWN, WM_LBUTTONUP);
+    dock.until("Start still opens", |dock| dock.panel().open && !dock.panel().moving);
 }

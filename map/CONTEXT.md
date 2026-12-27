@@ -22,7 +22,7 @@ Paths are in `rust/src/`. "Also moves" is the first ring only.
 | Apps and windows | `apps.rs`, `windows_list.rs`, `pins.rs`, `newcomer.rs` | Dock, Start panel, Alt+Tab, and what a new person starts with |
 | Start panel | `panel.rs`, `lookup.rs`, `search.rs`, `files.rs`, `pages.rs`, `text_box.rs`, `power.rs` | `text_box.rs` is also what people type in on widgets |
 | Keys and Alt+Tab | `keys.rs`, `input.rs`, `switcher.rs`, `switch_scene.rs` | `input.rs` is used nearly everywhere the mouse is |
-| Tray and taskbar | `tray.rs`, `taskbar.rs` | The second process that brings the taskbar back, started in `main.rs` |
+| Tray, taskbar and coming back after a crash | `tray.rs`, `taskbar.rs`, `recovery.rs` | The second process that brings the taskbar back, started in `main.rs` |
 | Readings | `watch.rs`, `status.rs`, `usage.rs`, `dates.rs` | Dock, status bar and its panel, widgets |
 | Status bar and its panel | `status_bar.rs`, `status_panel.rs`, `status_art.rs`, `card.rs`, `quick_settings.rs`, `dock/status_area.rs` | `card.rs` is also the installer's window. The dock leaves out what the bar shows |
 | Pop-ups of Windows, and menus for devices, languages, recent files and Start | `flyouts.rs`, `devices.rs`, `languages.rs`, `recent.rs`, `system_menu.rs` | They open from the dock and the status bar: `dock.rs`, `dock/status_area.rs`, `status_panel.rs`. `flyouts.rs` finds the pop-ups by names inside Windows, which an update of Windows can change |

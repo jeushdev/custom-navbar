@@ -22,6 +22,7 @@ use crate::panel::{self, Panel, Wish};
 use crate::popup::{keep_on, Popup, BACK};
 use crate::power::Power;
 use crate::recent;
+use crate::recovery;
 use crate::scene::{DockEdge, SceneKind};
 use crate::scenery::Scenery;
 use crate::search::{self, Target};
@@ -94,6 +95,7 @@ const TIP_DELAY: u32 = 600;
 // How far the mouse goes before it drags. Longer on a button, so an unsteady click still counts as a click.
 const DRAG_FROM: f64 = 6.0;
 const DRAG_FROM_BUTTON: f64 = 18.0;
+const SMALLEST_SCREEN: i32 = 300;
 /// This near to a side of the screen, that side becomes the dock's place.
 const SIDE_ZONE: f64 = 90.0;
 
@@ -274,6 +276,12 @@ unsafe fn edge_message(message: u32, window: HWND) {
     SHAppBarMessage(message, &mut data);
 }
 
+/// The message that Windows sends to all windows when Explorer has started.
+fn explorer_is_back() -> u32 {
+    static MESSAGE: OnceLock<u32> = OnceLock::new();
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
 /// A test gets places of its own, if it has put a program there.
 fn installed_places(settings_file: &Path, is_test: bool) -> Option<Places> {
     if is_test {
@@ -328,8 +336,11 @@ impl Frames {
         thread::spawn(move || {
             while woken.recv().is_ok() {
                 while runs.load(Ordering::Acquire) {
+                    let start = Instant::now();
                     if unsafe { DwmFlush() }.is_err() {
                         thread::sleep(Duration::from_millis(16)); // While the screen is off, for example.
+                    } else if start.elapsed() < Duration::from_millis(1) {
+                        thread::sleep(Duration::from_millis(1)); // Else it would spin if Windows does not make it wait.
                     }
                     // A busy dock gets one message, not a queue of them.
                     if !waits.swap(true, Ordering::AcqRel)
@@ -620,14 +631,24 @@ impl Dock {
     }
 
     fn screen_changed(&mut self) -> Result<()> {
-        if self.test.is_some() {
+        let (screen, area, scale) = match &self.test {
+            Some(test) => {
+                let Some((area, scale)) = test.new_screen else { return Ok(()) };
+                (area, area, scale)
+            }
+            None => (main_screen(), free_area(), scale_at(free_area())),
+        };
+        // While screens are switched, there can be a moment without any.
+        let is_real = area.2 - area.0 > SMALLEST_SCREEN && area.3 - area.1 > SMALLEST_SCREEN;
+        if !is_real || (screen, area, scale) == (self.screen, self.area, self.screen_scale) {
             return Ok(());
         }
-        let (screen, area) = (main_screen(), free_area());
-        let scale = scale_at(area);
-        if (screen, area, scale) == (self.screen, self.area, self.screen_scale) {
-            return Ok(());
-        }
+        // Whatever is open belongs to the old screen.
+        self.end_drag();
+        self.hover(None)?;
+        self.dismiss_panel(false);
+        self.tray_list.hide();
+        self.switcher.finish()?;
         (self.screen, self.area) = (screen, area);
         widgets::set_area(area, scale)?;
         unsafe {
@@ -644,7 +665,28 @@ impl Dock {
         self.screen_scale = scale;
         self.arrange_bar()?;
         self.draw_dock()?;
-        self.put_in_place(None)
+        self.put_in_place(None)?;
+        if self.customize.is_open {
+            self.open_customize(self.customize.is_setup)?;
+        }
+        Ok(())
+    }
+
+    /// A new Explorer knows nothing of the dock, and would not tell it about full screen apps.
+    fn join_explorer(&mut self) -> Result<()> {
+        self.full_screen = false;
+        if let Some(test) = &self.test {
+            test.log("Explorer is back");
+            return Ok(());
+        }
+        unsafe {
+            edge_message(ABM_REMOVE, self.input);
+            edge_message(ABM_NEW, self.input);
+        }
+        if self.settings.hide_taskbar && self.settings.taskbar_state_before.is_some() {
+            self.taskbar.keep_hidden();
+        }
+        Ok(())
     }
 
     // Clicks.
@@ -790,6 +832,9 @@ impl Dock {
         if self.status.panel.as_ref().is_some_and(|panel| panel.card.window == window) {
             return self.handle_status_panel(message, w, l);
         }
+        if message == explorer_is_back() {
+            return Some((self.join_explorer(), None));
+        }
         let done = match message {
             START_KEY => self.toggle_panel(),
             SWITCH_STEP => self.switch_step(w.0 as isize),
@@ -869,24 +914,14 @@ fn middle(place: RECT) -> (i32, i32) {
     ((place.left + place.right) / 2, (place.top + place.bottom) / 2)
 }
 
-/// Given to a dock that takes the place of one that failed.
-pub const RESTARTED: &str = "--restarted";
-
-/// Drawing fails when the graphics driver is updated or crashes, for example. A new dock then takes over. If that one
-/// fails right away too, there is no use in going on, and the Windows taskbar comes back.
+/// Ends this dock and lets a new one take over.
 pub fn start_over(problem: Error) -> ! {
     let lived = STARTED.get().map_or(Duration::ZERO, Instant::elapsed);
     if let Some(mut dock) = DOCK.with(|cell| cell.try_borrow_mut().ok()?.take()) {
         dock.taskbar.show(&mut dock.settings, true);
     }
     widgets::abandon();
-    let arguments: Vec<_> = std::env::args_os().skip(1).filter(|argument| argument != RESTARTED).collect();
-    let is_second = std::env::args_os().any(|argument| argument == RESTARTED);
-    if !is_second || lived > Duration::from_secs(30) {
-        if let Ok(program) = std::env::current_exe() {
-            let _ = std::process::Command::new(program).args(arguments).arg(RESTARTED).spawn();
-        }
-    }
+    recovery::start_another(&std::env::args_os().skip(1).collect::<Vec<_>>(), lived);
     eprintln!("the dock could not draw: {problem}");
     std::process::exit(1)
 }

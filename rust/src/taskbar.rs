@@ -1,16 +1,20 @@
 //! Hides the Windows taskbar and brings it back. A small second process brings it back if the dock crashes, and
 //! Ctrl+Alt+B ends a dock that hangs.
+use crate::recovery;
 use crate::settings::Settings;
 use crate::windows_list::{windows_of_class, Window};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT};
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// What comes after it are the arguments of the dock, for the one that takes over after a crash.
+const THEN: &str = "--then";
 /// Tests hide windows of their own, and only write down what the real taskbar would be told.
 const TEST_CLASS: &str = "Dockcraft test taskbar";
 
@@ -100,6 +104,7 @@ impl Taskbar {
             if self.bars.test_log.is_some() {
                 command.arg("--test");
             }
+            command.arg(THEN).args(std::env::args_os().skip(1));
             command.spawn().ok()
         });
         self.guard.is_some()
@@ -129,11 +134,16 @@ impl Taskbar {
     }
 }
 
-/// What the second process does: it waits for the dock to end, or for Ctrl+Alt+B to end it, then brings the taskbar back.
+/// What the second process does: it waits for the dock to end, or for Ctrl+Alt+B to end it, then brings the taskbar
+/// back. After a crash it starts a new dock too.
 pub fn guard(dock: u32, settings_file: &Path, is_test: bool) {
+    let (start, mut crashed) = (Instant::now(), false);
+    let at_start = Settings::load(settings_file);
     unsafe {
         // If it can't be opened, the dock ended before this process started.
-        if let Ok(dock) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, dock) {
+        if let Ok(dock) =
+            OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, dock)
+        {
             if !is_test {
                 let _ = RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B' as u32);
             }
@@ -145,7 +155,16 @@ pub fn guard(dock: u32, settings_file: &Path, is_test: bool) {
                     }
                 }
             }
+            let mut code = 0;
+            crashed = GetExitCodeProcess(dock, &mut code).is_ok() && recovery::is_crash(code);
         }
     }
-    Bars::new(settings_file, is_test).restore(&mut Settings::load(settings_file), settings_file);
+    let mut settings = Settings::load(settings_file);
+    // The crash may have damaged the file, but the taskbar has to come back in any case.
+    settings.taskbar_state_before = settings.taskbar_state_before.or(at_start.taskbar_state_before);
+    Bars::new(settings_file, is_test).restore(&mut settings, settings_file);
+    if crashed {
+        let arguments: Vec<_> = std::env::args_os().skip_while(|argument| argument != THEN).skip(1).collect();
+        recovery::start_another(&arguments, start.elapsed());
+    }
 }

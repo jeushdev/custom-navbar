@@ -1,12 +1,16 @@
 //! Battery, network and the track that is playing.
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::channel;
 use std::sync::Arc;
-use windows::core::Result;
+use std::time::Duration;
+use windows::core::{Error, Result, RuntimeType};
+use windows::Foundation::{AsyncOperationCompletedHandler, IAsyncOperation};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback,
 };
 use windows::Networking::Connectivity::{NetworkInformation, NetworkStatusChangedEventHandler};
+use windows::Win32::Foundation::ERROR_TIMEOUT;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,12 +68,29 @@ pub fn network_news() -> Arc<AtomicBool> {
     news
 }
 
+/// How long a player may take to answer. One that hangs would hold up the clock and the apps too.
+const PATIENCE: Duration = Duration::from_millis(400);
+
+/// Waits for the answer, but not forever.
+fn finish<T: RuntimeType + 'static>(asked: &IAsyncOperation<T>, patience: Duration) -> Result<T> {
+    let (send, done) = channel();
+    asked.SetCompleted(&AsyncOperationCompletedHandler::new(move |_, _| {
+        let _ = send.send(());
+        Ok(())
+    }))?;
+    if done.recv_timeout(patience).is_err() {
+        let _ = asked.Cancel();
+        return Err(Error::from_hresult(ERROR_TIMEOUT.to_hresult()));
+    }
+    asked.GetResults()
+}
+
 /// Talks to the player that has the media keys. Its calls wait for the player, so use it away from the dock's own thread.
 pub struct Media(Manager);
 
 impl Media {
     pub fn new() -> Result<Self> {
-        Ok(Media(Manager::RequestAsync()?.get()?))
+        Ok(Media(finish(&Manager::RequestAsync()?, Duration::from_secs(5))?))
     }
 
     /// The title, the artist, whether it plays and how far it is, from 0 to 1.
@@ -98,7 +119,7 @@ impl Media {
     /// The player can also exit between finding it and reading it.
     fn playing(&self) -> Option<(String, String, bool)> {
         let session = self.0.GetCurrentSession().ok()?;
-        let media = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
+        let media = finish(&session.TryGetMediaPropertiesAsync().ok()?, PATIENCE).ok()?;
         let (title, artist) = (media.Title().ok()?.to_string(), media.Artist().unwrap_or_default().to_string());
         if title.trim().is_empty() {
             return None;
@@ -111,14 +132,27 @@ impl Media {
     }
 
     pub fn previous(&self) -> Result<bool> {
-        self.0.GetCurrentSession()?.TrySkipPreviousAsync()?.get()
+        finish(&self.0.GetCurrentSession()?.TrySkipPreviousAsync()?, PATIENCE)
     }
 
     pub fn play_or_pause(&self) -> Result<bool> {
-        self.0.GetCurrentSession()?.TryTogglePlayPauseAsync()?.get()
+        finish(&self.0.GetCurrentSession()?.TryTogglePlayPauseAsync()?, PATIENCE)
     }
 
     pub fn next(&self) -> Result<bool> {
-        self.0.GetCurrentSession()?.TrySkipNextAsync()?.get()
+        finish(&self.0.GetCurrentSession()?.TrySkipNextAsync()?, PATIENCE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn does_not_wait_forever_for_a_player() {
+        let start = Instant::now();
+        assert!(finish(&Manager::RequestAsync().unwrap(), Duration::ZERO).is_err());
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 }
