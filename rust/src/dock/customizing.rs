@@ -33,6 +33,11 @@ impl Dock {
     }
 
     pub(super) fn change_look(&mut self, change: Change) -> Result<()> {
+        if let (Change::Tint(tint), Some(design)) = (change, &self.own_scene) {
+            let mut design = Design::clone(design);
+            design.glass = tint;
+            return self.change_design(design);
+        }
         let is_known = self.settings.look.change(change);
         match change {
             Change::Edge(edge) if edge != self.settings.edge => {
@@ -40,9 +45,13 @@ impl Dock {
                 self.keep_moving();
             }
             Change::Edge(_) => return Ok(()),
-            Change::Scenery(Some(kind)) => self.settings.scene = kind,
+            Change::Scenery(Some(kind)) => {
+                self.settings.scene = kind;
+                self.leave_own_scene();
+            }
             Change::Original => {
                 self.settings.scene = SceneKind::Snow;
+                self.leave_own_scene();
                 (self.settings.big_status_bar, self.settings.status_bar_spot) = (false, BarSpot::BottomRight);
                 if self.settings.edge != DockEdge::Bottom {
                     self.move_to_edge(DockEdge::Bottom)?;
@@ -55,9 +64,8 @@ impl Dock {
         if let Change::Edge(_) = change {
             return Ok(());
         }
+        self.show_glass()?;
         let look = &self.settings.look;
-        let new_glass = self.view.graphics().style() != look.style();
-        self.view.graphics().set_style(look.style());
         (self.scenery.is_off, self.panel.scenery.is_off) = (look.no_scenery, look.no_scenery);
         let from = middle(self.place());
         self.arrange_bar()?;
@@ -71,8 +79,17 @@ impl Dock {
         if matches!(change, Change::Scenery(_) | Change::Original) {
             self.scenery.regrow()?;
         }
-        widgets::set_look(self.settings.scene, !self.settings.look.no_scenery)?;
-        if new_glass && self.customize.is_open {
+        widgets::set_look(self.theme(), !self.settings.look.no_scenery, true)
+    }
+
+    /// Takes over the glass that was chosen, or that comes with the scene.
+    pub(super) fn show_glass(&mut self) -> Result<()> {
+        let style = self.settings.look.in_theme(&self.theme()).style();
+        if self.view.graphics().style() == style {
+            return Ok(());
+        }
+        self.view.graphics().set_style(style);
+        if self.customize.is_open {
             self.customize.refresh_glass()?;
         }
         Ok(())

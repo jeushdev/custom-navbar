@@ -1,6 +1,8 @@
 //! What the window switcher shows. Each scenery of the dock has its own: in the snow every window is a wooden sign and a
 //! snowman hops to the chosen one, under cherry blossom they hang from a branch, and on grass they are the cars of a train.
 //! The screen is always 960 units wide here.
+use crate::canvas::Canvas;
+use crate::design::{AltTab, Design, Hanging, Part, Theme};
 use crate::graphics::{Font, Graphics, Pen, Place, Text};
 use crate::icon::Icon;
 use crate::scene::SceneKind;
@@ -143,6 +145,44 @@ impl Sign {
     }
 }
 
+/// The colors of what is not drawn from pixels.
+struct Paint {
+    post: u32,
+    post_light: u32,
+    /// Lies on the signs, and flies off when the friend hops.
+    cap: u32,
+    rope: u32,
+    petals: [u32; 2],
+    cars: [u32; 6],
+    roof: u32,
+}
+
+const PAINT: Paint = Paint {
+    post: POST,
+    post_light: POST_LIGHT,
+    cap: SNOW,
+    rope: ROPE,
+    petals: [PETAL, DARK_PETAL],
+    cars: CAR_COLORS,
+    roof: ROOF,
+};
+
+impl Paint {
+    fn of(design: &Design) -> Self {
+        let wood = design.color(b'6');
+        let lighter = u32::from_be_bytes(wood.to_be_bytes().map(|part| part.saturating_add(0x2C)));
+        Paint {
+            post: wood,
+            post_light: lighter,
+            cap: design.color(b'1'),
+            rope: design.color(b'9'),
+            petals: [design.color(b'f'), design.color(b'F')],
+            cars: [b'9', b'5', b'7', b'F', b'4', b'3'].map(|letter| design.color(letter)),
+            roof: design.color(b'w'),
+        }
+    }
+}
+
 /// Square pixels, each a few units wide.
 struct Pixels {
     width: i32,
@@ -173,6 +213,10 @@ impl Pixels {
         let mut pixels = Pixels::new(width, rows.len() as i32);
         pixels.sprite(rows, 0, rows.len() as i32 - 1);
         pixels
+    }
+
+    fn from(canvas: Canvas) -> Self {
+        Pixels { width: canvas.width, height: canvas.height, colors: canvas.premultiplied() }
     }
 
     fn draw(&self, pen: &Pen, x: f32, y: f32, cell: f32) -> Result<()> {
@@ -234,24 +278,34 @@ pub struct SwitchScene {
     pub presence: f32,
     height: f32,
     scenery: Scenery,
+    paint: Paint,
     bits: Vec<Bit>,
     random: Cell<u32>,
 }
 
 impl SwitchScene {
     /// Starts with this sign already chosen, before anything shows. The height is in units.
-    pub fn new(kind: SceneKind, signs: Vec<Sign>, chosen: usize, height: f32) -> Self {
-        let scenery = match kind {
-            SceneKind::Snow => {
+    pub fn new(theme: &Theme, signs: Vec<Sign>, chosen: usize, height: f32) -> Self {
+        let scenery = match theme {
+            Theme::Own(design) => own_scenery(design),
+            Theme::Ready(SceneKind::Snow) => {
                 Scenery::Trail { ground: snowy_ground(), snowman: Pixels::of(SNOWMAN, 10), at: Spring::default() }
             }
-            SceneKind::CherryBlossom => Scenery::Branch { blossoms: blossoming_branch(), angles: vec![] },
-            SceneKind::Grass => {
+            Theme::Ready(SceneKind::CherryBlossom) => Scenery::Branch { blossoms: blossoming_branch(), angles: vec![] },
+            Theme::Ready(SceneKind::Grass) => {
                 Scenery::Train { rails: rails(), engine: Pixels::of(ENGINE, 23), middle: Spring::default() }
             }
         };
-        let mut scene =
-            SwitchScene { signs, chosen, presence: 0.0, height, scenery, bits: vec![], random: Cell::new(0x9E37_79B9) };
+        let mut scene = SwitchScene {
+            signs,
+            chosen,
+            presence: 0.0,
+            height,
+            scenery,
+            paint: theme.own().map_or(PAINT, |design| Paint::of(design)),
+            bits: vec![],
+            random: Cell::new(0x9E37_79B9),
+        };
         scene.settle();
         scene.place_signs();
         scene
@@ -273,8 +327,9 @@ impl SwitchScene {
         }
         let x = middle(self.signs[index].place);
         let ground = self.ground();
+        let (cap, petals) = (self.paint.cap, self.paint.petals);
         match &mut self.scenery {
-            Scenery::Trail { .. } => self.scatter(x, ground - 4.0, -direction * 40.0, -60.0, CELL, &[SNOW]),
+            Scenery::Trail { .. } => self.scatter(x, ground - 4.0, -direction * 40.0, -60.0, CELL, &[cap]),
             Scenery::Branch { angles, .. } => {
                 for (i, angle) in angles.iter_mut().enumerate() {
                     angle.speed -= direction
@@ -284,7 +339,7 @@ impl SwitchScene {
                             _ => 0.25,
                         };
                 }
-                self.scatter(x, 80.0, -direction * 30.0, 110.0, 8.0, &[PETAL, DARK_PETAL]);
+                self.scatter(x, 80.0, -direction * 30.0, 110.0, 8.0, &petals);
             }
             Scenery::Train { .. } => (),
         }
@@ -448,7 +503,7 @@ impl SwitchScene {
                             (knot, knot_height(knot)),
                             (middle(sign.place) + side * sign.place.width * 0.32, sign.place.y),
                             2.5,
-                            ROPE,
+                            self.paint.rope,
                         )?;
                     }
                     self.draw_sign(pen, graphics, i)?;
@@ -469,9 +524,9 @@ impl SwitchScene {
         art.draw(pen, (SCREEN_WIDTH - 232.0 * CELL) / 2.0, ground - 20.0 * CELL, CELL)?;
         for sign in &self.signs {
             let (middle, top, foot) = (middle(sign.place), sign.place.y + sign.place.height - 4.0, ground + 6.0);
-            pen.fill(place(middle - 5.0, top, 10.0, foot - top), 0.0, POST)?;
-            pen.fill(place(middle - 5.0, top, 4.0, foot - top), 0.0, POST_LIGHT)?;
-            pen.fill(place(middle - 14.0, foot - 5.0, 28.0, 9.0), 0.0, SNOW)?;
+            pen.fill(place(middle - 5.0, top, 10.0, foot - top), 0.0, self.paint.post)?;
+            pen.fill(place(middle - 5.0, top, 4.0, foot - top), 0.0, self.paint.post_light)?;
+            pen.fill(place(middle - 14.0, foot - 5.0, 28.0, 9.0), 0.0, self.paint.cap)?;
         }
         // The snowman hops behind the signs.
         let last = self.signs.len() - 1;
@@ -480,12 +535,12 @@ impl SwitchScene {
         let x = middle(self.signs[from].place) * (1.0 - part)
             + middle(self.signs[(from + 1).min(last)].place) * part
             + 12.0;
-        snowman.draw(pen, x, ground + 8.0 - 13.0 * CELL - (at - at.round()).abs() * 70.0, CELL)?;
+        snowman.draw(pen, x, ground + 8.0 - snowman.height as f32 * CELL - (at - at.round()).abs() * 70.0, CELL)?;
         for (i, sign) in self.signs.iter().enumerate() {
             self.draw_sign(pen, graphics, i)?;
             let at = sign.place;
-            pen.fill(place(at.x + 8.0, at.y - 5.0, at.width - 16.0, 7.0), 3.0, SNOW)?;
-            pen.fill(place(at.x + at.width * 0.55, at.y - 9.0, at.width * 0.25, 8.0), 3.0, SNOW)?;
+            pen.fill(place(at.x + 8.0, at.y - 5.0, at.width - 16.0, 7.0), 3.0, self.paint.cap)?;
+            pen.fill(place(at.x + at.width * 0.55, at.y - 9.0, at.width * 0.25, 8.0), 3.0, self.paint.cap)?;
         }
         Ok(())
     }
@@ -503,7 +558,7 @@ impl SwitchScene {
         rails.draw(pen, 0.0, rail - 8.0 * CELL, CELL)?;
         let front = self.car_x(0) - 23.0 * ENGINE_CELL - 18.0;
         if front + CAR_STEP > 0.0 {
-            engine.draw(pen, front, rail - 14.0 - 11.0 * ENGINE_CELL, ENGINE_CELL)?;
+            engine.draw(pen, front, rail - 14.0 - engine.height as f32 * ENGINE_CELL, ENGINE_CELL)?;
             for x in [22.0, 66.0, 128.0] {
                 wheel(front + x)?;
             }
@@ -520,8 +575,8 @@ impl SwitchScene {
             pen.fill(place(x + 10.0, rail - 32.0, CAR_WIDTH - 20.0, 10.0), 0.0, IRON)?;
             let (body, roof) =
                 (place(x, top - 4.0, CAR_WIDTH, 190.0), place(x - 6.0, top - 14.0, CAR_WIDTH + 12.0, 14.0));
-            pen.fill(body, 8.0, CAR_COLORS[i % CAR_COLORS.len()])?;
-            pen.fill(roof, 5.0, ROOF)?;
+            pen.fill(body, 8.0, self.paint.cars[i % self.paint.cars.len()])?;
+            pen.fill(roof, 5.0, self.paint.roof)?;
             pen.fill(place(x, top + 176.0, CAR_WIDTH, 4.0), 0.0, SHINE)?;
             for at in [46.0, 86.0, CAR_WIDTH - 86.0, CAR_WIDTH - 46.0] {
                 wheel(x + at)?;
@@ -664,6 +719,90 @@ fn noise(x: i32, y: i32) -> u32 {
     (n ^ (n >> 16)) & 0xffff
 }
 
+/// The same three in a scene that somebody made.
+fn own_scenery(design: &Design) -> Scenery {
+    use crate::own_art::{stamp, width_of};
+    let friend = |widest, highest| {
+        let art = design.art(Part::Friend, widest, highest);
+        let mut on = Canvas::new(width_of(&art), art.len() as i32);
+        stamp(&mut on, design, &art, 0, art.len() as i32 - 1, 1.0);
+        on
+    };
+    match design.alt_tab {
+        AltTab::Posts => {
+            let mut on = Canvas::new(232, 40);
+            let land = design.land(&mut on, (0, 232), 27, 1.0);
+            design.hang(&mut on, (0, 232), 28, 0.6, 1.0);
+            let (tall, small) = (design.art(Part::Tall, 16, 17), design.art(Part::Small, 7, 9));
+            for x in [3, 229 - width_of(&tall)] {
+                design.plant(&mut on, &land, &tall, x, 1.0);
+            }
+            for x in [38, 104, 176] {
+                design.plant(&mut on, &land, &small, x, 1.0);
+            }
+            Scenery::Trail { ground: Pixels::from(on), snowman: Pixels::from(friend(14, 14)), at: Spring::default() }
+        }
+        AltTab::Branch => {
+            let mut on = Canvas::new(240, 40);
+            let height = |x: i32| branch_height(x as f32).round() as i32;
+            for x in 0..240 {
+                let thick = (5.0 - x as f32 / 70.0).round() as i32;
+                design.ink(&mut on, x, height(x), b'6', 1, thick);
+                on.blend(x, height(x) + thick - 1, 0x4000_0000, 1, 1);
+            }
+            let small = design.art(Part::Small, 7, 8);
+            for (i, x) in (0..).zip((6..236).step_by(13)) {
+                let kind = match design.hanging {
+                    Hanging::Icicles | Hanging::Lights => Hanging::Vines,
+                    kind => kind,
+                };
+                let length = 5 + crate::canvas::noise(i, 6) % 6;
+                design.strand(&mut on, x, height(x) + 3, length, kind);
+                if i % 4 == 1 {
+                    stamp(&mut on, design, &small, x + 2, height(x) - 1, 1.0);
+                }
+            }
+            let art = design.art(Part::Friend, 12, 12);
+            stamp(&mut on, design, &art, 166, height(172) - 1, 1.0);
+            Scenery::Branch { blossoms: Pixels::from(on), angles: vec![] }
+        }
+        AltTab::Train => {
+            let mut on = Canvas::new(240, 60);
+            on.fill(0, 8, b't', 240, 1);
+            on.fill(0, 9, b'T', 240, 1);
+            design.ink(&mut on, 0, 12, b'1', 240, 1);
+            design.ink(&mut on, 0, 13, b'2', 240, 2);
+            design.ink(&mut on, 0, 15, b'3', 240, 45);
+            for x in 0..240 {
+                if x % 7 < 4 {
+                    design.ink(&mut on, x, 10, b'6', 1, 2);
+                }
+                (15..60).filter(|y| noise(x, *y) % 9 == 0).for_each(|y| design.ink(&mut on, x, y, b'2', 1, 1));
+            }
+            let small = design.art(Part::Small, 7, 6);
+            for x in [9, 37, 64, 98, 139, 170, 205, 229] {
+                stamp(&mut on, design, &small, x, 13, 1.0);
+            }
+            let driver = design.art(Part::Friend, 9, 8);
+            let high = driver.len() as i32;
+            let mut engine = Canvas::new(23, high + ENGINE.len() as i32);
+            for (row, y) in ENGINE.iter().zip(high..) {
+                for (letter, x) in row.bytes().zip(0..).filter(|(letter, _)| *letter != b'.') {
+                    let letter = match letter {
+                        b'r' => b'9',
+                        b'o' => b'F',
+                        b'i' => b'w',
+                        same => same,
+                    };
+                    design.ink(&mut engine, x, y, letter, 1, 1);
+                }
+            }
+            stamp(&mut engine, design, &driver, 19 - width_of(&driver) / 2, high + 1, 1.0);
+            Scenery::Train { rails: Pixels::from(on), engine: Pixels::from(engine), middle: Spring::default() }
+        }
+    }
+}
+
 fn snowy_ground() -> Pixels {
     const ICICLES: [i32; 13] = [0, 0, 1, 3, 1, 0, 0, 2, 1, 0, 0, 0, 0];
     let surface = |x: i32| (20.0 - 1.5 * (x as f32 / 11.0).sin() - 1.2 * (x as f32 / 5.0 + 2.0).sin()).round() as i32;
@@ -792,7 +931,7 @@ mod tests {
 
     fn scene(kind: SceneKind, count: usize) -> SwitchScene {
         let signs = (0..count).map(|i| Sign::new(Window(i as isize), format!("Window {i}"), None)).collect();
-        SwitchScene::new(kind, signs, 0, 600.0)
+        SwitchScene::new(&kind.into(), signs, 0, 600.0)
     }
 
     fn frames_until_still(scene: &mut SwitchScene) -> i32 {

@@ -62,11 +62,12 @@ impl Dock {
         if facts.time.is_empty() {
             return Ok(false); // Nothing is known yet.
         }
+        let theme = self.theme();
         let bar = match &mut self.status.bar {
             Some(bar) => bar,
             none => none.insert(StatusBar::new(self.view.graphics())?),
         };
-        let moved = bar.show(&facts, &self.settings, self.area, self.screen_scale)?;
+        let moved = bar.show(&facts, &self.settings, theme, self.area, self.screen_scale)?;
         if let Some(panel) = &mut self.status.panel {
             panel.show(&facts)?;
         }
@@ -297,6 +298,7 @@ impl Dock {
         self.dismiss_panel(false);
         self.tray_list.hide();
         self.status.previous = self.front();
+        let theme = self.theme();
         let panel = match &mut self.status.panel {
             Some(panel) => panel,
             none => none.insert(StatusPanel::new(self.view.graphics())?),
@@ -305,6 +307,7 @@ impl Dock {
             &self.latest.for_bar(),
             quick_settings::brightness(),
             &self.settings,
+            theme,
             StatusBar::spot(&self.settings),
             bar,
             rect(self.area),

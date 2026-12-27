@@ -1,9 +1,10 @@
 //! A small bar that is always there, except in full screen, with the time, battery and other readings as part of the scene.
 use crate::canvas::{round, Canvas};
 use crate::card::{Card, Frame};
+use crate::design::Theme;
 use crate::graphics::{Font, Graphics, Pen, Place, Style, Text, LIGHT};
 use crate::layout::BORDER;
-use crate::scene::{DockEdge, SceneKind};
+use crate::scene::DockEdge;
 use crate::settings::{BarSpot, Settings};
 use crate::status::Battery;
 use crate::status_art as art;
@@ -35,11 +36,11 @@ struct Item {
 }
 
 /// What the bar looks like and where it goes.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Choice {
     style: Style,
     no_scenery: bool,
-    scene: SceneKind,
+    scene: Theme,
     big: bool,
     spot: BarSpot,
     area: (i32, i32, i32, i32),
@@ -85,28 +86,37 @@ impl StatusBar {
     }
 
     /// Shows these facts, sized and placed as the person chose. Returns whether it takes up another place now.
-    pub fn show(&mut self, facts: &Facts, settings: &Settings, area: (i32, i32, i32, i32), scale: f32) -> Result<bool> {
+    pub fn show(
+        &mut self,
+        facts: &Facts,
+        settings: &Settings,
+        scene: Theme,
+        area: (i32, i32, i32, i32),
+        scale: f32,
+    ) -> Result<bool> {
         let choice = Choice {
             style: self.graphics.style(),
             no_scenery: settings.look.no_scenery,
-            scene: settings.scene,
+            scene,
             big: settings.big_status_bar,
             spot: Self::spot(settings),
             area,
             scale,
         };
-        if self.choice == Some(choice) && self.facts == *facts {
+        if self.choice.as_ref() == Some(&choice) && self.facts == *facts {
             return Ok(false);
         }
-        (self.choice, self.facts) = (Some(choice), facts.clone());
-        let size = self.arrange_items(choice)?;
+        (self.choice, self.facts) = (Some(choice.clone()), facts.clone());
+        let size = self.arrange_items(&choice)?;
         let moved = self.put_in_place(size)?;
         self.draw()?;
         Ok(moved)
     }
 
     fn put_in_place(&mut self, (width, height): (i32, i32)) -> Result<bool> {
-        let Some(Choice { no_scenery, scene, big, spot, area, scale, .. }) = self.choice else { return Ok(false) };
+        let Some(Choice { no_scenery, scene, big, spot, area, scale, .. }) = self.choice.clone() else {
+            return Ok(false);
+        };
         let gap = (GAP_TO_EDGE * scale).round() as i32;
         let right = area.2 - gap - width;
         let (left, top) = match spot {
@@ -133,7 +143,7 @@ impl StatusBar {
 
     /// The corner of the screen where windows have their buttons, if the bar would be on top of them.
     pub fn buttons_corner(&self) -> Option<RECT> {
-        let Choice { spot, area, scale, .. } = self.choice?;
+        let Choice { spot, area, scale, .. } = self.choice.clone()?;
         let size = (12.0 * scale) as i32;
         (spot == BarSpot::TopRight).then_some(RECT {
             left: area.2 - size,
@@ -152,7 +162,7 @@ impl StatusBar {
     }
 
     /// Lays out what this PC has, and returns the size of it all.
-    fn arrange_items(&mut self, Choice { big, scale, .. }: Choice) -> Result<(i32, i32)> {
+    fn arrange_items(&mut self, &Choice { big, scale, .. }: &Choice) -> Result<(i32, i32)> {
         let cell = cell(big, scale) as f32;
         let (pad_x, pad_y) = if big { (6.0, 2.0) } else { (3.0, 1.0) };
         let (item_pad, font, usual_gap) = if big { (7.0, 13.0, 7.0) } else { (4.0, 11.5, 4.0) };
@@ -230,8 +240,8 @@ impl StatusBar {
     }
 
     pub fn draw(&mut self) -> Result<()> {
-        let Some(Choice { scene, .. }) = self.choice else { return Ok(()) };
-        self.pictures = self.items.iter().map(|item| self.picture(item.reading, scene)).collect();
+        let Some(Choice { scene, .. }) = self.choice.clone() else { return Ok(()) };
+        self.pictures = self.items.iter().map(|item| self.picture(item.reading, &scene)).collect();
         self.card.draw(|pen| self.draw_items(pen))
     }
 
@@ -249,7 +259,7 @@ impl StatusBar {
         Ok(())
     }
 
-    fn picture(&self, reading: Reading, scene: SceneKind) -> Canvas {
+    fn picture(&self, reading: Reading, scene: &Theme) -> Canvas {
         let (facts, tick) = (&self.facts, self.tick);
         let (columns, rows) = size_of(reading);
         let mut on = Canvas::new(columns, rows);
@@ -277,10 +287,10 @@ impl StatusBar {
     /// Lets the pictures move on by one step.
     pub fn step(&mut self) -> Result<()> {
         self.tick += 1;
-        let Some(Choice { scene, .. }) = self.choice else { return Ok(()) };
+        let Some(Choice { scene, .. }) = self.choice.clone() else { return Ok(()) };
         let mut changed: Option<Place> = None; // Around all that changed, to send it at once.
         for i in 0..self.items.len().min(self.pictures.len()) {
-            let picture = self.picture(self.items[i].reading, scene);
+            let picture = self.picture(self.items[i].reading, &scene);
             if picture != self.pictures[i] {
                 self.pictures[i] = picture;
                 let place = self.items[i].picture;

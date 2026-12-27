@@ -4,6 +4,7 @@ pub use self::status_area::BarChange;
 use self::status_area::StatusArea;
 use crate::apps::{self, DockItem};
 use crate::customize::{self, Customize};
+use crate::design::{Design, Theme};
 use crate::devices;
 use crate::flyouts::{Flyout, Flyouts, Home};
 use crate::graphics::{Font, Graphics, Place, Text, LIGHT};
@@ -62,6 +63,7 @@ use windows::UI::Composition::Desktop::DesktopWindowTarget;
 mod answers;
 mod customizing;
 mod dragging;
+mod making;
 mod menus;
 mod showing;
 mod start_panel;
@@ -110,6 +112,8 @@ pub enum Action {
     Close(Vec<Window>),
     Pin(String, bool),
     Scene(SceneKind),
+    /// A scene that somebody made, by its file.
+    OwnScene(String),
     Previous,
     PlayOrPause,
     Next,
@@ -154,6 +158,8 @@ struct Press {
 
 pub struct Dock {
     settings: Settings,
+    /// The scene that somebody made, while it is in use.
+    own_scene: Option<Arc<Design>>,
     settings_file: PathBuf,
     test: Option<Test>, // Instead of the real mouse, windows and apps.
     view: View,
@@ -240,7 +246,7 @@ pub fn run(options: Options) -> Result<()> {
             dock.view.graphics(),
             dock.area,
             dock.screen_scale,
-            (dock.settings.scene, !dock.settings.look.no_scenery),
+            (dock.theme(), !dock.settings.look.no_scenery),
             dock.settings_file.with_file_name("widgets.json"),
             dock.test.is_some(),
         )?;
@@ -408,7 +414,9 @@ impl Dock {
         DwmSetWindowAttribute(seen, DWMWA_USE_HOSTBACKDROPBRUSH, &yes as *const _ as _, 4)?;
         SetPropW(seen, w!("NonRudeHWND"), HANDLE(1 as _))?; // Else Windows could take it for a full screen app.
 
-        let view = View::new(Graphics::new(settings.look.style())?, scale)?;
+        let own_scene = making::in_use(&settings, &settings_file);
+        let theme = own_scene.clone().map_or(settings.scene.into(), Theme::Own);
+        let view = View::new(Graphics::new(settings.look.in_theme(&theme).style())?, scale)?;
         let mut scenery = Scenery::new(view.graphics(), input, SCENE_TIMER)?;
         scenery.is_off = settings.look.no_scenery;
         view.root.Children()?.InsertAtTop(&scenery.visual)?;
@@ -480,6 +488,7 @@ impl Dock {
             tray_icons: vec![],
             test: test_area.map(|_| Test::new(settings_file.with_extension("log"))),
             settings,
+            own_scene,
             settings_file,
             view,
             scenery,
@@ -609,7 +618,7 @@ impl Dock {
         self.view.place(left, top)?;
         self.scenery.surround(
             RECT { left, top, right: left + size.0, bottom: top + size.1 },
-            self.settings.scene,
+            &self.theme(),
             edge,
             self.scale,
         )?;
@@ -735,13 +744,8 @@ impl Dock {
                 self.save();
                 self.watch.ask(Ask::Pinned(self.settings.pinned.clone()));
             }
-            Action::Scene(kind) => {
-                self.settings.scene = kind;
-                self.save();
-                self.arrange_bar()?;
-                self.put_in_place(None).and_then(|_| self.scenery.regrow())?;
-                widgets::set_look(kind, !self.settings.look.no_scenery)?;
-            }
+            Action::Scene(kind) => self.use_scene(kind)?,
+            Action::OwnScene(id) => self.use_own_scene(&id)?,
             Action::WindowsKeyOpensPanel => {
                 self.settings.windows_key_opens_panel ^= true;
                 self.save();
@@ -840,7 +844,7 @@ impl Dock {
             SWITCH_STEP => self.switch_step(w.0 as isize),
             SWITCH_FINISH => self.switch_finish(w.0 != 0),
             WM_TIMER if w.0 == REVEAL_TIMER => {
-                let shown = self.switcher.reveal(rect(self.screen), self.settings.scene);
+                let shown = self.switcher.reveal(rect(self.screen), &self.theme());
                 self.keep_moving();
                 shown
             }

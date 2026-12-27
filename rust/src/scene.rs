@@ -3,6 +3,10 @@
 //! stand on its short top end and grow along the side facing the screen. Everything can be drawn partly grown: snow
 //! piles up, plants grow, and things that are built go up from the ground.
 
+use crate::canvas::Canvas;
+use crate::design::{Design, Theme};
+use std::sync::Arc;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SceneKind {
     Snow,
@@ -255,6 +259,8 @@ impl Ground {
 
 pub struct Scene {
     kind: SceneKind,
+    /// Drawn in place of the kind.
+    own: Option<Arc<Design>>,
     edge: DockEdge,
     /// Where the dock's top left corner is in the picture.
     pub dock_x: i32,
@@ -269,7 +275,11 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn new(kind: SceneKind, edge: DockEdge, dock_width: i32, dock_height: i32) -> Self {
+    pub fn new(theme: impl Into<Theme>, edge: DockEdge, dock_width: i32, dock_height: i32) -> Self {
+        let (kind, own) = match theme.into() {
+            Theme::Ready(kind) => (kind, None),
+            Theme::Own(design) => (SceneKind::Snow, Some(design)),
+        };
         let (dock_x, dock_y, width, height) = match edge {
             DockEdge::Top => (ROOM, GAP, dock_width + 2 * ROOM, GAP + dock_height + ROOM_BELOW),
             DockEdge::Left => (GAP, ROOM, GAP + dock_width + ROOM, ROOM + dock_height + GAP),
@@ -278,6 +288,7 @@ impl Scene {
         };
         Scene {
             kind,
+            own,
             edge,
             dock_x,
             dock_y,
@@ -315,6 +326,13 @@ impl Scene {
         if self.grown != Some(growth) {
             self.grown = Some(growth);
             self.still.pixels.fill(0);
+            if let Some(design) = self.own.clone() {
+                let mut canvas = Canvas::new(self.width(), self.height());
+                let dock = (self.dock_x, self.dock_y, self.dock_right, self.dock_bottom);
+                design.around(&mut canvas, self.edge, dock, growth.0);
+                self.still.pixels = canvas.pixels;
+                return &self.still.pixels;
+            }
             match self.edge {
                 DockEdge::Bottom => self.draw_standing(growth),
                 DockEdge::Top => self.draw_hanging(growth),
@@ -329,7 +347,11 @@ impl Scene {
     pub fn particles(&mut self, shown: bool, move_them: bool) -> Vec<(i32, i32, u32)> {
         self.tick += move_them as i32;
         let mut dots = vec![];
-        if shown {
+        if let Some(design) = self.own.as_ref().filter(|_| shown) {
+            let sky = if self.edge == DockEdge::Bottom { ROOM_ABOVE - 12 } else { self.height() };
+            dots = design.air_dots((self.width(), self.height(), sky), PARTICLES as i32, self.tick);
+            dots.retain(|(x, y, _)| !self.is_dock(*x, *y));
+        } else if shown {
             (0..PARTICLES).for_each(|i| self.add_particle(i, move_them, &mut dots));
         }
         dots.retain(|(x, y, _)| (0..self.width()).contains(x) && (0..self.height()).contains(y));

@@ -18,8 +18,8 @@ impl Dock {
         self.panel.previous = self.front();
         let is_test_covered = self.test.as_ref().map(|test| test.situation & Test::COVERED != 0);
         let pins = self.settings.start_pinned.as_deref().unwrap_or_default();
-        let (dock, area) = (self.place(), rect(self.area));
-        self.panel.open(dock, self.settings.edge, self.settings.scene, area, self.screen_scale, pins, |place| {
+        let (dock, area, theme) = (self.place(), rect(self.area), self.theme());
+        self.panel.open(dock, self.settings.edge, &theme, area, self.screen_scale, pins, |place| {
             is_test_covered.unwrap_or_else(|| is_covered(place))
         })?;
         let (window, place) = (self.panel.window, self.panel.place());

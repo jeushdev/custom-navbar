@@ -1,7 +1,7 @@
 //! The dock's own Alt+Tab. Switching never waits for what is on the screen, and a quick tap shows nothing at all.
+use crate::design::Theme;
 use crate::graphics::{color, paint, Graphics, Place};
 use crate::input::{self, animates};
-use crate::scene::SceneKind;
 use crate::switch_scene::{Sign, SwitchScene, SCREEN_WIDTH};
 use crate::windows_list::{app_windows, Window};
 use std::cell::RefCell;
@@ -240,7 +240,7 @@ impl Switcher {
     }
 
     /// Shows it on this part of the screen, if the keys are still held after a quick tap.
-    pub fn reveal(&mut self, screen: RECT, kind: SceneKind) -> Result<()> {
+    pub fn reveal(&mut self, screen: RECT, theme: &Theme) -> Result<()> {
         let _ = unsafe { KillTimer(self.timers.0, self.timers.1) };
         if !self.is_open() || self.is_shown() {
             return Ok(());
@@ -260,7 +260,7 @@ impl Switcher {
         for visual in [&self.shade, &self.content] {
             visual.SetSize(size)?;
         }
-        let scene = SwitchScene::new(kind, self.signs.clone(), self.chosen, height as f32 / zoom);
+        let scene = SwitchScene::new(theme, self.signs.clone(), self.chosen, height as f32 / zoom);
         self.shown = Some(Shown { scene, pictures, surface, zoom });
         (self.moves, self.mouse) = (true, None);
         self.step(1.0 / 60.0)?;

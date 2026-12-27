@@ -76,7 +76,7 @@ pub fn run(job: Job, places: Places, area: RECT, scale: f32, is_test: bool) -> R
         let (width, height) = ((WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32);
         let (left, top) = ((area.left + area.right - width) / 2, (area.top + area.bottom - height) / 2);
         let frame = Frame {
-            scene: Some(SceneKind::Snow),
+            scene: Some(SceneKind::Snow.into()),
             scale,
             rounding: 1.0,
             cell: (3.0 * scale).round() as i32,

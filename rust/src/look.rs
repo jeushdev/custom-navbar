@@ -1,5 +1,6 @@
 //! How the dock looks and what is on it, as the person chose it in the Customize window. Everything starts out as the
 //! dock's original look.
+use crate::design::Theme;
 use crate::graphics::Style;
 use crate::layout::is_upright;
 use crate::scene::{DockEdge, SceneKind};
@@ -29,7 +30,7 @@ pub enum Corners {
     Square,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tint {
     #[default]
     Charcoal,
@@ -191,6 +192,11 @@ impl Look {
             radius: self.corners.radius(),
             accent: self.accent.argb(),
         }
+    }
+
+    /// As it is with a scene that somebody made, which brings its own glass.
+    pub fn in_theme(&self, theme: &Theme) -> Look {
+        Look { tint: theme.own().map_or(self.tint, |design| design.glass), ..self.clone() }
     }
 
     /// Changes what is part of the look. Returns false for what is kept elsewhere.

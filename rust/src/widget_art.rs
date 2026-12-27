@@ -1,30 +1,43 @@
 //! The pictures of the desktop widgets. Each shows what it is about as something that lives in the scene. The tick counts
 //! up while things may move.
 use crate::canvas::{noise, round, Canvas, Rows};
+use crate::design::{Design, Theme};
+use crate::own_widgets as own;
 use crate::scene::SceneKind::{self, *};
 use std::cell::Cell;
 use std::f64::consts::{PI, TAU};
+use std::sync::Arc;
 
 /// How wide all pictures inside a widget are.
 pub const WIDE: i32 = 63;
 
 /// What every picture depends on. It notes whether a picture asked for the tick or the hour, so one that did not can stay as it is.
 pub struct Look {
-    pub scene: SceneKind,
+    scene: SceneKind,
+    /// Drawn in place of the scene.
+    own: Option<Arc<Design>>,
     tick: i32,
     hour: f64,
     asked: Cell<(bool, bool)>,
 }
 
 /// What a picture was made from: the scene, and the tick and the hour if it asked for them.
-pub type Seen = (SceneKind, Option<i32>, Option<f64>);
+pub type Seen = (Theme, Option<i32>, Option<f64>);
 
 impl Look {
-    pub fn new(scene: SceneKind, tick: i32, hour: f64) -> Self {
-        Look { scene, tick, hour, asked: Cell::default() }
+    pub fn new(theme: impl Into<Theme>, tick: i32, hour: f64) -> Self {
+        let (scene, own) = match theme.into() {
+            Theme::Ready(kind) => (kind, None),
+            Theme::Own(design) => (Snow, Some(design)),
+        };
+        Look { scene, own, tick, hour, asked: Cell::default() }
     }
 
-    fn tick(&self) -> i32 {
+    fn theme(&self) -> Theme {
+        self.own.clone().map_or(Theme::Ready(self.scene), Theme::Own)
+    }
+
+    pub fn tick(&self) -> i32 {
         self.asked.set((true, self.asked.get().1));
         self.tick
     }
@@ -37,12 +50,12 @@ impl Look {
     /// What the pictures drawn since the last call have asked for.
     pub fn seen(&self) -> Seen {
         let (tick, hour) = self.asked.take();
-        (self.scene, tick.then_some(self.tick), hour.then_some(self.hour))
+        (self.theme(), tick.then_some(self.tick), hour.then_some(self.hour))
     }
 
     /// Whether a picture that saw this would look the same now.
-    pub fn is_like(&self, (scene, tick, hour): Seen) -> bool {
-        scene == self.scene && tick.is_none_or(|tick| tick == self.tick) && hour.is_none_or(|hour| hour == self.hour)
+    pub fn is_like(&self, (theme, tick, hour): &Seen) -> bool {
+        *theme == self.theme() && tick.is_none_or(|tick| tick == self.tick) && hour.is_none_or(|hour| hour == self.hour)
     }
 
     fn pick<T>(&self, snow: T, grass: T, cherry: T) -> T {
@@ -253,7 +266,11 @@ pub const EDGE_HEIGHT: i32 = EDGE_ABOVE + 5;
 
 /// Snow, grass or petals along the top edge, which is on row EDGE_ABOVE. Finished tasks grow on it, and otherwise it has
 /// other things for each variant. It goes from nothing to all of it as growth goes from 0 to 1.
-pub fn edge(on: &mut Canvas, scene: SceneKind, tasks: Option<usize>, variant: i32, growth: f64) {
+pub fn edge(on: &mut Canvas, theme: &Theme, tasks: Option<usize>, variant: i32, growth: f64) {
+    let scene = match theme {
+        Theme::Ready(kind) => *kind,
+        Theme::Own(design) => return own::edge(on, design, tasks, variant, growth),
+    };
     const ICICLES: [i32; 13] = [0, 0, 1, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0];
     const STEPS: [i32; 10] = [2, 4, 4, 2, 2, 4, 2, 2, 5, 2];
     let (width, edge) = (on.width, EDGE_ABOVE);
@@ -382,6 +399,9 @@ pub fn edge(on: &mut Canvas, scene: SceneKind, tasks: Option<usize>, variant: i3
 
 /// The snowman, bunny or bird walks along the song, which is this far from 0 to 1.
 pub fn music(on: &mut Canvas, look: &Look, song: f64, playing: bool) {
+    if let Some(design) = &look.own {
+        return own::music(on, design, look, song, playing);
+    }
     let at = round(song.clamp(0.0, 1.0) * 55.0);
     for x in 0..WIDE {
         let done = x < at + 2;
@@ -426,6 +446,9 @@ pub fn music(on: &mut Canvas, look: &Look, song: f64, playing: bool) {
 
 /// An igloo, a mushroom house or a pagoda that goes up block by block.
 pub fn focus(on: &mut Canvas, look: &Look, done: f64, running: bool) {
+    if let Some(design) = &look.own {
+        return own::focus(on, design, look, done, running);
+    }
     let mut whole = Canvas::new(40, 26);
     match look.scene {
         Snow => igloo(&mut whole),
@@ -531,6 +554,9 @@ pub struct Mood {
 }
 
 pub fn buddy(on: &mut Canvas, look: &Look, mood: Mood) {
+    if let Some(design) = &look.own {
+        return own::buddy(on, design, look, mood);
+    }
     let kind = index(look.scene);
     ground(on, look, 23, 4);
     match look.scene {
@@ -624,12 +650,13 @@ pub fn weather(on: &mut Canvas, look: &Look, sky: Option<Sky>, shaking: i32) {
     }
 
     let snowy = sky == Some(Sky::Snow) || look.scene == Snow;
-    for x in 0..WIDE {
+    for x in (0..WIDE).filter(|_| look.own.is_none()) {
         let y = 31 + round(1.5 * (x as f64 / 6.0).sin());
         view.fill(x, y, if snowy { b'w' } else { look.pick(b'w', b'g', b'p') }, 1, 2);
         view.fill(x, y + 2, if snowy { b's' } else { look.pick(b's', b'd', b'G') }, 1, 12);
     }
     match look.scene {
+        _ if look.own.is_some() => look.own.iter().for_each(|design| own::in_globe(&mut view, design, 34)),
         Snow => {
             view.sprite(PINE, 18, 31);
             view.fill(31, 23, b'd', 11, 9);
@@ -709,6 +736,7 @@ pub fn weather(on: &mut Canvas, look: &Look, sky: Option<Sky>, shaking: i32) {
             on.fill(16, 40, b'd', 31, 3);
             on.fill(16, 40, b'a', 31, 1);
             on.fill(28, 41, b'y', 7, 1);
+            look.own.iter().for_each(|design| own::under_globe(on, design));
             for (x, y) in [(19, 10), (18, 12), (18, 13), (17, 15), (21, 8)] {
                 on.dot(x + sway, y, b'w');
             }
@@ -748,6 +776,9 @@ pub const HABIT_DAYS: i32 = 7;
 /// The last days of a habit, today on the right. Each day has a plant that is larger the longer the row of days, or
 /// nothing for a missed day.
 pub fn habit(on: &mut Canvas, look: &Look, streaks: &[i32]) {
+    if let Some(design) = &look.own {
+        return own::habit(on, design, streaks);
+    }
     ground(on, look, 12, 3);
     for (i, streak) in streaks.iter().enumerate() {
         plant(on, look.scene, 5 + i as i32 * 9, 11, (*streak).min(HABIT_DAYS));
@@ -815,6 +846,9 @@ pub const DAY: i32 = 9;
 
 /// Days that are over turn into footprints in the snow, grass or fallen petals. Cells count from the top left one.
 pub fn calendar(on: &mut Canvas, look: &Look, over: std::ops::Range<i32>, today: Option<i32>, marked: Option<i32>) {
+    if let Some(design) = &look.own {
+        return own::calendar(on, design, over, today, marked);
+    }
     let corner = |cell: i32| (cell % 7 * DAY, cell / 7 * DAY);
     for cell in over {
         let (x, y) = corner(cell);
@@ -881,6 +915,9 @@ pub fn note(on: &mut Canvas, look: &Look) {
     for (x, y) in [(3, 8), (59, 8), (3, bottom - 4), (59, bottom - 4)] {
         on.dot(x, y, b'T');
     }
+    if let Some(design) = &look.own {
+        return own::on_note(on, design);
+    }
     if look.scene == Snow {
         for x in 0..WIDE {
             let high = 2 + round(1.3 * (x as f64 / 6.0).sin() + 0.7 * (x as f64 / 2.5).sin());
@@ -921,6 +958,9 @@ pub struct Load {
 
 /// Smoke from a cabin, a windmill or a water wheel. More snow, hay or water means more memory in use.
 pub fn this_pc(on: &mut Canvas, look: &Look, load: Load) {
+    if let Some(design) = &look.own {
+        return own::this_pc(on, design, look, load);
+    }
     let t = look.t();
     ground(on, look, 29, 5);
     match look.scene {
@@ -1033,6 +1073,9 @@ pub fn this_pc(on: &mut Canvas, look: &Look, load: Load) {
 
 /// A sled, a train or a boat on its way, this far from 0 to 1.
 pub fn countdown(on: &mut Canvas, look: &Look, way: f64) {
+    if let Some(design) = &look.own {
+        return own::countdown(on, design, look, way);
+    }
     let way = way.clamp(0.0, 1.0);
     match look.scene {
         Snow => {
@@ -1115,6 +1158,9 @@ pub fn countdown(on: &mut Canvas, look: &Look, way: f64) {
 
 /// A campfire, a jar of fireflies or a stone lantern that fades with what is left, from 0 to 1.
 pub fn claude(on: &mut Canvas, look: &Look, left: f64) {
+    if let Some(design) = &look.own {
+        return own::usage(on, design, look, left);
+    }
     let t = look.t();
     ground(on, look, 30, 5);
     match look.scene {
@@ -1207,8 +1253,8 @@ mod tests {
         weather(&mut Canvas::new(WIDE, WEATHER_HEIGHT), &now, None, 0);
         let moves = now.seen();
         let (later, elsewhere) = (Look::new(Snow, 8, 10.0), Look::new(Grass, 7, 10.0));
-        assert!(later.is_like(still) && !elsewhere.is_like(still));
-        assert!(now.is_like(moves) && !later.is_like(moves));
+        assert!(later.is_like(&still) && !elsewhere.is_like(&still));
+        assert!(now.is_like(&moves) && !later.is_like(&moves));
     }
 
     #[test]
@@ -1235,8 +1281,8 @@ mod tests {
                     }
                     row += 1;
                 };
-                show(72, EDGE_HEIGHT, &|on| edge(on, scene, None, part as i32, [0.3, 0.6, 1.0, 1.0][part]));
-                show(72, EDGE_HEIGHT, &|on| edge(on, scene, Some(part * 2), 0, 1.0));
+                show(72, EDGE_HEIGHT, &|on| edge(on, &scene.into(), None, part as i32, [0.3, 0.6, 1.0, 1.0][part]));
+                show(72, EDGE_HEIGHT, &|on| edge(on, &scene.into(), Some(part * 2), 0, 1.0));
                 show(WIDE, 16, &|on| music(on, &look, value, part != 0));
                 show(WIDE, 32, &|on| focus(on, &look, value, true));
                 show(WIDE, 26, &|on| {

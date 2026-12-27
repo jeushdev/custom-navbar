@@ -1,6 +1,7 @@
 //! The battery and quick settings that open from the status bar, in place of the ones from Windows.
 use crate::canvas::Canvas;
 use crate::card::{Card, Frame};
+use crate::design::Theme;
 use crate::flyouts::Flyout;
 use crate::graphics::{Font, Graphics, Pen, Place, Text, LIGHT};
 use crate::languages;
@@ -76,9 +77,9 @@ struct Label {
     color: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Sizes {
-    scene: SceneKind,
+    scene: Theme,
     big: bool,
     scale: f32,
     cell: i32,
@@ -138,6 +139,7 @@ impl StatusPanel {
         facts: &Facts,
         brightness: Option<f64>,
         settings: &Settings,
+        scene: Theme,
         spot: BarSpot,
         bar: RECT,
         area: RECT,
@@ -145,7 +147,7 @@ impl StatusPanel {
     ) -> Result<()> {
         let big = settings.big_status_bar;
         let sizes = Sizes {
-            scene: settings.scene,
+            scene,
             big,
             scale,
             cell: (3.0 * scale).round() as i32,
@@ -153,9 +155,9 @@ impl StatusPanel {
             font: if big { 14.0 } else { 12.0 },
         };
         (self.sizes, self.facts, self.brightness, self.volume) =
-            (Some(sizes), facts.clone(), brightness, facts.volume.unwrap_or(0.0));
+            (Some(sizes.clone()), facts.clone(), brightness, facts.volume.unwrap_or(0.0));
         (self.hovered, self.held, self.focused, self.waits) = (None, None, None, false);
-        let (width, height) = self.arrange(sizes)?;
+        let (width, height) = self.arrange(&sizes)?;
 
         let gap = (GAP_TO_BAR * scale).round() as i32;
         let left = if spot == BarSpot::TopMiddle { (bar.left + bar.right - width) / 2 } else { bar.right - width };
@@ -191,8 +193,8 @@ impl StatusPanel {
         if let Some(volume) = facts.volume.filter(|_| self.held != Some(Control::Volume)) {
             self.volume = volume;
         }
-        if let Some(sizes) = self.sizes {
-            self.arrange(sizes)?; // Its height was settled when it opened.
+        if let Some(sizes) = self.sizes.clone() {
+            self.arrange(&sizes)?; // Its height was settled when it opened.
         }
         self.draw()
     }
@@ -203,8 +205,8 @@ impl StatusPanel {
     }
 
     fn redraw(&mut self) -> Result<()> {
-        if let (true, Some(sizes)) = (self.is_open(), self.sizes) {
-            self.arrange(sizes)?;
+        if let (true, Some(sizes)) = (self.is_open(), self.sizes.clone()) {
+            self.arrange(&sizes)?;
             self.draw()?;
         }
         Ok(())
@@ -220,8 +222,8 @@ impl StatusPanel {
     }
 
     /// Puts everything below each other, and returns the size of it all.
-    fn arrange(&mut self, sizes: Sizes) -> Result<(i32, i32)> {
-        let Sizes { big, scale, cell, columns, font, scene } = sizes;
+    fn arrange(&mut self, sizes: &Sizes) -> Result<(i32, i32)> {
+        let Sizes { big, scale, cell, columns, font, ref scene } = *sizes;
         let graphics = self.graphics.clone();
         let (left, width) = (((PADDING + BORDER) * scale).round(), (columns * cell) as f32);
         let text = |text: &str, font: Font, size: f32| graphics.text(text, font, size * scale, width);
@@ -310,8 +312,8 @@ impl StatusPanel {
     }
 
     fn draw(&self) -> Result<()> {
-        let Some(sizes) = self.sizes else { return Ok(()) };
-        let Sizes { scene, scale, .. } = sizes;
+        let Some(sizes) = &self.sizes else { return Ok(()) };
+        let Sizes { ref scene, scale, .. } = *sizes;
         self.card.draw(|pen| {
             if let (Some(place), Some(battery)) = (self.picture, &self.facts.battery) {
                 let mut on = Canvas::new(sizes.columns, PICTURE_ROWS);
@@ -347,7 +349,7 @@ impl StatusPanel {
         pen: &Pen,
         control: Control,
         place: Place,
-        Sizes { scene, big, scale, columns, .. }: Sizes,
+        &Sizes { ref scene, big, scale, columns, .. }: &Sizes,
     ) -> Result<()> {
         let mut slider = Canvas::new(columns, SLIDER_ROWS);
         match control {
@@ -428,7 +430,7 @@ impl StatusPanel {
 
     fn slide_to(&mut self, slider: Control, x: i32) -> Result<Option<Deed>> {
         let (Some((_, place)), Some(sizes)) =
-            (self.controls.iter().find(|(control, _)| *control == slider), self.sizes)
+            (self.controls.iter().find(|(control, _)| *control == slider), &self.sizes)
         else {
             return Ok(None);
         };
@@ -507,7 +509,7 @@ fn round_corners(on: &mut Canvas) {
     }
 }
 
-fn mood(battery: &Battery, scene: SceneKind) -> &'static str {
+fn mood(battery: &Battery, theme: &Theme) -> &'static str {
     let [snow, grass, cherry] = match battery {
         Battery { saver_on: true, .. } => ["Battery saver is on"; 3],
         Battery { plugged_in: true, percent: ..100, .. } => {
@@ -517,9 +519,16 @@ fn mood(battery: &Battery, scene: SceneKind) -> &'static str {
         Battery { percent: 30.., .. } => ["Starting to melt", "Getting thirsty", "Petals falling"],
         _ => ["Melting, plug in", "Wilting, plug in", "Almost bare, plug in"],
     };
-    match scene {
-        SceneKind::Snow => snow,
-        SceneKind::Grass => grass,
-        SceneKind::CherryBlossom => cherry,
+    match theme {
+        Theme::Ready(SceneKind::Snow) => snow,
+        Theme::Ready(SceneKind::Grass) => grass,
+        Theme::Ready(SceneKind::CherryBlossom) => cherry,
+        Theme::Own(_) => match battery {
+            Battery { saver_on: true, .. } => snow,
+            Battery { plugged_in: true, percent: ..100, .. } => "Getting stronger",
+            Battery { percent: 61.., .. } => "Feeling great",
+            Battery { percent: 30.., .. } => "Getting tired",
+            _ => "Worn out, plug in",
+        },
     }
 }

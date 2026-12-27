@@ -69,7 +69,7 @@ impl Dock {
     }
 
     fn dock_entries(&self) -> Vec<Entry<Action>> {
-        let scene = |name, kind| Entry::checked(name, self.settings.scene == kind, Action::Scene(kind));
+        let scene = |name, kind: SceneKind| Entry::checked(name, self.theme() == kind.into(), Action::Scene(kind));
         vec![
             scene("Snow", SceneKind::Snow),
             scene("Grass", SceneKind::Grass),

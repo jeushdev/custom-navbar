@@ -1,8 +1,9 @@
 //! The pixel art around the dock or the Start panel: it grows, and snow, fireflies or petals move through it.
 use crate::beat;
+use crate::design::Theme;
 use crate::graphics::{color, Graphics, PixelArt};
 use crate::input::animates;
-use crate::scene::{DockEdge, Scene, SceneKind};
+use crate::scene::{DockEdge, Scene};
 use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Foundation::Numerics::{Vector2, Vector3};
@@ -67,7 +68,7 @@ impl Scenery {
     }
 
     /// Makes new scenery for something at this place in the window, in pixels.
-    pub fn surround(&mut self, place: RECT, kind: SceneKind, edge: DockEdge, scale: f32) -> Result<()> {
+    pub fn surround(&mut self, place: RECT, theme: &Theme, edge: DockEdge, scale: f32) -> Result<()> {
         if self.is_off {
             self.bounds = place;
             return self.clear();
@@ -75,7 +76,7 @@ impl Scenery {
         self.place_dots(&[])?; // They may get another size.
         self.cell = (3.0 * scale).round() as i32;
         let art = |pixels: i32| (pixels as f32 / self.cell as f32).round() as i32;
-        let scene = Scene::new(kind, edge, art(place.right - place.left), art(place.bottom - place.top));
+        let scene = Scene::new(theme.clone(), edge, art(place.right - place.left), art(place.bottom - place.top));
         let (left, top) = (place.left - scene.dock_x * self.cell, place.top - scene.dock_y * self.cell);
         let (width, height) = (scene.width() * self.cell, scene.height() * self.cell);
         self.bounds = RECT { left, top, right: left + width, bottom: top + height };

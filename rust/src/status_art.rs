@@ -1,6 +1,7 @@
 //! The pictures of the status bar and its panel. Each shows a reading as something that lives in the scene. The tick
 //! counts up while things may move.
 use crate::canvas::{noise, round, Canvas};
+use crate::design::Theme;
 use crate::scene::SceneKind::{self, *};
 use std::f64::consts::PI;
 
@@ -33,7 +34,11 @@ const BLOSSOM: Sprite = &[".p.p.", "ppppp", ".pyp.", "ppppp", ".p.p."];
 
 /// A snowman that melts, a flower that wilts or a cherry tree that loses its blossoms. It is 18 wide with its puddle or
 /// fallen petals, and stands on the bottom row.
-pub fn battery(on: &mut Canvas, scene: SceneKind, left: i32, bottom: i32, charge: f64, plugged_in: bool, tick: i32) {
+pub fn battery(on: &mut Canvas, theme: &Theme, left: i32, bottom: i32, charge: f64, plugged_in: bool, tick: i32) {
+    let scene = match theme {
+        Theme::Ready(kind) => *kind,
+        Theme::Own(design) => return design.battery(on, left, bottom, charge, plugged_in, tick),
+    };
     let (x, y) = (left + 4, bottom);
     match scene {
         Snow => {
@@ -114,7 +119,11 @@ fn cherry_tree(on: &mut Canvas, x: i32, y: i32, charge: f64) {
 }
 
 /// A campfire, a jar of fireflies or a stone lantern that fades. It is 10 wide and 12 high.
-pub fn glow(on: &mut Canvas, scene: SceneKind, x: i32, bottom: i32, left: f64, tick: i32) {
+pub fn glow(on: &mut Canvas, theme: &Theme, x: i32, bottom: i32, left: f64, tick: i32) {
+    let scene = match theme {
+        Theme::Ready(kind) => *kind,
+        Theme::Own(design) => return design.glow(on, x, bottom, left, tick),
+    };
     let y = bottom;
     match scene {
         Snow => {
@@ -169,7 +178,11 @@ pub fn glow(on: &mut Canvas, scene: SceneKind, x: i32, bottom: i32, left: f64, t
 }
 
 /// Four pines, flowers or bamboo stalks from low to high, as many of them alive as the signal has bars. It is 15 wide.
-pub fn signal(on: &mut Canvas, scene: SceneKind, bottom: i32, bars: i32) {
+pub fn signal(on: &mut Canvas, theme: &Theme, bottom: i32, bars: i32) {
+    let scene = match theme {
+        Theme::Ready(kind) => *kind,
+        Theme::Own(design) => return design.signal(on, bottom, bars),
+    };
     for (i, height) in (0..).zip([3, 5, 7, 10]) {
         let (x, alive, top) = (i * 4, i < bars, bottom - height + 1);
         let or_faint = |ink| if alive { ink } else { b'x' };
@@ -204,7 +217,11 @@ pub fn signal(on: &mut Canvas, scene: SceneKind, bottom: i32, bars: i32) {
 }
 
 /// A bell, a singing bird or a wind chime, with up to three waves of sound. It is 14 wide.
-pub fn volume(on: &mut Canvas, scene: SceneKind, bottom: i32, percent: i32, tick: i32) {
+pub fn volume(on: &mut Canvas, theme: &Theme, bottom: i32, percent: i32, tick: i32) {
+    let scene = match theme {
+        Theme::Ready(kind) => *kind,
+        Theme::Own(design) => return design.volume(on, bottom, percent, tick),
+    };
     let sways = percent > 0 && scene != Grass;
     let sprite = match scene {
         Snow => BELL,
@@ -266,7 +283,11 @@ pub fn sky(on: &mut Canvas, hour: f64, size: i32) {
 }
 
 /// The battery's picture at the top of the panel, standing in its scene.
-pub fn battery_scene(on: &mut Canvas, scene: SceneKind, charge: f64, plugged_in: bool, hour: f64, tick: i32) {
+pub fn battery_scene(on: &mut Canvas, theme: &Theme, charge: f64, plugged_in: bool, hour: f64, tick: i32) {
+    let scene = match theme {
+        Theme::Ready(kind) => *kind,
+        Theme::Own(design) => return design.battery_scene(on, charge, plugged_in, hour, tick),
+    };
     const GROUND: i32 = 24;
     sky(on, hour, 7);
     let (width, height) = (on.width, on.height);
@@ -284,7 +305,7 @@ pub fn battery_scene(on: &mut Canvas, scene: SceneKind, charge: f64, plugged_in:
     let beside = standing_thing(scene);
     on.sprite(beside, 6, GROUND);
     on.sprite(beside, width - 14, GROUND);
-    battery(on, scene, width / 2 - 9, GROUND, charge, plugged_in, tick);
+    battery(on, theme, width / 2 - 9, GROUND, charge, plugged_in, tick);
 }
 
 fn standing_thing(scene: SceneKind) -> Sprite {
@@ -296,7 +317,11 @@ fn standing_thing(scene: SceneKind) -> Sprite {
 }
 
 /// A switch of 14 by 7, with a snowball, a ladybug or a blossom as its knob.
-pub fn switch(on: &mut Canvas, scene: SceneKind, is_on: bool, accent: u32) {
+pub fn switch(on: &mut Canvas, theme: &Theme, is_on: bool, accent: u32) {
+    let scene = match theme {
+        Theme::Ready(kind) => *kind,
+        Theme::Own(design) => return design.switch(on, is_on, accent),
+    };
     on.fill_color(1, 2, if is_on { 0x99000000 | accent & 0xffffff } else { 0x38ffffff }, 12, 3);
     on.sprite(
         match scene {
@@ -310,7 +335,11 @@ pub fn switch(on: &mut Canvas, scene: SceneKind, is_on: bool, accent: u32) {
 }
 
 /// The volume as a snowball that grows as it rolls, a caterpillar that gets longer or a branch that blossoms.
-pub fn volume_slider(on: &mut Canvas, scene: SceneKind, value: f64) {
+pub fn volume_slider(on: &mut Canvas, theme: &Theme, value: f64) {
+    let scene = match theme {
+        Theme::Ready(kind) => *kind,
+        Theme::Own(design) => return design.volume_slider(on, slider_end(on, value)),
+    };
     let (width, end) = (on.width, slider_end(on, value));
     match scene {
         Snow => {
@@ -402,7 +431,11 @@ pub const OVERHANG: i32 = 4;
 
 /// Snow, grass or petals along the top edge of a card. The edge is on row ROOM_ABOVE, and things stand on it if there is
 /// a place for them.
-pub fn standing_edge(on: &mut Canvas, scene: SceneKind, with_things: bool) {
+pub fn standing_edge(on: &mut Canvas, theme: &Theme, with_things: bool) {
+    let scene = match theme {
+        Theme::Ready(kind) => *kind,
+        Theme::Own(design) => return design.standing_edge(on, ROOM_ABOVE, with_things),
+    };
     const EDGE: i32 = ROOM_ABOVE;
     const ICICLES: [i32; 13] = [0, 0, 1, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0];
     const STEPS: [i32; 10] = [2, 4, 4, 2, 2, 4, 2, 2, 5, 2];
@@ -502,7 +535,11 @@ pub fn standing_edge(on: &mut Canvas, scene: SceneKind, with_things: bool) {
 }
 
 /// Icicles, vines or blossoms that hang from the bottom edge of a card at the top of the screen.
-pub fn hanging_edge(on: &mut Canvas, scene: SceneKind) {
+pub fn hanging_edge(on: &mut Canvas, theme: &Theme) {
+    let scene = match theme {
+        Theme::Ready(kind) => *kind,
+        Theme::Own(design) => return design.hang(on, (0, on.width), 0, 0.62, 1.0),
+    };
     const ICICLES: [i32; 19] = [2, 4, 6, 3, 1, 2, 5, 3, 1, 1, 3, 5, 7, 4, 2, 1, 2, 3, 2];
     for x in 3..on.width - 3 {
         match scene {

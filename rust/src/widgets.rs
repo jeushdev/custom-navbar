@@ -3,11 +3,12 @@
 use crate::beat;
 use crate::canvas::Canvas;
 use crate::dates;
+use crate::design::Theme;
 use crate::dock::start_over;
 use crate::graphics::{paint, Font, Graphics, Pen, PixelArt, Place, Style, LIGHT};
 use crate::input::{self, animates};
 use crate::menu::{self, Entry};
-use crate::scene::{DockEdge, SceneKind};
+use crate::scene::DockEdge;
 use crate::status::battery;
 use crate::testing::Test;
 use crate::text_box::{TextBox, Typed};
@@ -147,7 +148,7 @@ impl Picture {
     }
 
     fn draw(&mut self, sheet: &mut Sheet, art: &Art, look: &Look) {
-        if self.seen.is_some_and(|seen| look.is_like(seen)) {
+        if self.seen.as_ref().is_some_and(|seen| look.is_like(seen)) {
             return;
         }
         let mut canvas = Canvas::new(self.canvas.width, self.canvas.height);
@@ -209,7 +210,7 @@ struct Widget {
     surface: Option<CompositionDrawingSurface>,
     drawn: Option<Drawn>,
     scenery: Edge,
-    scenery_of: Option<(Option<SceneKind>, Option<usize>, i32)>,
+    scenery_of: Option<(Option<Theme>, Option<usize>, i32)>,
     size: (i32, i32),
     at: (i32, i32), // In the area.
     growth: f64,
@@ -240,7 +241,7 @@ pub struct Widgets {
     area: Area,
     cell: i32, // The size of a pixel of the art.
     unit: f32,
-    scene: SceneKind,
+    scene: Theme,
     has_scenery: bool, // Around them. The art inside always shows a scene.
     style: Style,
     state: State,
@@ -270,7 +271,7 @@ pub fn open(
     graphics: &Graphics,
     area: Area,
     scale: f32,
-    (scene, has_scenery): (SceneKind, bool),
+    (scene, has_scenery): (Theme, bool),
     file: PathBuf,
     is_test: bool,
 ) -> Result<()> {
@@ -371,19 +372,19 @@ pub fn close() {
     with(|widgets| widgets.finish_typing(true).map(|_| widgets.save_now()));
 }
 
-/// Also takes over the glass that was chosen for the dock.
-pub fn set_look(scene: SceneKind, has_scenery: bool) -> Result<()> {
+/// Also takes over the glass that was chosen for the dock. A new scene grows, unless it is only being changed.
+pub fn set_look(scene: Theme, has_scenery: bool, grows: bool) -> Result<()> {
     with(|widgets| {
         let style = widgets.graphics.style();
         if style != std::mem::replace(&mut widgets.style, style) {
             widgets.widgets.iter_mut().for_each(|widget| (widget.size, widget.drawn) = ((0, 0), None));
             // Makes new glass.
         }
-        if (scene, has_scenery) == (widgets.scene, widgets.has_scenery) {
+        if (&scene, has_scenery) == (&widgets.scene, widgets.has_scenery) {
             return widgets.refresh(true);
         }
+        let grows = grows && widgets.may_move();
         (widgets.scene, widgets.has_scenery) = (scene, has_scenery);
-        let grows = widgets.may_move();
         for widget in &mut widgets.widgets {
             widget.growth = if grows && !widget.covered { 0.0 } else { 1.0 };
         }
@@ -706,7 +707,7 @@ impl Widgets {
             self.resize(i, size)?;
         }
         let (unit, cell, graphics) = (self.unit, self.cell, self.graphics.clone());
-        let look = Look::new(self.scene, self.tick, self.live.hour);
+        let look = Look::new(self.scene.clone(), self.tick, self.live.hour);
         let tasks = self.state.tasks.iter().filter(|task| task.done).count();
         let typing = self.typing.as_ref().filter(|typing| typing.kind == self.widgets[i].kind);
         let drawn = Drawn {
@@ -753,11 +754,11 @@ impl Widgets {
             }
         }
         let tasks = (widget.kind == Kind::Tasks).then_some(tasks);
-        let scene = self.has_scenery.then_some(look.scene);
-        let scenery_of = Some((scene, tasks, (widget.growth * 1000.0) as i32));
+        let scene = self.has_scenery.then(|| self.scene.clone());
+        let scenery_of = Some((scene.clone(), tasks, (widget.growth * 1000.0) as i32));
         if widget.scenery_of != scenery_of {
             widget.scenery.draw(|on| {
-                if let Some(scene) = scene {
+                if let Some(scene) = &scene {
                     edge(on, scene, tasks, widget.kind as i32, widget.growth)
                 }
             })?;

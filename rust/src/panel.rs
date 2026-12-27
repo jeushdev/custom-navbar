@@ -1,5 +1,6 @@
 //! The dock's own Start menu: search, pinned apps, recent files, all apps and power. It shows itself in the dock's window,
 //! behind the dock, and has an empty window of its own that takes the mouse and the keyboard.
+use crate::design::Theme;
 use crate::dock::Action;
 use crate::files::{self, RecentFile};
 use crate::graphics::{color, paint, Font, Graphics, Pen, Place, Text, LIGHT};
@@ -9,7 +10,7 @@ use crate::lookup::{Lookup, News, Pretend};
 use crate::menu;
 use crate::motion::Motion;
 use crate::power::Power;
-use crate::scene::{DockEdge, SceneKind};
+use crate::scene::DockEdge;
 use crate::scenery::Scenery;
 use crate::search::{self, Entry, Target};
 use crate::text_box::{TextBox, Typed};
@@ -220,7 +221,7 @@ impl Panel {
         &mut self,
         dock: RECT,
         edge: DockEdge,
-        kind: SceneKind,
+        theme: &Theme,
         area: RECT,
         scale: f32,
         pins: &[String],
@@ -242,7 +243,7 @@ impl Panel {
         self.show_list(pins)?;
 
         let scene_edge = if matches!(edge, DockEdge::Left | DockEdge::Right) { DockEdge::Bottom } else { edge };
-        self.scenery.surround(place, kind, scene_edge, scale)?;
+        self.scenery.surround(place, theme, scene_edge, scale)?;
         let around = self.scenery.place();
         self.scenery.set_calm(covered(shifted(around, area.left, area.top)))?;
         self.scenery.regrow()?;

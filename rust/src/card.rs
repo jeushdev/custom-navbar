@@ -1,8 +1,8 @@
 //! A piece of glass of its own, with the scene growing along its top edge or hanging from its bottom edge. Like the dock,
 //! it has a window that shows it and that clicks go through, and an empty one that takes the mouse.
 use crate::canvas::Canvas;
+use crate::design::Theme;
 use crate::graphics::{paint, paint_part, Graphics, Pen, Place, Style};
-use crate::scene::SceneKind;
 use crate::status_art::{hanging_edge, standing_edge, OVERHANG, ROOM_ABOVE, ROOM_BELOW};
 use crate::view::milliseconds;
 use windows::core::{h, w, Interface, Result, PCWSTR};
@@ -15,10 +15,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Frame {
     /// None without scenery.
-    pub scene: Option<SceneKind>,
+    pub scene: Option<Theme>,
     pub scale: f32,
     /// How round the corners are, compared to those the person chose.
     pub rounding: f32,
@@ -111,11 +111,11 @@ impl Card {
     pub fn arrange(&mut self, place: RECT, frame: Frame) -> Result<bool> {
         let (width, height) = (place.right - place.left, place.bottom - place.top);
         let moved = place != std::mem::replace(&mut self.place, place);
-        let wanted = Some((frame, self.graphics.style(), (width, height)));
+        let wanted = Some((frame.clone(), self.graphics.style(), (width, height)));
         let changed = self.built != wanted;
         if changed {
             self.built = wanted;
-            self.build(frame, width, height)?;
+            self.build(&frame, width, height)?;
         }
         if moved || changed {
             let (above, below) =
@@ -129,7 +129,7 @@ impl Card {
         Ok(changed)
     }
 
-    fn build(&mut self, frame: Frame, width: i32, height: i32) -> Result<()> {
+    fn build(&mut self, frame: &Frame, width: i32, height: i32) -> Result<()> {
         let compositor = self.graphics.compositor.clone();
         self.all.Children()?.RemoveAll()?;
         let body = compositor.CreateContainerVisual()?;
@@ -146,7 +146,7 @@ impl Card {
         )?;
         self.surface = Some(surface);
 
-        let Some(scene) = frame.scene else { return Ok(()) };
+        let Some(scene) = &frame.scene else { return Ok(()) };
         let mut edge = Canvas::new(width / frame.cell, if frame.hangs { ROOM_BELOW } else { ROOM_ABOVE + OVERHANG });
         if frame.hangs {
             hanging_edge(&mut edge, scene)
@@ -167,7 +167,9 @@ impl Card {
     }
 
     fn put_glass(&mut self) -> Result<()> {
-        let (Some(body), Some((frame, style, (width, height)))) = (&self.body, self.built) else { return Ok(()) };
+        let (Some(body), Some((frame, style, (width, height)))) = (&self.body, self.built.clone()) else {
+            return Ok(());
+        };
         let glass = self.graphics.glass_with_corners(
             width as f32,
             height as f32,

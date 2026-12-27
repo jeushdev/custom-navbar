@@ -20,6 +20,9 @@ pub enum BarSpot {
 pub struct Settings {
     pub edge: DockEdge,
     pub scene: SceneKind,
+    /// The file of a scene that somebody made, shown in place of the other one for as long as it can be read.
+    #[serde(deserialize_with = "text_or_none", skip_serializing_if = "Option::is_none")]
+    pub own_scene: Option<String>,
     pub pinned: Vec<String>,
     /// The apps pinned in the Start panel. None until the panel first opens and copies the ones from Windows.
     pub start_pinned: Option<Vec<String>>,
@@ -43,6 +46,7 @@ impl Default for Settings {
         Settings {
             edge: DockEdge::Bottom,
             scene: SceneKind::Snow,
+            own_scene: None,
             pinned: vec![EXPLORER.into()],
             start_pinned: None,
             windows_key_opens_panel: true,
@@ -61,6 +65,10 @@ impl Default for Settings {
 /// A look from a newer version may have choices that this one doesn't know. That must not lose the other settings.
 fn look_or_original<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Look, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(from)?).unwrap_or_default())
+}
+
+fn text_or_none<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    Ok(Value::deserialize(from)?.as_str().map(String::from))
 }
 
 pub fn folder() -> PathBuf {
