@@ -94,7 +94,7 @@ fn clicks_and_menus_do_what_they_say() {
     dock.click(dock.part(parts - 3), WM_LBUTTONDOWN, WM_LBUTTONUP);
     dock.click(dock.part(parts - 2), WM_LBUTTONDOWN, WM_LBUTTONUP);
     dock.click(dock.part(parts - 1), WM_LBUTTONDOWN, WM_LBUTTONUP);
-    assert_eq!(dock.log().lines().collect::<Vec<_>>(), ["Start", "Start", "Tray", "QuickSettings", "Notifications"]);
+    assert_eq!(dock.log().lines().collect::<Vec<_>>(), ["Start", "Start", "Tray", "Flyout(QuickSettings)", "Flyout(Notifications)"]);
 
     let (from, to) = (dock.part(0), dock.part(1));
     dock.send(WM_LBUTTONDOWN, from.0, from.1);
@@ -103,12 +103,17 @@ fn clicks_and_menus_do_what_they_say() {
 
     for (choice, scene) in [(1, 1), (2, 2), (0, 0)] {
         dock.ask(Test::SET_MENU_CHOICE, choice);
-        dock.click(dock.part(0), WM_RBUTTONDOWN, WM_RBUTTONUP);
+        dock.click(dock.part(1), WM_RBUTTONDOWN, WM_RBUTTONUP);
         assert_eq!(dock.settings().scene as i32, scene);
     }
     dock.ask(Test::SET_MENU_CHOICE, 4);
-    dock.click(dock.part(0), WM_RBUTTONDOWN, WM_RBUTTONUP);
+    dock.click(dock.part(1), WM_RBUTTONDOWN, WM_RBUTTONUP);
     assert!(!dock.settings().windows_key_opens_panel && dock.settings().alt_tab_opens_switcher);
+
+    // Start has the menu of Windows' own Start button.
+    dock.ask(Test::SET_MENU_CHOICE, 0);
+    dock.click(dock.part(0), WM_RBUTTONDOWN, WM_RBUTTONUP);
+    assert_eq!(dock.log().lines().last(), Some("Run(Page(\"appsfeatures\"))"));
 
     let pinned = dock.settings().pinned;
     dock.click(dock.part(2), WM_RBUTTONDOWN, WM_RBUTTONUP); // Closed without a choice.
@@ -332,7 +337,7 @@ fn the_status_bar_stays_and_follows_its_settings() {
     // Switched off, the dock shows the readings itself. Its own menu brings the bar back.
     choose(&dock, 7);
     dock.until("the dock has them", |dock| dock.state().parts > short + 2 && !dock.sees("Dockcraft status bar"));
-    let (x, y) = dock.part(0);
+    let (x, y) = dock.part(1);
     dock.ask(Test::SET_MENU_CHOICE, 15);
     dock.send(WM_RBUTTONUP, x, y);
     dock.until("the bar has them again", |dock| dock.state().parts == short && dock.sees("Dockcraft status bar"));
@@ -397,7 +402,7 @@ fn the_battery_panel_works_with_mouse_and_keyboard() {
     toggle(&dock);
     press(&dock, VK_UP);
     press(&dock, VK_RETURN);
-    assert!(last_line(&dock) == "Page(network-wifi)" && !is_open(&dock), "{}", dock.log());
+    assert!(last_line(&dock) == "Page(notifications)" && !is_open(&dock), "{}", dock.log());
 
     // A slider follows the mouse outside of the panel too.
     if quick_settings::volume().is_some() {
@@ -414,9 +419,20 @@ fn the_battery_panel_works_with_mouse_and_keyboard() {
         toggle(&dock);
     }
 
+    // The Wi-Fi list of Windows, and the menu of USB devices.
+    let volume = quick_settings::volume().is_some() as usize;
+    let first_link = 2 + volume + quick_settings::brightness().is_some() as usize;
+    toggle(&dock);
+    bar_panel(&dock).click(bar_panel(&dock).part(first_link));
+    assert!(last_line(&dock) == "Flyout(WiFi)" && !is_open(&dock), "{}", dock.log());
+    toggle(&dock);
+    dock.ask(Test::SET_MENU_CHOICE, 0);
+    bar_panel(&dock).click(bar_panel(&dock).part(first_link + 2));
+    assert!(["Eject(", "Run(Page"].iter().any(|start| last_line(&dock).starts_with(start)) && !is_open(&dock));
+
     let clock = (dock.ask(Test::BAR, 0) >> 8) as usize - 1;
     bar(&dock).click(bar(&dock).part(clock));
-    assert!(last_line(&dock) == "Notifications" && !is_open(&dock));
+    assert!(last_line(&dock) == "Flyout(Notifications)" && !is_open(&dock));
 }
 
 #[test]
@@ -482,7 +498,7 @@ fn gives_the_taskbar_back_whatever_happens() {
     let taskbar = open_taskbar();
     let is_shown = || unsafe { IsWindowVisible(taskbar) }.as_bool();
     let hide = |dock: &mut Driver| {
-        let (x, y) = dock.part(0);
+        let (x, y) = dock.part(1);
         dock.ask(Test::SET_MENU_CHOICE, 6);
         dock.send(WM_RBUTTONUP, x, y);
         dock.until("the taskbar is gone", |_| !is_shown());
@@ -504,7 +520,7 @@ fn gives_the_taskbar_back_whatever_happens() {
     hide(&mut dock);
     unsafe { let _ = ShowWindow(taskbar, SW_SHOWNA); }
     dock.until("it is hidden again", |_| !is_shown());
-    let (x, y) = dock.part(0);
+    let (x, y) = dock.part(1);
     dock.ask(Test::SET_MENU_CHOICE, 6);
     dock.send(WM_RBUTTONUP, x, y);
     is_given_back(&mut dock, "the menu");
@@ -560,7 +576,7 @@ fn starts_over_when_drawing_fails() {
 fn customizes_the_dock() {
     use dockcraft::look::{Along, Look, Piece, Size, Tint};
     let mut dock = start("customize", 0);
-    let (x, y) = dock.part(0);
+    let (x, y) = dock.part(1);
     dock.ask(Test::SET_MENU_CHOICE, 28);
     dock.send(WM_RBUTTONUP, x, y);
     assert!(dock.sees("Dockcraft Customize"));
@@ -659,7 +675,7 @@ fn welcomes_someone_new() {
     assert!(!dock.sees("Dockcraft Customize"));
 
     // From then on, the menu opens the usual window, from its first page.
-    let (x, y) = dock.part(0);
+    let (x, y) = dock.part(1);
     dock.ask(Test::SET_MENU_CHOICE, 28);
     dock.send(WM_RBUTTONUP, x, y);
     dock.customize(2);
@@ -681,7 +697,7 @@ fn starts_with_windows_reads_claude_and_goes_away_again() {
     places.install(&std::fs::read(env!("CARGO_BIN_EXE_dockcraft")).unwrap()).unwrap();
     let mut dock = Driver::start_in(folder.clone(), &places.program(), Driver::usual_area(), 0, 0);
 
-    let (x, y) = dock.part(0);
+    let (x, y) = dock.part(1);
     dock.ask(Test::SET_MENU_CHOICE, 28);
     dock.send(WM_RBUTTONUP, x, y);
     assert!(dock.sees("Dockcraft Customize"));

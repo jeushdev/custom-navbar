@@ -62,7 +62,7 @@ impl Window {
         id
     }
 
-    fn attribute<T: Default>(self, which: DWMWINDOWATTRIBUTE) -> Option<T> {
+    pub fn attribute<T: Default>(self, which: DWMWINDOWATTRIBUTE) -> Option<T> {
         let mut value = T::default();
         unsafe { DwmGetWindowAttribute(self.handle(), which, &mut value as *mut T as _, size_of::<T>() as u32) }.ok()?;
         Some(value)

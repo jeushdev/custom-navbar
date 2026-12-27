@@ -1,7 +1,9 @@
 //! The battery and quick settings that open from the status bar, in place of the ones from Windows.
 use crate::canvas::Canvas;
 use crate::card::{Card, Frame};
+use crate::flyouts::Flyout;
 use crate::graphics::{Font, Graphics, Pen, Place, Text, LIGHT};
+use crate::languages;
 use crate::layout::{BORDER, GAP_TO_EDGE};
 use crate::quick_settings::{Ask, Radios};
 use crate::scene::SceneKind;
@@ -22,15 +24,35 @@ const SLIDER_ROWS: i32 = 10;
 const MUTED: u32 = 0xFFC9C9D2;
 const OFF: u32 = 0x80F2F2F5;
 const FOCUS: u32 = 0xB0FFFFFF;
-/// Windows has no official switch for these, so they open the page in its Settings.
-const LINKS: [(&str, &str); 4] = [("Battery saver", "batterysaver"), ("Do not disturb", "notifications"), ("Night light", "nightlight"), ("Wi-Fi networks", "network-wifi")];
+
+/// Windows has no official switch for battery saver, night light and do not disturb, so they open the page in its Settings.
+fn links(has_languages: bool) -> Vec<(&'static str, Deed)> {
+    let mut links = vec![
+        ("Wi-Fi networks", Deed::Open(Flyout::WiFi)),
+        ("Bluetooth", Deed::Open(Flyout::Bluetooth)),
+        ("USB", Deed::Choose(List::Devices)),
+        ("Sound output", Deed::Open(Flyout::Sound)),
+        ("Cast", Deed::Open(Flyout::Cast)),
+        ("Language", Deed::Choose(List::Languages)),
+        ("Battery saver", Deed::OpenPage("batterysaver")),
+        ("Night light", Deed::OpenPage("nightlight")),
+        ("Quick settings", Deed::Open(Flyout::QuickSettings)),
+        ("Do not disturb", Deed::OpenPage("notifications")),
+    ];
+    links.retain(|(_, deed)| has_languages || *deed != Deed::Choose(List::Languages));
+    links
+}
+
+/// What opens as a menu from the bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum List { Devices, Languages }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Control { WiFi, Bluetooth, Volume, Brightness, Link(usize) }
 
 /// What the dock should do after a click or a key.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Deed { Ask(Ask), OpenPage(&'static str), Dismiss }
+pub enum Deed { Ask(Ask), Open(Flyout), Choose(List), OpenPage(&'static str), Dismiss }
 
 struct Label { text: Text, x: f32, y: f32, color: u32 }
 
@@ -44,6 +66,7 @@ pub struct StatusPanel {
     picture: Option<Place>,
     labels: Vec<Label>,
     controls: Vec<(Control, Place)>,
+    links: Vec<(&'static str, Deed)>,
     facts: Facts,
     radios: Radios,
     waits: bool, // For Windows to switch a radio.
@@ -58,7 +81,7 @@ pub struct StatusPanel {
 impl StatusPanel {
     pub fn new(graphics: &Graphics) -> Result<Self> {
         Ok(StatusPanel {
-            graphics: graphics.clone(), card: Card::new(graphics, CLASS, true)?, sizes: None, picture: None, labels: vec![], controls: vec![],
+            graphics: graphics.clone(), card: Card::new(graphics, CLASS, true)?, sizes: None, picture: None, labels: vec![], controls: vec![], links: links(languages::has_several()),
             facts: Facts::default(), radios: Radios::default(), waits: false, volume: 0.0, brightness: None, hovered: None, held: None, focused: None, tick: 0,
         })
     }
@@ -186,10 +209,10 @@ impl StatusPanel {
             line(left.as_deref().unwrap_or("No current reading"), font, LIGHT, &mut y)?;
             y += (4.0 * scale).round();
         }
-        line("Open in Windows", font - 1.0, MUTED, &mut y)?;
+        line("Open", font - 1.0, MUTED, &mut y)?;
         let (pad_x, pad_y) = ((6.0 * scale).round(), (3.0 * scale).round());
         let (mut x, mut line_height) = (left - pad_x, 0.0);
-        for (i, (name, _)) in LINKS.iter().enumerate() {
+        for (i, (name, _)) in self.links.iter().enumerate() {
             let name = text(name, Font::Text, font)?;
             let size = ((name.width + 2.0 * pad_x).round(), (name.height + 2.0 * pad_y).round());
             if x + size.0 > left + width + pad_x {
@@ -323,7 +346,7 @@ impl StatusPanel {
         let switch = match control {
             Control::WiFi => Ask::WiFi(!self.radios.wifi?),
             Control::Bluetooth => Ask::Bluetooth(!self.radios.bluetooth?),
-            Control::Link(i) => return Some(Deed::OpenPage(LINKS[i].1)),
+            Control::Link(i) => return self.links.get(i).map(|(_, deed)| *deed),
             Control::Volume | Control::Brightness => return None,
         };
         (!std::mem::replace(&mut self.waits, true)).then_some(Deed::Ask(switch))

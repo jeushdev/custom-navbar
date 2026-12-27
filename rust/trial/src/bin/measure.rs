@@ -646,7 +646,7 @@ unsafe fn customize(args: &[String], mut screen: RECT, backdrop: HWND, started: 
         while now() < end && last_input() == started { thread::sleep(Duration::from_millis(20)); }
         last_input() == started
     };
-    let (x, y) = dock.part(0);
+    let (x, y) = dock.part(1);
     dock.ask(Test::SET_MENU_CHOICE, 7);
     dock.send(WM_RBUTTONUP, x, y);
     // Pages come first, then two buttons, then the options of the open page.

@@ -29,7 +29,7 @@ impl Desk {
     fn toggle(&self, kind: Kind) {
         let entry = FIRST_ENTRY + Kind::ALL.iter().position(|known| *known == kind).unwrap();
         self.0.ask(Test::SET_MENU_CHOICE, entry as isize);
-        self.0.click(self.0.part(0), WM_RBUTTONDOWN, WM_RBUTTONUP);
+        self.0.click(self.0.part(1), WM_RBUTTONDOWN, WM_RBUTTONUP);
     }
 
     fn state(&self) -> State {
