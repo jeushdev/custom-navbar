@@ -1,5 +1,6 @@
 //! What the Customize window and the first setup change on the dock.
 use super::*;
+use crate::scene_files as files;
 
 impl Dock {
     /// Starts with the apps that someone new already has, and lets them choose the rest.
@@ -20,23 +21,27 @@ impl Dock {
         if is_setup {
             customize::setup_pages(&self.settings, extras, &self.found_apps)
         } else {
-            customize::pages(&self.settings, extras)
+            let own = files::list(&self.scenes_folder());
+            let in_use = self.settings.own_scene.as_deref().filter(|_| self.own_scene.is_some());
+            customize::pages(&self.settings, extras, customize::OwnScenes { all: &own, in_use })
         }
     }
 
     pub(super) fn open_customize(&mut self, is_setup: bool) -> Result<()> {
+        self.maker.close()?;
         self.customize.open(self.customize_pages(is_setup), is_setup, rect(self.area), self.screen_scale)?;
         if self.test.is_none() {
-            input::take_focus(self.customize.window);
+            input::take_focus(self.customize.window());
         }
         Ok(())
     }
 
     pub(super) fn change_look(&mut self, change: Change) -> Result<()> {
-        if let (Change::Tint(tint), Some(design)) = (change, &self.own_scene) {
+        if let (Change::Tint(tint), Some(design), Some(id)) = (change, &self.own_scene, self.settings.own_scene.clone())
+        {
             let mut design = Design::clone(design);
             design.glass = tint;
-            return self.change_design(design);
+            return self.change_design(id, design).map(|_| ());
         }
         let is_known = self.settings.look.change(change);
         match change {
@@ -92,7 +97,7 @@ impl Dock {
         if self.customize.is_open {
             self.customize.refresh_glass()?;
         }
-        Ok(())
+        self.maker.refresh_glass()
     }
 
     pub(super) fn handle_customize(&mut self, message: u32, w: WPARAM, (x, y): (i32, i32)) -> Option<Result<()>> {
@@ -101,7 +106,7 @@ impl Dock {
         }
         let wish = match message {
             WM_MOUSEMOVE => {
-                self.watch_for_leaving(self.customize.window);
+                self.watch_for_leaving(self.customize.window());
                 self.customize.hover(Some((x, y))).map(|_| None)
             }
             WM_MOUSELEAVE => self.customize.hover(None).map(|_| None),

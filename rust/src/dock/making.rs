@@ -1,5 +1,6 @@
 //! Scenes that people made: which one the dock wears, and changing them.
 use super::*;
+use crate::maker::{Deed, Page};
 use crate::scene_files as files;
 
 /// The one that was chosen. A file that is gone or broken is no reason to stop: then the dock wears one of its own scenes.
@@ -41,23 +42,78 @@ impl Dock {
         self.save();
     }
 
-    /// Keeps a change of the scene in use, and shows it everywhere at once.
-    pub(super) fn change_design(&mut self, design: Design) -> Result<()> {
-        let Some(id) = self.settings.own_scene.clone().filter(|_| self.own_scene.is_some()) else {
-            return self.add_design(design);
-        };
-        let _ = files::save(&self.scenes_folder(), &id, &design); // A full disk is no reason to stop.
+    /// Keeps a changed scene in its file and shows it everywhere at once. Returns whether it could be kept.
+    pub(super) fn change_design(&mut self, id: String, design: Design) -> Result<bool> {
+        let is_kept = files::save(&self.scenes_folder(), &id, &design).is_ok(); // A full disk is no reason to stop.
         self.wear(id, design);
-        self.show_theme(false)
+        self.show_theme(false)?;
+        Ok(is_kept)
     }
 
-    /// A new scene, which the dock puts on. The one it wore before stays as it was.
-    pub(super) fn add_design(&mut self, design: Design) -> Result<()> {
+    /// Opens the scene maker, for a new scene or for the one in use.
+    pub(super) fn open_maker(&mut self, is_new: bool) -> Result<()> {
+        self.customize.close()?;
+        let (theme, own) = (self.theme(), files::list(&self.scenes_folder()));
+        self.maker.open(&theme, own, rect(self.area), self.screen_scale)?;
+        if let (Some(id), Theme::Own(design), false, Some(maker)) =
+            (self.settings.own_scene.clone(), &theme, is_new, self.maker.maker())
+        {
+            maker.go_on(id, Design::clone(design));
+            maker.page = Page::Colors;
+        }
+        if self.test.is_none() {
+            input::take_focus(self.maker.window());
+        }
+        self.maker.refresh()
+    }
+
+    pub(super) fn handle_maker(&mut self, message: u32, w: WPARAM, at: (i32, i32)) -> Option<Result<()>> {
+        if message == WM_MOUSEMOVE {
+            self.watch_for_leaving(self.maker.window());
+        }
+        let deeds = self.maker.handle(message, w, at)?;
+        Some(deeds.and_then(|deeds| deeds.into_iter().try_for_each(|deed| self.do_deed(deed))))
+    }
+
+    fn do_deed(&mut self, deed: Deed) -> Result<()> {
         let folder = self.scenes_folder();
-        let id = files::new_id(&folder, &design.name);
-        let _ = files::save(&folder, &id, &design);
-        self.wear(id, design);
-        self.show_theme(true)
+        let Some(maker) = self.maker.maker() else { return Ok(()) };
+        match deed {
+            Deed::Close => return self.maker.close(),
+            Deed::ShowFile(id) => {
+                let file = files::path(&folder, &id).map(|file| file.to_string_lossy().into_owned());
+                return file.map_or(Ok(()), |file| self.act(Action::ShowInFolder(file)));
+            }
+            Deed::Wear(id) => {
+                let design = maker.design.clone();
+                self.wear(id, design);
+                self.show_theme(true)?;
+            }
+            Deed::Save | Deed::New => {
+                let design = maker.design.clone();
+                let id = maker.id.get_or_insert_with(|| files::new_id(&folder, &design.name)).clone();
+                if !self.change_design(id, design)? {
+                    if let Some(maker) = self.maker.maker() {
+                        maker.message = "This scene could not be saved. Is the disk full?".into();
+                    }
+                }
+                if deed == Deed::New {
+                    self.scenery.regrow()?;
+                }
+            }
+            Deed::Delete(id) => {
+                files::delete(&folder, &id);
+                self.leave_own_scene();
+                self.save();
+                self.show_theme(true)?;
+                self.maker.open(&self.theme(), vec![], rect(self.area), self.screen_scale)?;
+            }
+            Deed::Copy(_) | Deed::Paste => (), // The window has done that.
+        }
+        if let Some(maker) = self.maker.maker() {
+            maker.own = files::list(&folder);
+        }
+        self.maker.refresh()
     }
 
     fn show_theme(&mut self, grows: bool) -> Result<()> {

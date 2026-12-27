@@ -177,7 +177,7 @@ impl Paint {
             cap: design.color(b'1'),
             rope: design.color(b'9'),
             petals: [design.color(b'f'), design.color(b'F')],
-            cars: [b'9', b'5', b'7', b'F', b'4', b'3'].map(|letter| design.color(letter)),
+            cars: b"957F43".map(|letter| design.color(letter)),
             roof: design.color(b'w'),
         }
     }

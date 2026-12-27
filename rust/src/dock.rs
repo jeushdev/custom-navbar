@@ -16,6 +16,7 @@ use crate::languages;
 use crate::layout::{is_upright, Part, GAP_TO_EDGE};
 use crate::look::Change;
 use crate::lookup::Pretend;
+use crate::maker_window::MakerWindow;
 use crate::menu::{self, Entry};
 use crate::motion::Motion;
 use crate::newcomer::{self, FoundApp};
@@ -138,6 +139,10 @@ pub enum Action {
     MoveWidgets,
     /// Opens the Customize window.
     Customize,
+    /// Opens the scene maker, for a new scene or for the one in use.
+    MakeScene {
+        is_new: bool,
+    },
     Change(Change),
     StartWithWindows(bool),
     ReadClaude(bool),
@@ -197,6 +202,7 @@ pub struct Dock {
     panel: Panel,
     switcher: Switcher,
     customize: Customize,
+    maker: MakerWindow,
     looking: Option<Receiver<Vec<FoundApp>>>, // For what someone new could want on the dock.
     found_apps: Vec<FoundApp>,
     installed: Option<Places>, // None if it was only started from some folder.
@@ -461,6 +467,7 @@ impl Dock {
             test_area.is_some(),
         )?;
         let customize = Customize::new(view.graphics(), input, Some(on_message))?;
+        let maker = MakerWindow::new(view.graphics(), input, Some(on_message), test_area.is_some())?;
         let keys_allowed = Arc::new(Allowed::default());
         if test_area.is_none() {
             keys::listen(
@@ -479,6 +486,7 @@ impl Dock {
             panel,
             switcher,
             customize,
+            maker,
             keys_allowed,
             screen_scale: scale,
             hovered: None,
@@ -678,6 +686,7 @@ impl Dock {
         if self.customize.is_open {
             self.open_customize(self.customize.is_setup)?;
         }
+        self.maker.show_in(rect(area), scale)?;
         Ok(())
     }
 
@@ -759,6 +768,7 @@ impl Dock {
             Action::HideTaskbar(true) => self.taskbar.hide(&mut self.settings),
             Action::HideTaskbar(false) => self.taskbar.show(&mut self.settings, false),
             Action::Customize => self.open_customize(false)?,
+            Action::MakeScene { is_new } => self.open_maker(is_new)?,
             Action::Change(change) => self.change_look(change)?,
             // If it fails, the switch stays as it was.
             Action::StartWithWindows(on) => {
@@ -824,8 +834,11 @@ impl Dock {
         if window == self.panel.window {
             return self.handle_panel(message, w, l);
         }
-        if window == self.customize.window {
+        if window == self.customize.window() {
             return self.handle_customize(message, w, (x, y)).map(|done| (done, None));
+        }
+        if window == self.maker.window() {
+            return self.handle_maker(message, w, (x, y)).map(|done| (done, None));
         }
         if window == self.switcher.window {
             return self.handle_switcher(message, (x, y)).map(|done| (done, None));

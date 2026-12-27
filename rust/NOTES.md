@@ -27,6 +27,10 @@ Easy to change later. Newest last.
   under `Look` in the settings file. The C# dock drops them when it saves its own settings.
 - A dock that would be too long for its side of the screen is drawn smaller until it fits.
 - Without scenery, Alt+Tab still uses the scene that was chosen last.
+- Scenes that people made are files in `scenes` beside the settings, and `OwnScene` in the settings names the one in use. If it
+  can't be read, the dock wears the ready scene that was chosen last. The glass color belongs to such a scene.
+- The scene maker keeps every change at once. Its request for an AI chat goes through the clipboard, so the dock itself asks
+  nobody.
 - Someone new is a person without a settings file. The dock starts with File Explorer, their web browser and what is pinned
   to their Windows taskbar, takes no keys from Windows, shows Claude usage only if it has been read before, and opens the
   setup: the same window as Customize, with the pages of `setup_pages`.
@@ -99,6 +103,15 @@ https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-re
 To add settings, add a page or a row to `pages` in `customize.rs`, with an `Action` for each option. The window shows them,
 handles the mouse and keyboard, and is drawn again after every action. A page has room for about 420 units and doesn't
 scroll yet. Use `Graphics::style()` for the chosen glass color, corners and highlight color.
+
+### Scenes
+
+`design.rs` is a scene that somebody made: 14 colors, choices and three drawings, with the check of its text. `own_art.rs` and
+`own_widgets.rs` draw it wherever the ready scenes draw, and the ready ones never go through them. A new choice, such as another
+kind of land, needs a word in `design.rs`, a drawing in `own_art.rs` and nothing in the maker, which lists all of them.
+`maker.rs` says what is on each page of the scene maker and what a click does, without any window, and `maker_window.rs`
+draws it. `cargo test --test maker -- --ignored` makes scenes on a real dock beyond the left edge of all screens and writes
+pictures of them into the folder for temporary files.
 
 ### Status bar and pop-ups
 

@@ -20,6 +20,7 @@ Paths are in `rust/src/`. "Also moves" is the first ring only.
 | Drawing | `graphics.rs`, `canvas.rs`, `icon.rs`, `beat.rs` | Everything seen. Measure afterwards |
 | Scenery | `scene.rs`, `scenery.rs` | Dock, Start panel, bar, widgets, Alt+Tab. `tests/scenes.rs` compares each frame with `tests/scenes.txt`, made from the C# scene by `check-scenes` |
 | Apps and windows | `apps.rs`, `windows_list.rs`, `pins.rs`, `newcomer.rs` | Dock, Start panel, Alt+Tab, and what a new person starts with |
+| Scenes that people make | `design.rs`, `scene_files.rs`, `starters.rs`, `own_art.rs`, `own_widgets.rs`, `maker.rs`, `maker_window.rs`, `dock/making.rs` | `design.rs` reads text from anywhere. Its words are in people's files, so renaming one breaks their scenes. `own_art.rs` and `own_widgets.rs` draw for the dock, bar, widgets and Alt+Tab. `rust/tests/pictures.rs` checks that the ready scenes stay the same |
 | Start panel | `panel.rs`, `lookup.rs`, `search.rs`, `files.rs`, `pages.rs`, `text_box.rs`, `power.rs` | `text_box.rs` is also what people type in on widgets |
 | Keys and Alt+Tab | `keys.rs`, `input.rs`, `switcher.rs`, `switch_scene.rs` | `input.rs` is used nearly everywhere the mouse is |
 | Tray, taskbar and coming back after a crash | `tray.rs`, `taskbar.rs`, `recovery.rs` | The second process that brings the taskbar back, started in `main.rs` |

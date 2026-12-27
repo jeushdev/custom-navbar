@@ -57,6 +57,8 @@ impl Test {
     pub const SIGN_PART: usize = 20_000;
     /// The middle of the first thing to click in the Customize window: its pages, the original look, closing, then options.
     pub const CUSTOMIZE_PART: usize = 30_000;
+    /// The same in the scene maker.
+    pub const MAKER_PART: usize = 60_000;
     /// The windows that the switcher shows in a test.
     const RUN: &str = "DOCKCRAFT_TEST_RUN"; // Tells the dock the ID of the tests' process.
     const SAMPLE: &str = "Dockcraft sample";

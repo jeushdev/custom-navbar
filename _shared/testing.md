@@ -30,6 +30,7 @@ The real dock with a pretended mouse, left of all screens where nobody sees it:
 $env:DOCKCRAFT_TESTS_UNSEEN = 1
 cargo test --manifest-path rust/Cargo.toml --test behaviour -- --ignored
 cargo test --manifest-path rust/Cargo.toml --test widgets -- --ignored
+cargo test --manifest-path rust/Cargo.toml --test maker -- --ignored
 ```
 
 Long use, about ten minutes, also out of sight. It does everything many times over and fails if memory or handles keep growing:

@@ -72,6 +72,10 @@ impl Dock {
                     | (tiles as isize) << 16
             }
             Test::BAR => self.bar_state(),
+            Test::MAKER_PART.. => {
+                let (x, y) = self.maker.spot(w - Test::MAKER_PART)?;
+                pair(x, y)
+            }
             Test::STATUS_PANEL_PART.. => {
                 let (x, y) = self.status.panel.as_ref()?.middle_of(w - Test::STATUS_PANEL_PART)?;
                 pair(x, y)

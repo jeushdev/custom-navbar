@@ -6,6 +6,7 @@ Rules for anything people see. A new pick by the owner changes this file.
 - Clear glass with a border, calm like macOS, with pixel art on its edge. Slim, like the Windows taskbar.
 - App icons are the original ones, never pixelated and without an outline.
 - Three scenes: snow, grass and cherry blossom. They differ in what is there, not just in color.
+- People can make more of their own. That has to be easy, and they can ask an AI chat for help.
 - Everything belongs to the scene. A battery or a timer is shown as something that lives there, not as a plain gauge.
 - Text and buttons stay small. The owner has asked for smaller ones more than once.
 

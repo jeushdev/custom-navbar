@@ -4,7 +4,7 @@ A glass dock for Windows 11 that can take the place of the taskbar, with pixel a
 
 ![Snow growing on the dock, with two pine trees and a snowman](screenshots/hero.gif)
 
-It has its own Start panel, status bar, desktop widgets and Alt+Tab, in three scenes: snow, grass and cherry blossom. It is written in Rust and talks to Windows directly, with no web view and no interface framework. In daily use it takes about 41 MB of memory.
+It has its own Start panel, status bar, desktop widgets and Alt+Tab, in three scenes: snow, grass and cherry blossom. You can also make your own. It is written in Rust and talks to Windows directly, with no web view and no interface framework. In daily use it takes about 41 MB of memory.
 
 Designed by jeushdev.
 
@@ -23,6 +23,14 @@ Designed by jeushdev.
 ![The dock with snow, grass and cherry blossom](screenshots/scenes.png)
 
 ![The dock at the bottom, the top, the left and the right](screenshots/edges.png)
+
+### Your own scenes
+
+Right-click the dock and choose "Make a scene". Start from a coral reef, a desert, a moon base or one of the others, then change the colors and the land, and draw your own little friend. The dock changes while you work.
+
+No idea how to draw it? Write what you would like, and Dockcraft copies a request that you can paste in any AI chat. Paste the answer back and you have a new scene. Scenes are short texts, so you can send one to a friend.
+
+![The scene maker with a desert and a fox](screenshots/scene-maker.png)
 
 ### Widgets and status bar
 
@@ -77,6 +85,7 @@ Your choices are kept in `.dockcraft` in your user folder.
 
 - **Glass and movement.** Windows' own compositor draws the blur and moves the dock, so a busy app can't make it stutter. See [graphics.rs](rust/src/graphics.rs) and [motion.rs](rust/src/motion.rs).
 - **Pixel art.** The scenery is drawn in code, and every part can be drawn at any stage of growth. A test compares each frame with the original drawings. See [scene.rs](rust/src/scene.rs).
+- **Your own scenes.** A scene is data and never code: colors, choices and three small drawings, checked before use. The rest is drawn from these. See [design.rs](rust/src/design.rs).
 - **Background app icons.** Windows has no official way to list them. The dock puts a hidden window in front of the taskbar's, reads each icon message and passes it on unchanged. See [tray.rs](rust/src/tray.rs).
 - **A way back.** While the taskbar is hidden, a second small process waits for the dock to end and then restores the taskbar. See [taskbar.rs](rust/src/taskbar.rs).
 - **Low cost.** Everything that moves shares one clock, because Windows puts the whole screen together again for each moment at which something changes. The measurements are in [NOTES.md](rust/NOTES.md#what-it-costs).

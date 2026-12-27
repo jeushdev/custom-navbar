@@ -21,6 +21,8 @@ pub mod languages;
 pub mod layout;
 pub mod look;
 pub mod lookup;
+pub mod maker;
+pub mod maker_window;
 pub mod menu;
 pub mod motion;
 pub mod newcomer;

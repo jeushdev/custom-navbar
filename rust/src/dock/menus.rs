@@ -1,5 +1,10 @@
 //! The menus of the dock and of the apps on it, and where they open.
 use super::*;
+use crate::scene_files as files;
+
+const READY_SCENES: usize = 3;
+/// Of the scenes that people made, in the menu. The scene maker shows more.
+const MOST_OWN: usize = 8;
 
 /// What is left to do once the dock is no longer borrowed, because it lets other messages in.
 pub(super) struct Menu {
@@ -70,7 +75,7 @@ impl Dock {
 
     fn dock_entries(&self) -> Vec<Entry<Action>> {
         let scene = |name, kind: SceneKind| Entry::checked(name, self.theme() == kind.into(), Action::Scene(kind));
-        vec![
+        let mut entries = vec![
             scene("Snow", SceneKind::Snow),
             scene("Grass", SceneKind::Grass),
             scene("Cherry blossom", SceneKind::CherryBlossom),
@@ -98,8 +103,15 @@ impl Dock {
                     .collect(),
             ),
             Entry::new("Customize…", Action::Customize),
+            Entry::new("Make a scene…", Action::MakeScene { is_new: true }),
             Entry::new("Close dock", Action::Quit),
-        ]
+        ];
+        let in_use = self.settings.own_scene.as_ref().filter(|_| self.own_scene.is_some());
+        let own = files::list(&self.scenes_folder())
+            .into_iter()
+            .map(|(id, design)| Entry::checked(&design.name, in_use == Some(&id), Action::OwnScene(id)));
+        entries.splice(READY_SCENES..READY_SCENES, own.take(MOST_OWN).collect::<Vec<_>>());
+        entries
     }
 
     pub(super) fn menu_at(&mut self, part: Part, entries: Vec<Entry<Action>>) -> Option<Menu> {

@@ -303,6 +303,23 @@ impl Design {
         }
     }
 
+    /// A small picture to know the scene by.
+    pub fn postcard(&self, width: i32, height: i32) -> Canvas {
+        let mut on = Canvas::new(width, height);
+        on.fill_color(0, 0, 0xFF33_3F75, width, height);
+        for (x, y, color) in self.air_dots((width, height - 5, height / 2), width / 6, 40) {
+            on.fill_color(x, y, color, 1, 1);
+        }
+        self.hang(&mut on, (0, width), 0, 0.5, 1.0);
+        let land = self.land(&mut on, (-6, width + 6), height - 1, 1.0);
+        let highest = height - 6;
+        let friend = self.art(Part::Friend, width / 3, highest);
+        self.plant(&mut on, &land, &self.art(Part::Tall, width / 3, highest), 2, 1.0);
+        self.plant(&mut on, &land, &self.art(Part::Small, width / 6, highest), width * 2 / 5, 1.0);
+        self.plant(&mut on, &land, &friend, width - width_of(&friend) - 3, 1.0);
+        on
+    }
+
     /// All that stands around a dock at this place of the picture: its left, top, right and bottom.
     pub fn around(&self, on: &mut Canvas, edge: DockEdge, dock: (i32, i32, i32, i32), growth: f64) {
         let (left, top, right, bottom) = dock;
@@ -609,7 +626,7 @@ mod tests {
     #[test]
     fn draws_any_scene_everywhere() {
         let mut designs: Vec<Design> = STARTERS.iter().map(Design::from).collect();
-        for (i, letter) in [b'.', b'k', b'7'].into_iter().enumerate() {
+        for (i, letter) in (*b".k7").into_iter().enumerate() {
             // Nothing drawn at all, and drawings without a gap, with each choice.
             for choice in 0..7 {
                 let mut design = designs[i].clone();

@@ -2,15 +2,18 @@
 //! are made anew from the settings after each choice, and every choice counts at once. To add settings, add a page or a
 //! row in `pages`, or push your own page to its result, with an `Action` of the dock for each option.
 //! The first time someone starts the dock, the window shows the pages of `setup_pages` instead, one after the other.
+use crate::design::Design;
 use crate::dock::{Action, BarChange};
 use crate::graphics::{paint, Font, Graphics, Pen, Place, Text, LIGHT};
 use crate::layout::is_upright;
 use crate::look::*;
 use crate::newcomer::FoundApp;
 use crate::scene::{DockEdge, Scene, SceneKind};
+use crate::scene_files::Kept;
 use crate::settings::{BarSpot, Settings};
 use crate::widgets;
 use std::borrow::Cow;
+use std::sync::Arc;
 use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::*;
@@ -55,14 +58,14 @@ pub enum Row {
 }
 
 pub struct Choice {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     pub face: Face,
     pub is_chosen: bool,
     pub action: Action,
 }
 
 /// How an option looks.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Face {
     /// Only its name.
     Words,
@@ -73,10 +76,13 @@ pub enum Face {
     Corners(Corners),
     /// None for no scenery.
     Scenery(Option<SceneKind>),
+    /// A scene that somebody made.
+    Own(Arc<Design>),
+    Symbol(&'static str),
 }
 
 fn choice(name: &'static str, face: Face, is_chosen: bool, change: Change) -> Choice {
-    Choice { name, face, is_chosen, action: Action::Change(change) }
+    Choice { name: name.into(), face, is_chosen, action: Action::Change(change) }
 }
 
 /// What only an installed dock can do. None if it can't.
@@ -86,7 +92,45 @@ pub struct Extras {
     pub reads_claude: Option<bool>,
 }
 
-pub fn pages(settings: &Settings, extras: Extras) -> Vec<Page> {
+/// The scenes that people made, and which one the dock wears.
+#[derive(Clone, Copy, Default)]
+pub struct OwnScenes<'a> {
+    pub all: &'a [Kept],
+    pub in_use: Option<&'a str>,
+}
+
+/// The most of them that fit on the page. The scene maker shows more.
+const MOST_OWN: usize = 4;
+
+/// The person's own scenes, and the way to make one.
+fn own_row(own: OwnScenes) -> Row {
+    let is_chosen = |id: &str| own.in_use == Some(id);
+    let mut all: Vec<&Kept> = own.all.iter().collect();
+    all.sort_by_key(|(id, _)| !is_chosen(id)); // The one in use is never missing.
+    let mut options: Vec<Choice> = all
+        .into_iter()
+        .take(MOST_OWN)
+        .map(|(id, design)| Choice {
+            name: design.name.clone().into(),
+            face: Face::Own(Arc::new(design.clone())),
+            is_chosen: is_chosen(id),
+            action: Action::OwnScene(id.clone()),
+        })
+        .collect();
+    let make = |name: &'static str, symbol, is_new| Choice {
+        name: name.into(),
+        face: Face::Symbol(symbol),
+        is_chosen: false,
+        action: Action::MakeScene { is_new },
+    };
+    if own.in_use.is_some() {
+        options.push(make("Change this one", "\u{E70F}", false));
+    }
+    options.push(make("Make a scene", "\u{E710}", true));
+    Row::Choice { name: "Your scenes", options }
+}
+
+pub fn pages(settings: &Settings, extras: Extras, own: OwnScenes) -> Vec<Page> {
     let (look, edge) = (&settings.look, settings.edge);
     let sides =
         [("Bottom", DockEdge::Bottom), ("Top", DockEdge::Top), ("Left", DockEdge::Left), ("Right", DockEdge::Right)];
@@ -96,7 +140,9 @@ pub fn pages(settings: &Settings, extras: Extras) -> Vec<Page> {
         ("Cherry blossom", Some(SceneKind::CherryBlossom)),
         ("None", None),
     ];
+    let is_ready = look.no_scenery || own.in_use.is_none();
     let scene = if look.no_scenery { None } else { Some(settings.scene) };
+    let own = OwnScenes { in_use: own.in_use.filter(|_| !look.no_scenery), ..own };
     let show = |name: &'static str, about, piece| Row::Switch {
         name: name.into(),
         about,
@@ -108,8 +154,12 @@ pub fn pages(settings: &Settings, extras: Extras) -> Vec<Page> {
     let tints = Tint::ALL.map(|tint| (["Charcoal", "Night", "Forest", "Plum", "Cocoa", "Black"][tint as usize], tint));
     let glasses = Glass::ALL.map(|glass| (["Clear", "Frosted", "Solid"][glass as usize], glass));
     let accents = Accent::ALL.map(|accent| (["Grass", "Sky", "Blossom", "Sun", "Fox"][accent as usize], accent));
-    let bar =
-        |name, is_chosen, change| Choice { name, face: Face::Words, is_chosen, action: Action::StatusBar(change) };
+    let bar = |name: &'static str, is_chosen, change| Choice {
+        name: name.into(),
+        face: Face::Words,
+        is_chosen,
+        action: Action::StatusBar(change),
+    };
     let spots =
         [("Bottom right", BarSpot::BottomRight), ("Top right", BarSpot::TopRight), ("Top middle", BarSpot::TopMiddle)];
     let mut pieces = vec![
@@ -201,12 +251,18 @@ pub fn pages(settings: &Settings, extras: Extras) -> Vec<Page> {
         Page {
             name: "Scenery",
             symbol: "\u{E8BA}",
-            rows: vec![Row::Choice {
-                name: "Around the dock",
-                options: scenes
-                    .map(|(name, kind)| choice(name, Face::Scenery(kind), kind == scene, Change::Scenery(kind)))
-                    .into(),
-            }],
+            rows: vec![
+                Row::Choice {
+                    name: "Around the dock",
+                    options: scenes
+                        .map(|(name, kind)| {
+                            let is_chosen = is_ready && kind == scene;
+                            choice(name, Face::Scenery(kind), is_chosen, Change::Scenery(kind))
+                        })
+                        .into(),
+                },
+                own_row(own),
+            ],
         },
         Page { name: "What to show", symbol: "\u{E7B3}", rows: pieces },
         Page {
@@ -267,7 +323,7 @@ pub fn pages(settings: &Settings, extras: Extras) -> Vec<Page> {
                     options: widgets::choices()
                         .into_iter()
                         .map(|(kind, is_chosen)| Choice {
-                            name: kind.name(),
+                            name: kind.name().into(),
                             face: Face::Words,
                             is_chosen,
                             action: Action::Widget(kind),
@@ -306,7 +362,11 @@ pub fn setup_pages(settings: &Settings, extras: Extras, found: &[FoundApp]) -> V
         })
         .collect();
     let mut all = vec![Page { name: "Your apps", symbol: "\u{E71D}", rows }];
-    all.extend(pages(settings, extras).into_iter().filter(|page| page.name != "Colors")); // The setup stays short.
+    // The setup stays short.
+    all.extend(pages(settings, extras, OwnScenes::default()).into_iter().filter(|page| page.name != "Colors"));
+    for page in all.iter_mut().filter(|page| page.name == "Scenery") {
+        page.rows.truncate(1);
+    }
     all
 }
 
@@ -331,15 +391,79 @@ pub enum Wish {
     Close,
 }
 
-pub struct Customize {
+/// A glass window of the dock in the middle of the screen, such as this one.
+pub struct Dialog {
     pub window: HWND,
+    root: ContainerVisual,
+    pub content: SpriteVisual,
+    _target: DesktopWindowTarget,
+}
+
+pub fn dialog(graphics: &Graphics, owner: HWND, procedure: WNDPROC, class: PCWSTR, title: PCWSTR) -> Result<Dialog> {
+    unsafe {
+        let module = GetModuleHandleW(None)?;
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: procedure,
+            hInstance: module.into(),
+            lpszClassName: class,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            ..Default::default()
+        });
+        // It stays on top, so that it doesn't get lost while the dock is tried out.
+        let window = CreateWindowExW(
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            class,
+            title,
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            owner,
+            None,
+            module,
+            None,
+        )?;
+        let yes = BOOL(1);
+        DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, &yes as *const _ as _, 4)?;
+        let compositor = &graphics.compositor;
+        let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, false)?;
+        let (root, content) = (compositor.CreateContainerVisual()?, compositor.CreateSpriteVisual()?);
+        target.SetRoot(&root)?;
+        Ok(Dialog { window, root, content, _target: target })
+    }
+}
+
+impl Dialog {
+    pub fn show(&self, area: RECT, (width, height): (f32, f32)) -> Result<()> {
+        let (width, height) = (width.round() as i32, height.round() as i32);
+        let (left, top) = ((area.left + area.right - width) / 2, (area.top + area.bottom - height) / 2);
+        let how = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        unsafe { SetWindowPos(self.window, HWND_TOPMOST, left, top.max(area.top), width, height, how) }
+    }
+
+    pub fn hide(&self) -> Result<()> {
+        let _ = unsafe { ShowWindow(self.window, SW_HIDE) };
+        self.root.Children()?.RemoveAll()?; // Frees its pictures.
+        self.content.SetBrush(None)
+    }
+
+    pub fn put_glass(&self, graphics: &Graphics, size: Vector2, scale: f32) -> Result<()> {
+        self.root.SetSize(size)?;
+        let parts = self.root.Children()?;
+        parts.RemoveAll()?;
+        parts.InsertAtTop(&graphics.glass(size.X, size.Y, scale)?)?;
+        self.content.SetSize(size)?;
+        parts.InsertAtTop(&self.content)
+    }
+}
+
+pub struct Customize {
+    dialog: Dialog,
     pub is_open: bool,
     /// Whether it shows the pages for someone new.
     pub is_setup: bool,
     graphics: Graphics,
-    root: ContainerVisual,
-    content: SpriteVisual,
-    _target: DesktopWindowTarget,
     scale: f32,
     pages: Vec<Page>,
     page: usize,
@@ -350,52 +474,22 @@ pub struct Customize {
 
 impl Customize {
     pub fn new(graphics: &Graphics, owner: HWND, procedure: WNDPROC) -> Result<Self> {
-        unsafe {
-            let module = GetModuleHandleW(None)?;
-            RegisterClassW(&WNDCLASSW {
-                lpfnWndProc: procedure,
-                hInstance: module.into(),
-                lpszClassName: CLASS,
-                hCursor: LoadCursorW(None, IDC_ARROW)?,
-                ..Default::default()
-            });
-            // It stays on top, so that it doesn't get lost while the dock is tried out.
-            let window = CreateWindowExW(
-                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-                CLASS,
-                w!("Customize Dockcraft"),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                owner,
-                None,
-                module,
-                None,
-            )?;
-            let yes = BOOL(1);
-            DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, &yes as *const _ as _, 4)?;
-            let compositor = &graphics.compositor;
-            let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, false)?;
-            let (root, content) = (compositor.CreateContainerVisual()?, compositor.CreateSpriteVisual()?);
-            target.SetRoot(&root)?;
-            Ok(Customize {
-                window,
-                is_open: false,
-                is_setup: false,
-                graphics: graphics.clone(),
-                root,
-                content,
-                _target: target,
-                scale: 1.0,
-                pages: vec![],
-                page: 0,
-                spots: vec![],
-                hovered: None,
-                focused: None,
-            })
-        }
+        Ok(Customize {
+            dialog: dialog(graphics, owner, procedure, CLASS, w!("Customize Dockcraft"))?,
+            is_open: false,
+            is_setup: false,
+            graphics: graphics.clone(),
+            scale: 1.0,
+            pages: vec![],
+            page: 0,
+            spots: vec![],
+            hovered: None,
+            focused: None,
+        })
+    }
+
+    pub fn window(&self) -> HWND {
+        self.dialog.window
     }
 
     /// Shows it in the middle of this part of the screen.
@@ -406,19 +500,7 @@ impl Customize {
         }
         (self.hovered, self.focused) = (None, None);
         self.refresh(pages)?;
-        let (width, height) = ((WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32);
-        let (left, top) = ((area.left + area.right - width) / 2, (area.top + area.bottom - height) / 2);
-        unsafe {
-            SetWindowPos(
-                self.window,
-                HWND_TOPMOST,
-                left,
-                top.max(area.top),
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            )?
-        };
+        self.dialog.show(area, (WIDTH * scale, HEIGHT * scale))?;
         self.is_open = true;
         // Glass that is made before the window shows stays dull.
         self.refresh_glass()
@@ -426,9 +508,7 @@ impl Customize {
 
     pub fn close(&mut self) -> Result<()> {
         if std::mem::take(&mut self.is_open) {
-            let _ = unsafe { ShowWindow(self.window, SW_HIDE) };
-            self.root.Children()?.RemoveAll()?; // Frees its pictures.
-            self.content.SetBrush(None)?;
+            self.dialog.hide()?;
         }
         Ok(())
     }
@@ -443,12 +523,7 @@ impl Customize {
     /// Also for a new glass color or other corners.
     pub fn refresh_glass(&mut self) -> Result<()> {
         let size = Vector2 { X: (WIDTH * self.scale).round(), Y: (HEIGHT * self.scale).round() };
-        self.root.SetSize(size)?;
-        let parts = self.root.Children()?;
-        parts.RemoveAll()?;
-        parts.InsertAtTop(&self.graphics.glass(size.X, size.Y, self.scale)?)?;
-        self.content.SetSize(size)?;
-        parts.InsertAtTop(&self.content)?;
+        self.dialog.put_glass(&self.graphics, size, self.scale)?;
         self.draw()
     }
 
@@ -477,7 +552,8 @@ impl Customize {
         self.focused = None;
         let Some(i) = self.spot_at(x, y) else {
             // Anywhere else, the window can be dragged. Posted, because Windows handles all of the drag in one go.
-            let _ = unsafe { PostMessageW(self.window, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0)) };
+            let _ =
+                unsafe { PostMessageW(self.dialog.window, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0)) };
             return Ok(None);
         };
         self.choose(i)
@@ -713,13 +789,14 @@ impl Customize {
             }
             Ok(())
         })?;
-        self.content.SetBrush(&self.graphics.compositor.CreateSurfaceBrushWithSurface(&surface)?)
+        self.dialog.content.SetBrush(&self.graphics.compositor.CreateSurfaceBrushWithSurface(&surface)?)
     }
 
     fn draw_option(&self, pen: &Pen, option: &Choice, place: Place, is_hovered: bool) -> Result<()> {
         let scale = self.scale;
         let accent = self.graphics.style().accent;
-        if let Face::Spot(argb) = option.face {
+        if let Face::Spot(argb) = &option.face {
+            let argb = *argb;
             let middle = ((place.x + place.width / 2.0) * scale, (place.y + place.height / 2.0) * scale);
             if option.is_chosen || is_hovered {
                 pen.circle(middle, 17.0 * scale, if option.is_chosen { LIGHT } else { 0x60FFFFFF })?;
@@ -732,9 +809,9 @@ impl Customize {
         let (thick, edge) =
             if option.is_chosen { ((2.0 * scale).round(), accent) } else { (scale.round().max(1.0), CARD_EDGE) };
         let name =
-            self.write(option.name, if option.is_chosen { Font::Bold } else { Font::Text }, 12.0, place.width - 8.0)?;
+            self.write(&option.name, if option.is_chosen { Font::Bold } else { Font::Text }, 12.0, place.width - 8.0)?;
         let label = Place { y: place.y + place.height - 25.0, height: 22.0, ..place };
-        match option.face {
+        match &option.face {
             Face::Words => self.center(pen, &name, place, LIGHT)?,
             Face::Corners(corners) => {
                 let (size, width) = (18.0, name.width / scale);
@@ -751,11 +828,28 @@ impl Customize {
             Face::Screen(side, along) => {
                 let screen =
                     Place { x: place.x + (place.width - 64.0) / 2.0, y: place.y + 10.0, width: 64.0, height: 40.0 };
-                draw_screen(pen, |place| self.px(place), screen, side, along, accent)?;
+                draw_screen(pen, |place| self.px(place), screen, *side, *along, accent)?;
                 self.center(pen, &name, label, LIGHT)?;
             }
             Face::Scenery(kind) => {
-                self.draw_scenery(pen, Place { height: place.height - 28.0, ..place }, kind)?;
+                self.draw_scenery(pen, Place { height: place.height - 24.0, ..place }, *kind)?;
+                self.center(pen, &name, label, LIGHT)?;
+            }
+            Face::Own(design) => {
+                let block = (2.0 * scale).round().max(1.0);
+                let seen = self.px(Place { height: place.height - 24.0, ..place });
+                let count = |long: f32| (long / block).ceil();
+                let (width, height) = (count(seen.width), count(seen.height));
+                let picture = design.postcard(width as i32, height as i32).premultiplied();
+                let all = Place { width: width * block, height: height * block, ..seen };
+                pen.inside(self.px(place), |pen| {
+                    pen.clipped(seen, |pen| pen.picture(&picture, width as i32, height as i32, all, true))
+                })?;
+                self.center(pen, &name, label, LIGHT)?;
+            }
+            Face::Symbol(symbol) => {
+                let above = Place { height: place.height - 20.0, ..place };
+                self.center(pen, &self.write(symbol, Font::Symbols, 18.0, 40.0)?, above, LIGHT)?;
                 self.center(pen, &name, label, LIGHT)?;
             }
             Face::Spot(_) => (),
@@ -791,14 +885,15 @@ impl Customize {
 
 /// Where a row's options go: as many beside each other as fit well.
 fn option_places(options: &[Choice], top: f32) -> Vec<Place> {
-    let (columns, height) = match options.first().map(|option| option.face) {
+    let (columns, height) = match options.first().map(|option| &option.face) {
         Some(Face::Spot(_)) => {
             return (0..options.len())
                 .map(|i| Place { x: LEFT + i as f32 * 44.0, y: top, width: 36.0, height: 36.0 })
                 .collect()
         }
         Some(Face::Screen(..)) => (4, 80.0),
-        Some(Face::Scenery(_)) => (2, 116.0),
+        Some(Face::Scenery(_)) => (2, 90.0),
+        Some(Face::Own(_) | Face::Symbol(_)) => (3, 74.0),
         _ => (options.len().clamp(1, 4), 34.0),
     };
     let width = (ROOM - (columns - 1) as f32 * GAP) / columns as f32;
@@ -877,8 +972,11 @@ mod tests {
         let app = |i: i32| FoundApp { key: i.to_string(), name: i.to_string(), about: "" };
         let extras = Extras { starts_with_windows: Some(false), reads_claude: Some(true) };
         let setup = setup_pages(&Settings::default(), extras, &(0..6).map(app).collect::<Vec<_>>());
-        for (page, most) in pages(&Settings::default(), extras)
+        let own: Vec<Kept> = (0..9).map(|i| (i.to_string(), Design::from(&crate::starters::STARTERS[0]))).collect();
+        let own = OwnScenes { all: &own, in_use: Some("7") };
+        for (page, most) in pages(&Settings::default(), extras, own)
             .into_iter()
+            .chain(pages(&Settings::default(), extras, OwnScenes::default()))
             .map(|page| (page, HEIGHT))
             .chain(setup.into_iter().map(|page| (page, HEIGHT - 50.0)))
         {
@@ -887,7 +985,9 @@ mod tests {
                 y += match row {
                     Row::Choice { name, options } => {
                         assert!(
-                            page.name == "Widgets" || options.iter().filter(|option| option.is_chosen).count() == 1,
+                            page.name == "Widgets"
+                                || page.name == "Scenery"
+                                || options.iter().filter(|option| option.is_chosen).count() == 1,
                             "{name}"
                         );
                         let places = option_places(options, y + 24.0);

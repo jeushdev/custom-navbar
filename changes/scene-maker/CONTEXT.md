@@ -1,5 +1,5 @@
 ---
-status: design
+status: check
 branch: scene-maker
 started: 2026-12-27
 ---
@@ -11,6 +11,11 @@ app first, and the design at the same time.
 **Done when:** someone can pick colors and pixel art, see the scene live on the dock, status bar, widgets and Alt+Tab, and
 give it to somebody else as a file.
 
-**Stays as it is:** snow, grass and cherry blossom, and the dock until the owner approves the design.
+**Approved:** "looks good by me the scene maker. As long as it's easy to use and they can ask help from ai" (2026-12-27).
 
-**Now:** a mockup waits for the owner: https://claude.ai/artifact/E2zxv2z4uyRiYUsWhks86C. Nothing is built.
+**Stays as it is:** snow, grass and cherry blossom, pixel for pixel. `rust/tests/pictures.rs` and `rust/tests/scenes.rs` compare
+them with how they were.
+
+**Now:** built, and tried on test docks out of sight. It waits to be merged and installed.
+
+**Only the owner can try:** whether it is easy, and a request in the AI chat they use.

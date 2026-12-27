@@ -27,7 +27,8 @@ impl Dock {
             || self.is_dragging
             || self.tray_list.is_open
             || self.panel.is_open
-            || self.customize.is_open;
+            || self.customize.is_open
+            || self.maker.is_open();
         let common = Situation {
             edge: self.settings.edge,
             place,
