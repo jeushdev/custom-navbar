@@ -23,3 +23,4 @@ screenshots/*
 # Rust keeps source code in folders with this name
 !rust/src/bin/
 !rust/trial/src/bin/
+!rust/installer/src/bin/
