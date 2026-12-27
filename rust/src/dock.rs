@@ -137,6 +137,8 @@ pub enum Action {
     WindowsKeyOpensPanel,
     AltTabOpensSwitcher,
     HideTaskbar(bool),
+    /// The answer of someone new: the dock takes the place of the taskbar, also after a restart, or Windows stays as it is.
+    ReplaceTaskbar(bool),
     /// Shows or hides a widget on the desktop.
     Widget(Kind),
     MoveWidgets,
@@ -209,6 +211,7 @@ pub struct Dock {
     maker: MakerWindow,
     looking: Option<Receiver<Vec<FoundApp>>>, // For what someone new could want on the dock.
     found_apps: Vec<FoundApp>,
+    answered_taskbar: bool,    // The first question of the setup.
     installed: Option<Places>, // None if it was only started from some folder.
     taskbar: Taskbar,
     looks: u32,
@@ -495,6 +498,7 @@ impl Dock {
             had_focus: false,
             looking: is_new.then(|| newcomer::look(tell, NEWCOMER_READY, test_area.is_some())),
             found_apps: vec![],
+            answered_taskbar: false,
             panel,
             switcher,
             customize,
@@ -787,6 +791,17 @@ impl Dock {
             Action::MoveWidgets => widgets::toggle_movement()?,
             Action::HideTaskbar(true) => self.taskbar.hide(&mut self.settings),
             Action::HideTaskbar(false) => self.taskbar.show(&mut self.settings, false),
+            Action::ReplaceTaskbar(replace) => {
+                self.answered_taskbar = true;
+                if replace != self.settings.hide_taskbar {
+                    if replace {
+                        self.taskbar.hide(&mut self.settings);
+                    } else {
+                        self.taskbar.show(&mut self.settings, false);
+                    }
+                }
+                let _ = self.installed.as_ref().map(|places| places.set_starts_with_windows(replace));
+            }
             Action::Customize => self.open_customize(false)?,
             Action::MakeScene { is_new } => self.open_maker(is_new)?,
             Action::Change(change) => self.change_look(change)?,

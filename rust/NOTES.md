@@ -34,6 +34,10 @@ Easy to change later. Newest last.
 - Someone new is a person without a settings file. The dock starts with File Explorer, their web browser and what is pinned
   to their Windows taskbar, takes no keys from Windows, shows Claude usage only if it has been read before, and opens the
   setup: the same window as Customize, with the pages of `setup_pages`.
+- The first page of the setup asks whether the dock takes the place of the Windows taskbar. "Yes" shows as chosen, but
+  nothing is done until they answer or go on to another page. Then the taskbar hides, and an installed dock starts with
+  Windows. "No" shows the taskbar and turns both off. Closing the window without an answer changes nothing, and the dock
+  doesn't ask again.
 - Apps from the Microsoft Store that are pinned to the Windows taskbar have no shortcut to read, so they aren't found.
 - The web search asks the default browser, which uses the person's own search engine. For browsers without a known way to
   ask, it opens Google.
@@ -61,8 +65,9 @@ Easy to change later. Newest last.
 - The installer puts the dock in `%LOCALAPPDATA%\Programs\Dockcraft`, for one person and without administrator rights. It
   adds a Start menu entry and one under Apps in Settings, then starts the dock. Installing again updates it and keeps the
   choices.
-- "Start with Windows" and "Read the usage of Claude Code" are off until the person turns them on, in the setup or later in
-  Customize. They only show in the installed dock, and the second one only if the person has Claude Code.
+- "Start with Windows" is off until the person goes on with "Yes" from the first page of the setup, or turns it on there or
+  later in Customize. "Read the usage of Claude Code" is off until they turn it on. Both only show in the installed dock,
+  and the second one only if the person has Claude Code.
 - Reading the usage puts the dock in the `statusLine` of Claude Code's settings. A status line that was there before still
   runs and shows as it did, and comes back when the switch or the dock goes away. If the settings can't be read, they stay
   as they are.

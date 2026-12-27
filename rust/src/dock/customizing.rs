@@ -19,7 +19,7 @@ impl Dock {
             reads_claude: self.installed.as_ref().and_then(Places::claude).map(|connection| connection.is_on()),
         };
         if is_setup {
-            customize::setup_pages(&self.settings, extras, &self.found_apps)
+            customize::setup_pages(&self.settings, extras, &self.found_apps, self.answered_taskbar)
         } else {
             let own = files::list(&self.scenes_folder());
             let in_use = self.settings.own_scene.as_deref().filter(|_| self.own_scene.is_some());

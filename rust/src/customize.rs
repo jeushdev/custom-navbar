@@ -35,6 +35,7 @@ const LEFT: f32 = SIDE + 24.0;
 const ROOM: f32 = WIDTH - LEFT - 24.0;
 const HEADER: f32 = 58.0;
 const GAP: f32 = 8.0;
+const ANSWER: f32 = 76.0; // The height of one.
 const CLOSE: Place = Place { x: WIDTH - 46.0, y: 14.0, width: 32.0, height: 32.0 };
 
 const FAINT_TEXT: u32 = 0xB4F2F2F5;
@@ -48,7 +49,16 @@ const FOCUS: u32 = 0xFFFFFFFF;
 pub struct Page {
     pub name: &'static str,
     pub symbol: &'static str,
+    /// None for a page that only sets things.
+    pub question: Option<Question>,
     pub rows: Vec<Row>,
+}
+
+/// What a page asks, at its top instead of its name.
+pub struct Question {
+    pub title: &'static str,
+    /// What going on to another page without an answer does. None once it is answered.
+    pub if_skipped: Option<Action>,
 }
 
 pub enum Row {
@@ -56,6 +66,8 @@ pub enum Row {
     Choice { name: &'static str, options: Vec<Choice> },
     /// On or off. The action is for a click.
     Switch { name: Cow<'static, str>, about: &'static str, is_on: bool, action: Action },
+    /// One answer to the page's question: whether the dock replaces the taskbar.
+    Answer { name: &'static str, about: &'static str, replaces: bool, is_chosen: bool },
 }
 
 pub struct Choice {
@@ -190,6 +202,7 @@ pub fn pages(settings: &Settings, extras: Extras, own: OwnScenes) -> Vec<Page> {
         Page {
             name: "Place and size",
             symbol: "\u{E7F4}",
+            question: None,
             rows: vec![
                 Row::Choice {
                     name: "Side of the screen",
@@ -224,6 +237,7 @@ pub fn pages(settings: &Settings, extras: Extras, own: OwnScenes) -> Vec<Page> {
         Page {
             name: "Colors",
             symbol: "\u{E790}",
+            question: None,
             rows: vec![
                 Row::Choice {
                     name: "Glass color",
@@ -252,6 +266,7 @@ pub fn pages(settings: &Settings, extras: Extras, own: OwnScenes) -> Vec<Page> {
         Page {
             name: "Scenery",
             symbol: "\u{E8BA}",
+            question: None,
             rows: vec![
                 Row::Choice {
                     name: "Around the dock",
@@ -265,10 +280,11 @@ pub fn pages(settings: &Settings, extras: Extras, own: OwnScenes) -> Vec<Page> {
                 own_row(own),
             ],
         },
-        Page { name: "What to show", symbol: "\u{E7B3}", rows: pieces },
+        Page { name: "What to show", symbol: "\u{E7B3}", question: None, rows: pieces },
         Page {
             name: "Keys and taskbar",
             symbol: "\u{E765}",
+            question: None,
             rows: vec![
                 Row::Switch {
                     name: "Windows key opens this Start".into(),
@@ -293,6 +309,7 @@ pub fn pages(settings: &Settings, extras: Extras, own: OwnScenes) -> Vec<Page> {
         Page {
             name: "Status bar",
             symbol: "\u{E823}",
+            question: None,
             rows: vec![
                 Row::Switch {
                     name: "Show the status bar".into(),
@@ -318,6 +335,7 @@ pub fn pages(settings: &Settings, extras: Extras, own: OwnScenes) -> Vec<Page> {
         Page {
             name: "Widgets",
             symbol: "\u{E8A9}",
+            question: None,
             rows: vec![
                 Row::Choice {
                     name: "On the desktop. Drag one anywhere, right-click it for more",
@@ -348,8 +366,31 @@ pub fn pages(settings: &Settings, extras: Extras, own: OwnScenes) -> Vec<Page> {
     all
 }
 
+/// The first thing that someone new is asked. Until they answer, "yes" shows as chosen.
+fn taskbar_page(settings: &Settings, extras: Extras, is_answered: bool) -> Page {
+    let replaces = !is_answered || settings.hide_taskbar;
+    let answer = |name, about, yes| Row::Answer { name, about, replaces: yes, is_chosen: yes == replaces };
+    let yes = if extras.starts_with_windows.is_some() {
+        "Hides the Windows taskbar and opens Dockcraft when you sign in\nCtrl+Alt+B brings the taskbar back"
+    } else {
+        "Hides the Windows taskbar. Ctrl+Alt+B brings it back"
+    };
+    Page {
+        name: "Taskbar",
+        symbol: "\u{E90E}",
+        question: Some(Question {
+            title: "Use Dockcraft instead of the Windows taskbar?",
+            if_skipped: (!is_answered).then_some(Action::ReplaceTaskbar(true)),
+        }),
+        rows: vec![
+            answer("Yes, use Dockcraft", yes, true),
+            answer("No, keep both", "Windows stays as it is, and Dockcraft sits above its taskbar", false),
+        ],
+    }
+}
+
 /// The pages for someone new, with the apps that were found.
-pub fn setup_pages(settings: &Settings, extras: Extras, found: &[FoundApp]) -> Vec<Page> {
+pub fn setup_pages(settings: &Settings, extras: Extras, found: &[FoundApp], is_answered: bool) -> Vec<Page> {
     let rows = found
         .iter()
         .map(|app| {
@@ -362,7 +403,8 @@ pub fn setup_pages(settings: &Settings, extras: Extras, found: &[FoundApp]) -> V
             }
         })
         .collect();
-    let mut all = vec![Page { name: "Your apps", symbol: "\u{E71D}", rows }];
+    let apps = Page { name: "Your apps", symbol: "\u{E71D}", question: None, rows };
+    let mut all = vec![taskbar_page(settings, extras, is_answered), apps];
     // The setup stays short.
     all.extend(pages(settings, extras, OwnScenes::default()).into_iter().filter(|page| page.name != "Colors"));
     for page in all.iter_mut().filter(|page| page.name == "Scenery") {
@@ -589,6 +631,9 @@ impl Customize {
                 })
                 .collect(),
             Row::Switch { name, about, is_on, .. } => vec![(format!("{name}, {about}"), Role::Switch(*is_on))],
+            Row::Answer { name, about, is_chosen, .. } => {
+                vec![(format!("{name}, {about}"), Role::Choice(*is_chosen))]
+            }
         });
         let is_last = self.page + 1 >= self.pages.len();
         let buttons = self.spots.iter().map_while(|spot| {
@@ -609,10 +654,13 @@ impl Customize {
     }
 
     fn turn_to(&mut self, page: usize) -> Result<Option<Wish>> {
+        // Going on without an answer takes the one that shows as chosen.
+        let left = self.pages[self.page].question.as_ref().filter(|_| page != self.page);
+        let skipped = left.and_then(|question| question.if_skipped.clone());
         self.page = page;
         self.place_spots();
         self.draw()?;
-        Ok(None)
+        Ok(skipped.map(Wish::Act))
     }
 
     pub fn key(&mut self, key: VIRTUAL_KEY, shift: bool) -> Result<Option<Wish>> {
@@ -665,6 +713,10 @@ impl Customize {
                     place: Place { x: LEFT, y, width: ROOM, height: 48.0 },
                     what: What::Do(action.clone()),
                 }),
+                Row::Answer { replaces, .. } => spots.push(Spot {
+                    place: Place { x: LEFT, y, width: ROOM, height: ANSWER },
+                    what: What::Do(Action::ReplaceTaskbar(*replaces)),
+                }),
             }
         }
         self.spots = spots;
@@ -683,6 +735,7 @@ impl Customize {
                         option_places(options, 0.0).last().map_or(0.0, |place| place.y + place.height) + 24.0 + 20.0
                     }
                     Row::Switch { .. } => 48.0 + GAP,
+                    Row::Answer { .. } => ANSWER + GAP,
                 };
                 (row, at)
             })
@@ -727,7 +780,9 @@ impl Customize {
                 31.0,
                 LIGHT,
             )?;
-            self.put(pen, &self.write(self.pages[self.page].name, Font::Bold, 16.0, ROOM)?, LEFT, 31.0, LIGHT)?;
+            let page = &self.pages[self.page];
+            let title = page.question.as_ref().map_or(page.name, |question| question.title);
+            self.put(pen, &self.write(title, Font::Bold, 16.0, ROOM)?, LEFT, 31.0, LIGHT)?;
             for (i, spot) in self.spots.iter().enumerate() {
                 let is_hovered = self.hovered == Some(i);
                 let (symbol, name) = match spot.what {
@@ -814,6 +869,33 @@ impl Customize {
                         draw_switch(pen, place, scale, *is_on, self.graphics.style().accent)?;
                         spot += 1;
                     }
+                    Row::Answer { name, about, replaces, is_chosen } => {
+                        let place = self.spots[spot].place;
+                        pen.fill(
+                            self.px(place),
+                            8.0 * scale,
+                            if self.hovered == Some(spot) { CARD_HOVERED } else { CARD },
+                        )?;
+                        // A small screen with the dock, above the Windows taskbar if that stays.
+                        let screen = Place { x: place.x + 14.0, y: place.y + 18.0, width: 64.0, height: 40.0 };
+                        let taskbar = if *replaces { 0.0 } else { 6.0 };
+                        let above = Place { height: screen.height - taskbar, ..screen };
+                        draw_screen(pen, |place| self.px(place), above, DockEdge::Bottom, Along::Middle, style.accent)?;
+                        let below = Place { y: above.y + above.height, height: taskbar, ..screen };
+                        pen.fill(self.px(below), 0.0, 0xFFC3D0E2)?;
+                        let x = screen.x + screen.width + 14.0;
+                        let widest = place.x + place.width - x - 10.0;
+                        let name = self.write(name, if *is_chosen { Font::Bold } else { Font::Text }, 13.0, widest)?;
+                        let about = self.write(about, Font::Text, 11.0, widest)?;
+                        // Both together are in the middle of the card.
+                        let (upper, lower) = (name.height / scale, about.height / scale);
+                        let middle = place.y + (place.height - lower) / 2.0;
+                        self.put(pen, &name, x, middle, LIGHT)?;
+                        self.put(pen, &about, x, middle + (upper + lower) / 2.0, FAINT_TEXT)?;
+                        let (thick, edge) = self.edge(*is_chosen);
+                        pen.outline(self.px(place), 8.0 * scale, thick, edge)?;
+                        spot += 1;
+                    }
                 }
             }
             if let Some(spot) = self.focused.and_then(|i| self.spots.get(i)) {
@@ -844,8 +926,7 @@ impl Customize {
         }
         let radius = 8.0 * scale;
         pen.fill(self.px(place), radius, if is_hovered { CARD_HOVERED } else { CARD })?;
-        let (thick, edge) =
-            if option.is_chosen { ((2.0 * scale).round(), accent) } else { (scale.round().max(1.0), CARD_EDGE) };
+        let (thick, edge) = self.edge(option.is_chosen);
         let name =
             self.write(&option.name, if option.is_chosen { Font::Bold } else { Font::Text }, 12.0, place.width - 8.0)?;
         let label = Place { y: place.y + place.height - 25.0, height: 22.0, ..place };
@@ -893,6 +974,15 @@ impl Customize {
             Face::Spot(_) => (),
         }
         pen.outline(self.px(place), radius, thick, edge)
+    }
+
+    /// How thick the line around a card is, and its color.
+    fn edge(&self, is_chosen: bool) -> (f32, u32) {
+        if is_chosen {
+            ((2.0 * self.scale).round(), self.graphics.style().accent)
+        } else {
+            (self.scale.round().max(1.0), CARD_EDGE)
+        }
     }
 
     /// The real scenery around a small dock.
@@ -1009,7 +1099,7 @@ mod tests {
     fn every_page_fits_and_shows_one_choice_per_row() {
         let app = |i: i32| FoundApp { key: i.to_string(), name: i.to_string(), about: "" };
         let extras = Extras { starts_with_windows: Some(false), reads_claude: Some(true) };
-        let setup = setup_pages(&Settings::default(), extras, &(0..6).map(app).collect::<Vec<_>>());
+        let setup = setup_pages(&Settings::default(), extras, &(0..6).map(app).collect::<Vec<_>>(), false);
         let own: Vec<Kept> = (0..9).map(|i| (i.to_string(), Design::from(&crate::starters::STARTERS[0]))).collect();
         let own = OwnScenes { all: &own, in_use: Some("7") };
         for (page, most) in pages(&Settings::default(), extras, own)
@@ -1019,6 +1109,11 @@ mod tests {
             .chain(setup.into_iter().map(|page| (page, HEIGHT - 50.0)))
         {
             let mut y = HEADER + 8.0;
+            let answers = page.rows.iter().filter_map(|row| match row {
+                Row::Answer { is_chosen, .. } => Some(*is_chosen),
+                _ => None,
+            });
+            assert_eq!(answers.filter(|is_chosen| *is_chosen).count(), page.question.is_some() as usize);
             for row in &page.rows {
                 y += match row {
                     Row::Choice { name, options } => {
@@ -1033,9 +1128,25 @@ mod tests {
                         places.last().unwrap().y + places[0].height + 20.0 - y
                     }
                     Row::Switch { .. } => 48.0 + GAP,
+                    Row::Answer { .. } => ANSWER + GAP,
                 };
             }
             assert!(y <= most, "{} is {y} high", page.name);
         }
+    }
+
+    #[test]
+    fn the_answer_to_the_taskbar_question_is_the_one_that_shows_as_chosen() {
+        let chosen = |hide_taskbar: bool, is_answered: bool| {
+            let mut settings = Settings::for_new_person(false);
+            settings.hide_taskbar = hide_taskbar;
+            let page = setup_pages(&settings, Extras::default(), &[], is_answered).remove(0);
+            let yes = matches!(page.rows[0], Row::Answer { replaces: true, is_chosen: true, .. });
+            let skipped = page.question.unwrap().if_skipped;
+            (yes, skipped)
+        };
+        assert_eq!(chosen(false, false), (true, Some(Action::ReplaceTaskbar(true))), "not answered yet");
+        assert_eq!(chosen(false, true), (false, None), "no, or switched off later");
+        assert_eq!(chosen(true, true), (true, None));
     }
 }

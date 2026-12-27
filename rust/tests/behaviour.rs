@@ -5,6 +5,7 @@ use dockcraft::settings::BarSpot;
 use dockcraft::testing::{child_of, open_samples, packed, tell_threads, window_of, Driver, Test};
 use dockcraft::widget_state::Kind;
 use std::cell::RefCell;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::sleep;
 use std::time::Duration;
 use windows::core::w;
@@ -16,6 +17,12 @@ const APP: u32 = Test::APP_IN_FRONT | Test::COVERED;
 
 fn start(name: &str, edge: i32) -> Driver {
     Driver::start(env!("CARGO_BIN_EXE_dockcraft"), name, Driver::usual_area(), edge, 0)
+}
+
+/// The tests that hide the taskbar take turns, because every test dock hides the same stand-ins for it.
+fn alone_with_the_taskbar() -> MutexGuard<'static, ()> {
+    static TASKBAR: Mutex<()> = Mutex::new(());
+    TASKBAR.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Each edge has a test of its own, so they run side by side.
@@ -697,6 +704,7 @@ fn open_taskbar() -> HWND {
 #[test]
 #[ignore = "shows docks on the screen"]
 fn gives_the_taskbar_back_whatever_happens() {
+    let _turn = alone_with_the_taskbar();
     let taskbar = open_taskbar();
     let is_shown = || unsafe { IsWindowVisible(taskbar) }.as_bool();
     let hide = |dock: &mut Driver| {
@@ -940,6 +948,7 @@ fn customizes_the_dock() {
 fn welcomes_someone_new() {
     use dockcraft::look::Piece;
     use dockcraft::settings::EXPLORER;
+    let _turn = alone_with_the_taskbar();
     let mut dock = Driver::start_with(env!("CARGO_BIN_EXE_dockcraft"), "new", Driver::usual_area(), 0, 0, None);
     dock.until("the setup opens", |dock| dock.sees("Dockcraft Customize"));
     let settings = dock.settings();
@@ -950,9 +959,11 @@ fn welcomes_someone_new() {
         "nothing is taken from Windows"
     );
 
-    // An app can stay off the dock.
-    const NEXT: usize = 7; // After the pages.
-    const FIRST: usize = 9;
+    // The first question is the taskbar. Then an app can stay off the dock.
+    const NEXT: usize = 8; // After the pages.
+    const FIRST: usize = 10;
+    dock.customize(NEXT);
+    assert!(dock.settings().hide_taskbar);
     dock.customize(FIRST + 1);
     assert_eq!(
         (dock.settings().pinned.len(), dock.settings().pinned.contains(&settings.pinned[1])),
@@ -980,8 +991,97 @@ fn welcomes_someone_new() {
     dock.ask(Test::SET_MENU_CHOICE, 28);
     dock.send(WM_RBUTTONUP, x, y);
     dock.customize(2);
-    dock.customize(FIRST + 1);
+    dock.customize(9 + 1); // It has seven pages.
     assert_eq!(dock.settings().scene, dockcraft::scene::SceneKind::Grass);
+    close(&mut dock);
+}
+
+/// Ends a dock the way a person does, so that it gives the taskbar back itself.
+fn close(dock: &mut Driver) {
+    unsafe { PostMessageW(dock.window, WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
+    dock.process.wait().unwrap();
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn asks_someone_new_whether_the_dock_replaces_the_taskbar() {
+    use dockcraft::install::Places;
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    const NEXT: usize = 8; // After the pages.
+    const CLOSE: usize = 9;
+    const YES: usize = 10;
+    const NO: usize = 11;
+    let _turn = alone_with_the_taskbar();
+    unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) }
+        .unwrap(); // For the shortcut.
+    let installed = |name: &str| {
+        let folder = Driver::new_folder(name);
+        let places = Places::pretended(&folder);
+        places.install(&std::fs::read(env!("CARGO_BIN_EXE_dockcraft")).unwrap()).unwrap();
+        let mut dock = Driver::start_in(folder, &places.program(), Driver::usual_area(), 0, 0);
+        dock.until("the setup opens", |dock| dock.sees("Dockcraft Customize"));
+        (dock, places)
+    };
+    // Whether the taskbar is to be hidden, and whether the dock starts with Windows.
+    let chosen = |dock: &Driver, places: &Places| (dock.settings().hide_taskbar, places.starts_with_windows());
+    let click_through = |dock: &Driver| {
+        (0..8).for_each(|_| dock.customize(NEXT));
+        assert!(!dock.sees("Dockcraft Customize"));
+    };
+    let hides = |dock: &Driver| dock.log().lines().filter(|line| *line == "Taskbar state 1").count();
+
+    // Only clicking Next.
+    let (mut dock, places) = installed("only-next");
+    assert_eq!(chosen(&dock, &places), (false, false), "nothing is done before an answer");
+    dock.customize(NEXT);
+    assert_eq!(chosen(&dock, &places), (true, true), "{}", dock.log());
+    click_through(&dock);
+    assert_eq!((chosen(&dock, &places), hides(&dock)), ((true, true), 1), "{}", dock.log());
+    close(&mut dock);
+
+    // No, keep both.
+    let (mut dock, places) = installed("keep-both");
+    dock.customize(NO);
+    assert_eq!(chosen(&dock, &places), (false, false));
+    click_through(&dock);
+    assert_eq!((chosen(&dock, &places), hides(&dock)), ((false, false), 0), "{}", dock.log());
+    close(&mut dock);
+
+    // Closed without an answer.
+    let (mut dock, places) = installed("unanswered");
+    dock.customize(CLOSE);
+    assert!(!dock.sees("Dockcraft Customize"));
+    assert_eq!((chosen(&dock, &places), hides(&dock)), ((false, false), 0), "{}", dock.log());
+    close(&mut dock);
+
+    // Yes, twice, and then No after all.
+    let (mut dock, places) = installed("changed-mind");
+    dock.customize(YES);
+    dock.customize(YES);
+    assert_eq!((chosen(&dock, &places), hides(&dock)), ((true, true), 1), "{}", dock.log());
+    dock.customize(NO);
+    assert_eq!((chosen(&dock, &places), dock.settings().taskbar_state_before), ((false, false), None));
+    assert!(dock.log().contains("Taskbar state 2"), "{}", dock.log());
+    click_through(&dock);
+    assert_eq!(chosen(&dock, &places), (false, false), "Next keeps the answer");
+    close(&mut dock);
+
+    // Another page in the list, and Next with the keyboard, take the answer that shows as chosen.
+    for (name, by_keyboard) in [("by-the-list", false), ("by-keyboard", true)] {
+        let (mut dock, places) = installed(name);
+        if by_keyboard {
+            let window = dock.window("Dockcraft Customize");
+            let press = |key: VIRTUAL_KEY| unsafe {
+                SendMessageW(window, WM_KEYDOWN, WPARAM(key.0 as usize), LPARAM(0));
+            };
+            (0..=NEXT).for_each(|_| press(VK_TAB));
+            press(VK_RETURN);
+        } else {
+            dock.customize(3);
+        }
+        assert_eq!(chosen(&dock, &places), (true, true), "{name}: {}", dock.log());
+        close(&mut dock);
+    }
 }
 
 #[test]
