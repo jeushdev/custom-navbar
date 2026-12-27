@@ -1,5 +1,6 @@
 //! The small window that installs or removes the dock.
 use crate::card::{Card, Frame};
+use crate::customize::draw_switch;
 use crate::graphics::{Font, Graphics, Pen, Place, LIGHT};
 use crate::input;
 use crate::install::Places;
@@ -148,10 +149,7 @@ impl Installer {
                     pen.fill(whole, 8.0 * scale, if is_hovered { 0x2EFFFFFF } else { 0x1AFFFFFF })?;
                     let name = self.graphics.text("Also delete my settings and notes", Font::Text, 13.0 * scale, ROOM * scale)?;
                     pen.text(&name, whole.x + (14.0 * scale).round(), middle(name.height), LIGHT)?;
-                    let slot = Place { x: place.x + place.width - 54.0, y: place.y + 11.0, width: 40.0, height: 20.0 };
-                    pen.fill(px(slot), 0.0, if self.with_settings { accent } else { 0x40FFFFFF })?;
-                    let block = Place { x: slot.x + if self.with_settings { 22.0 } else { 3.0 }, y: slot.y + 3.0, width: 15.0, height: 14.0 };
-                    pen.fill(px(block), 0.0, 0xFFF6F8FC)?;
+                    draw_switch(pen, place, scale, self.with_settings, accent)?;
                 } else {
                     let name = match (what, &self.step, self.job) {
                         (What::Go, _, Job::Remove) => "Remove",

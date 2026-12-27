@@ -251,14 +251,14 @@ impl StatusPanel {
         })
     }
 
-    fn draw_control(&self, pen: &Pen, control: Control, place: Place, Sizes { scene, big, scale, cell, columns, .. }: Sizes) -> Result<()> {
+    fn draw_control(&self, pen: &Pen, control: Control, place: Place, Sizes { scene, big, scale, columns, .. }: Sizes) -> Result<()> {
         let mut slider = Canvas::new(columns, SLIDER_ROWS);
         match control {
             Control::WiFi | Control::Bluetooth => {
                 let is_on = if control == Control::WiFi { self.radios.wifi } else { self.radios.bluetooth };
                 let mut on = Canvas::new(14, 7);
                 art::switch(&mut on, scene, is_on == Some(true), self.graphics.style().accent);
-                let cell = if big { cell } else { ((2.0 * scale) as i32).max(1) } as f32;
+                let cell = ((if big { 2.5 } else { 2.0 } * scale) as i32).max(1) as f32;
                 let (width, height) = (14.0 * cell, 7.0 * cell);
                 let at = Place { x: place.x + place.width - width - (4.0 * scale).round(), y: place.y + ((place.height - height) / 2.0).round(), width, height };
                 return pen.picture(&on.premultiplied(), on.width, on.height, at, true);

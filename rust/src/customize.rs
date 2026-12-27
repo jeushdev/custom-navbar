@@ -420,7 +420,7 @@ impl Customize {
                         pen.fill(self.px(place), 8.0 * scale, if self.hovered == Some(spot) { CARD_HOVERED } else { CARD })?;
                         self.put(pen, &self.write(name, Font::Text, 13.0, ROOM - 90.0)?, LEFT + 14.0, place.y + 16.0, LIGHT)?;
                         self.put(pen, &self.write(about, Font::Text, 11.0, ROOM - 90.0)?, LEFT + 14.0, place.y + 33.0, FAINT_TEXT)?;
-                        self.draw_switch(pen, Place { x: place.x + ROOM - 54.0, y: place.y + 14.0, width: 40.0, height: 20.0 }, *is_on)?;
+                        draw_switch(pen, place, scale, *is_on, self.graphics.style().accent)?;
                         spot += 1;
                     }
                 }
@@ -432,14 +432,6 @@ impl Customize {
             Ok(())
         })?;
         self.content.SetBrush(&self.graphics.compositor.CreateSurfaceBrushWithSurface(&surface)?)
-    }
-
-    /// Square like the pixel art: a block in a slot.
-    fn draw_switch(&self, pen: &Pen, place: Place, is_on: bool) -> Result<()> {
-        pen.fill(self.px(place), 0.0, if is_on { self.graphics.style().accent } else { 0x40FFFFFF })?;
-        let block = Place { x: if is_on { place.x + 22.0 } else { place.x + 3.0 }, y: place.y + 3.0, width: 15.0, height: 14.0 };
-        pen.fill(self.px(block), 0.0, 0xFFF6F8FC)?;
-        pen.fill(self.px(Place { y: block.y + 11.0, height: 3.0, ..block }), 0.0, 0xFFC3D0E2)
     }
 
     fn draw_option(&self, pen: &Pen, option: &Choice, place: Place, is_hovered: bool) -> Result<()> {
@@ -532,6 +524,18 @@ fn draw_screen(pen: &Pen, px: impl Fn(Place) -> Place, screen: Place, side: Dock
         DockEdge::Right => Place { x: screen.x + screen.width - 1.5 * BLOCK, y: at(screen.y, screen.height), width: BLOCK, height: long },
     };
     pen.fill(px(bar), 0.0, accent)
+}
+
+/// At the right end of a row, square like the pixel art: a block in a slot.
+pub fn draw_switch(pen: &Pen, row: Place, scale: f32, is_on: bool, accent: u32) -> Result<()> {
+    const WIDTH: f32 = 28.0;
+    const HEIGHT: f32 = 14.0;
+    let px = |x: f32, y: f32, width: f32, height: f32| Place { x: (x * scale).round(), y: (y * scale).round(), width: (width * scale).round(), height: (height * scale).round() };
+    let (x, y) = (row.x + row.width - 14.0 - WIDTH, row.y + (row.height - HEIGHT) / 2.0);
+    pen.fill(px(x, y, WIDTH, HEIGHT), 0.0, if is_on { accent } else { 0x40FFFFFF })?;
+    let block = if is_on { x + WIDTH - 13.0 } else { x + 2.0 };
+    pen.fill(px(block, y + 2.0, 11.0, 10.0), 0.0, 0xFFF6F8FC)?;
+    pen.fill(px(block, y + 10.0, 11.0, 2.0), 0.0, 0xFFC3D0E2)
 }
 
 #[cfg(test)]

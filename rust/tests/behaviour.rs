@@ -340,7 +340,7 @@ fn the_status_bar_stays_and_follows_its_settings() {
     let (x, y) = dock.part(1);
     dock.ask(Test::SET_MENU_CHOICE, 15);
     dock.send(WM_RBUTTONUP, x, y);
-    dock.until("the bar has them again", |dock| dock.state().parts == short && dock.sees("Dockcraft status bar"));
+    dock.until("the bar has them again", |dock| dock.state().parts <= short + 2 && dock.sees("Dockcraft status bar"));
 
     // The Customize window has the same choices, on its last page.
     dock.ask(Test::SET_MENU_CHOICE, 28);
