@@ -1,0 +1,37 @@
+# Prepares a download for a tag such as v0.1.0. It stays a draft that only the owner sees, until they publish it on GitHub.
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt
+          rustup default 1.101.0
+      - name: Check that the tag is the version of the dock
+        run: |
+          $version = (Select-String '^version = "(.+)"' rust/Cargo.toml).Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "The tag is $env:GITHUB_REF_NAME, but rust/Cargo.toml says $version" }
+      - name: Check everything that needs no desktop
+        run: ./_tools/check.ps1 -Quick
+      - name: Build the installer
+        run: ./rust/installer/build.ps1
+      - name: Make a draft with the installer and its checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = Get-Item rust/installer/out/Dockcraft-Setup-*.exe
+          $sum = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "$sum  $($setup.Name)" | Set-Content "$setup.sha256"
+          $notes = "Download ``$($setup.Name)`` and open it. It is not signed, so Windows may warn you first.`n`nSHA-256: ``$sum``"
+          gh release create $env:GITHUB_REF_NAME $setup "$setup.sha256" --draft --verify-tag --title "Dockcraft $env:GITHUB_REF_NAME" --notes $notes
+          if ($LASTEXITCODE) { throw 'The draft was not made' }
