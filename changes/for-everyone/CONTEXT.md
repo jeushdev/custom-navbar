@@ -13,4 +13,6 @@ that only needs to be published.
 
 **Stays as it is:** how everything looks.
 
+**Now:** on `main` and in the installed dock since 2026-12-27, with the new README.
+
 **Only the owner can do:** make the repository and the download public, and try it with a second screen and with Narrator.
