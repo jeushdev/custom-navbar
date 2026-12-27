@@ -1,5 +1,5 @@
 ---
-status: check
+status: release
 branch: panel-icons
 started: 2026-12-27
 ---
@@ -12,4 +12,4 @@ bar" (2026-12-27).
 
 **Stays as it is:** what each link opens, the names for screen readers, and the menu of the bar.
 
-**Now:** the owner looks at the pictures. After a yes it is merged and installed.
+**Now:** approved, to be merged and installed. The owner then tries the drag with a real mouse.

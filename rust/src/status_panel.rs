@@ -309,14 +309,14 @@ impl StatusPanel {
         self.heading = (left, y);
         y += text("Open", Font::Text, font)?.height.round();
         y += (3.0 * scale).round();
-        let gap = (4.0 * scale).round();
+        let (row, gap) = ((if big { 28.0 } else { 22.0 } * scale).round(), (3.0 * scale).round());
         let step = (width + gap) / LINKS_IN_ROW as f32;
         let button = (step - gap).round();
         for (i, link) in self.links.iter().enumerate() {
             let (row_of, column) = ((i / LINKS_IN_ROW) as f32, (i % LINKS_IN_ROW) as f32);
             let place =
                 Place { x: left + (column * step).round(), y: y + row_of * (row + gap), width: button, height: row };
-            let symbol = text(link.symbol, Font::Symbols, font + 5.0)?;
+            let symbol = text(link.symbol, Font::Symbols, font + 1.0)?;
             labels.push(Label {
                 x: place.x + ((button - symbol.width) / 2.0).round(),
                 y: place.y + ((row - symbol.height) / 2.0).round(),
@@ -351,7 +351,7 @@ impl StatusPanel {
             for (i, (control, place)) in self.controls.iter().enumerate() {
                 let is_slider = matches!(control, Control::Volume | Control::Brightness);
                 if matches!(control, Control::Link(_)) {
-                    pen.fill(*place, 7.0 * scale, BUTTON)?;
+                    pen.fill(*place, 6.0 * scale, BUTTON)?;
                 }
                 if self.hovered == Some(*control) && !is_slider {
                     pen.fill(*place, 7.0 * scale, HOVERED)?;

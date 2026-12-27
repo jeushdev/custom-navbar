@@ -1,6 +1,7 @@
 # panel-icons - the design
 
-**Picked:** nothing yet. The second picture waits for the owner.
+**Picked:** Windows' own symbols, "smaller then build" (2026-12-27), so the buttons are lower and the symbols smaller than in
+the picture.
 
 ## What it does
 Ten buttons in two rows with Windows' own symbols. The line above them names the one under the mouse or the keyboard.
