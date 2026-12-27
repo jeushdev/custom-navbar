@@ -1,4 +1,6 @@
-# Choices made while building
+# Notes for people who work on the dock
+
+## Choices made while building
 
 Easy to change later. Newest last.
 
@@ -7,6 +9,7 @@ Easy to change later. Newest last.
 - Tooltips show beside the dock instead of at the mouse, so they never cover an icon.
 - The switcher shows live previews only. The C# dock also took still pictures, because its frames lagged behind the
   previews. Here both move in the same step.
+- What the dock keeps is replaced in one step by `saved.rs`. A file that can't be read stays beside it as `*.unreadable.json`.
 - If drawing fails, for example because the graphics driver was updated, a new dock takes over. If that one fails within
   30 seconds, it gives up and the Windows taskbar comes back.
 - If the safeguard process ends, the dock starts a new one. Without a safeguard the taskbar is never hidden.
@@ -38,8 +41,7 @@ Easy to change later. Newest last.
 - The weather comes from Open-Meteo.com, and nothing is asked before the person types a town. The town is then sent there,
   and its place with every later question. It goes through WinHTTP, because Windows' newer web client refuses the
   certificate of that service, although it is valid.
-- What the widgets keep is in `widgets.json` beside the settings, as plain text. If it can't be read, a copy stays as
-  `widgets.unreadable.json`.
+- What the widgets keep is in `widgets.json` beside the settings, as plain text.
 - "Show desktop" (Windows+D) hides all usual windows. The widgets notice it and come back, but that is not tested, since a
   test would hide the person's own windows.
 - The installer puts the dock in `%LOCALAPPDATA%\Programs\Dockcraft`, for one person and without administrator rights. It
@@ -68,7 +70,7 @@ Easy to change later. Newest last.
 - Apps list their recent files. Their other jump list entries, such as "New private window", can't be read by programs.
 - The finished installer file has not been run yet, not even in a test folder. `installer/tests/whole.rs` does that.
 
-# Signing the installer
+## Signing the installer
 
 It is not signed. Windows then shows an "unknown publisher" warning for a file from the internet, and each new version
 starts without a reputation. As of December 2026, from Microsoft's pages:
@@ -83,13 +85,15 @@ starts without a reputation. As of December 2026, from Microsoft's pages:
 Pages: https://learn.microsoft.com/en-us/azure/artifact-signing/faq and
 https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation
 
-# Building on this
+## Building on this
 
+### Settings
 
 To add settings, add a page or a row to `pages` in `customize.rs`, with an `Action` for each option. The window shows them,
 handles the mouse and keyboard, and is drawn again after every action. A page has room for about 420 units and doesn't
 scroll yet. Use `Graphics::style()` for the chosen glass color, corners and highlight color.
 
+### Status bar and pop-ups
 
 `card.rs` is a piece of glass with a window of its own and scenery on its edge. `status_bar.rs` and `status_panel.rs` use it,
 `status_art.rs` draws their pictures, `quick_settings.rs` changes Wi-Fi, Bluetooth, volume and brightness, and
@@ -99,24 +103,33 @@ scroll yet. Use `Graphics::style()` for the chosen glass color, corners and high
 `devices.rs`, `languages.rs`, `recent.rs` and `system_menu.rs` fill the menus for USB devices, keyboard languages, recent files
 and Start.
 
+### Widgets
+
 `widgets.rs` shows the widgets in one window that clicks go through, with an empty window under each for the mouse and
 keyboard. `widget_cards.rs` says what is where on each, from what `widget_state.rs` keeps and `widget_readings.rs` finds out,
 and `widget_art.rs` draws the pictures on the pixel `canvas.rs`. A new widget needs a `Kind`, a card and a drawing.
 `cargo test --test widgets -- --ignored` tries them out beyond the left edge of all screens. With DOCKCRAFT_TESTS_UNSEEN set,
 the dock's own tests run there too. `measure widgets` in `trial` tells what they cost.
 
-`dock.rs` owns the window that shows everything and passes messages on. `graphics.rs` draws glass, text and icons,
+### The dock itself
+
+`dock.rs` owns the window that shows everything and passes messages on. The files in `dock/` say what happens then, one
+file per job, and all of them add to the same `Dock`. `graphics.rs` draws glass, text and icons,
 `popup.rs` is for small windows, `watch.rs` reads apps, battery, network, music and usage on its own thread,
 `motion.rs` slides, `scenery.rs` surrounds something with a scene, and `settings.rs` keeps the choices. `panel.rs` is
 an example of a larger part with its own window for the mouse and keyboard. `testing.rs` starts a dock with a pretended
 mouse, so tests never touch real apps: `cargo test --test behaviour -- --ignored`. Several copies of the tests can run at
 once, each with files and sample windows of its own.
 
+### Installer
+
 `installer/build.ps1` builds `installer/out/Dockcraft-Setup-<version>.exe` with nothing but Rust. `pack.rs` in there gives both
 programs their icon and version, since the Rust setup here has no tool for it. `install.rs` does the work, `install_window.rs`
 asks, `claude_code.rs` changes Claude Code's settings. Tests use `Places::pretended`: a folder and a registry key of their own.
 
 `installer/switch.ps1` switches this PC from the C# dock to this one, and back with `-Back`. Both stay on the PC.
+
+## What it costs
 
 What moves goes through `beat.rs`, one clock for all of it: Windows puts the screen together again for every moment at which
 something changes. Sending pixels costs a lot each time, however few they are. So snow, fireflies and petals are small pieces
@@ -125,7 +138,8 @@ that Windows moves, and all widgets draw on one `Sheet` that is sent once. `meas
 Measured on 2026-12-27 in processor cycles, as a share of one core, for the dock itself + Windows' compositor:
 
 - still 0.28 + 0 % (0.55 + 0 before), with snow 0.8 + 5.1 (1.2 + 5.1), and the status bar 1.2 + 5.4 (1.6 + 5.2)
-- with 3 widgets 1.9 + 7.4 (3.0 + 6.6), with all 11 2.4 + 10.9 (4.0 + 9.9). Memory: 16 to 18 MB (36 to 42 MB).
+- with 3 widgets 1.9 + 7.4 (3.0 + 6.6), with all 11 2.4 + 10.9 (4.0 + 9.9). Memory: 16 to 18 MB (36 to 42 MB). In daily use, with
+  real apps and icons, it is about 41 MB.
 - The C# dock with the same snow took 8.8 + 2.4 %, and 66 MB.
 
 What made the difference: drawing with Windows' software device (the driver of the graphics card took over 20 MB), sending pixel

@@ -13,4 +13,4 @@ routing, in plain text files.
 
 **Stays as it is:** all code, in the same place. Only files were added.
 
-**Now:** waits to be merged after the pop-ups and the switch to the Rust dock. Then the owner decides about [the moves](moves.md).
+**Now:** merged into `installer`. The owner decides about [the moves](moves.md).

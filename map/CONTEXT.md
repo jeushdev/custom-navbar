@@ -1,7 +1,7 @@
 # The map - which file does what, and what else moves
 
 One screen instead of a card per file: each file in `rust/src/` already says its job in its first lines, and those win over
-this map. Checked on 2026-12-27, with the pop-ups in it.
+this map. Checked on 2026-12-27.
 
 ## Names that mean two things
 - **Dockcraft** is the product and the Rust program. **CustomDock** is the C# program.
@@ -16,7 +16,7 @@ Paths are in `rust/src/`. "Also moves" is the first ring only.
 
 | Part | Files | Also moves |
 |---|---|---|
-| The dock: place, clicks, dragging, menu | `dock.rs`, `hiding.rs`, `motion.rs`, `layout.rs`, `view.rs`, `menu.rs`, `popup.rs` | A new menu entry shifts the numbers in both tests, such as `FIRST_ENTRY`. The window title `Dockcraft` is how `install.rs`, `testing.rs` and `switch.ps1` find the dock |
+| The dock: place, clicks, dragging, menu | `dock.rs` with one file per job in `dock/` (`dock/showing.rs`, `dock/dragging.rs`, `dock/menus.rs`, `dock/tips.rs`, `dock/tray_list.rs`, `dock/start_panel.rs`, `dock/switching.rs`, `dock/customizing.rs`), `hiding.rs`, `motion.rs`, `layout.rs`, `view.rs`, `menu.rs`, `popup.rs` | A new menu entry shifts the numbers in both tests, such as `FIRST_ENTRY`. The window title `Dockcraft` is how `install.rs`, `testing.rs` and `switch.ps1` find the dock |
 | Drawing | `graphics.rs`, `canvas.rs`, `icon.rs`, `beat.rs` | Everything seen. Measure afterwards |
 | Scenery | `scene.rs`, `scenery.rs` | Dock, Start panel, bar, widgets, Alt+Tab. `tests/scenes.rs` compares each frame with `tests/scenes.txt`, made from the C# scene by `check-scenes` |
 | Apps and windows | `apps.rs`, `windows_list.rs`, `pins.rs`, `newcomer.rs` | Dock, Start panel, Alt+Tab, and what a new person starts with |
@@ -26,10 +26,10 @@ Paths are in `rust/src/`. "Also moves" is the first ring only.
 | Readings | `watch.rs`, `status.rs`, `usage.rs`, `dates.rs` | Dock, status bar and its panel, widgets |
 | Status bar and its panel | `status_bar.rs`, `status_panel.rs`, `status_art.rs`, `card.rs`, `quick_settings.rs`, `dock/status_area.rs` | `card.rs` is also the installer's window. The dock leaves out what the bar shows |
 | Pop-ups of Windows, and menus for devices, languages, recent files and Start | `flyouts.rs`, `devices.rs`, `languages.rs`, `recent.rs`, `system_menu.rs` | They open from the dock and the status bar: `dock.rs`, `dock/status_area.rs`, `status_panel.rs`. `flyouts.rs` finds the pop-ups by names inside Windows, which an update of Windows can change |
-| Desktop widgets | `widgets.rs`, `widget_cards.rs`, `widget_art.rs`, `widget_readings.rs`, `widget_state.rs` | A new one needs a `Kind`, a card and a drawing, and a menu entry comes with it. Names in `widget_state.rs` are in people's saved files |
+| Desktop widgets | `widgets.rs` with `widgets/mouse.rs` and `widgets/typing.rs`, `widget_cards.rs`, `widget_art.rs`, `widget_readings.rs`, `widget_state.rs` | A new one needs a `Kind`, a card and a drawing, and a menu entry comes with it. Names in `widget_state.rs` are in people's saved files |
 | Choices | `settings.rs`, `saved.rs`, `look.rs`, `customize.rs` | Names in `settings.rs` and `look.rs` are in people's saved files, so renaming one loses their choice. New choices need a row in `customize.rs` |
 | Installing | `install.rs`, `install_window.rs`, `claude_code.rs`, `registry.rs`, `main.rs`, `rust/installer/` | Other programs' settings and the registry. Flags in `main.rs` are used by tests, the installer and people's saved settings |
-| Tests | `testing.rs`, `rust/tests/` | `dock.rs` and `widgets.rs` answer its messages. `measure.rs` and the installer's test use it too |
+| Tests | `testing.rs`, `dock/answers.rs`, `rust/tests/` | `dock/answers.rs` and `widgets.rs` answer its messages. `measure.rs` and the installer's test use it too |
 
 Checks by hand: `rust/src/bin/facts.rs` tells what the dock finds on this PC, without names.
 
@@ -37,7 +37,7 @@ Checks by hand: `rust/src/bin/facts.rs` tells what the dock finds on this PC, wi
 
 | Area | State |
 |---|---|
-| root `*.cs`, `*.xaml`, `CustomDock.csproj` | Backup. Still in use until the owner switches. `Scene.cs` and `DockSettings.cs` are also compiled by `rust/check-scenes` |
+| root `*.cs`, `*.xaml`, `CustomDock.csproj` | The first version. The owner uses the Rust dock since 2026-12-27 and keeps this one as the backup. `Scene.cs` and `DockSettings.cs` are also compiled by `rust/check-scenes` |
 | `rust/trial/src/bin/measure.rs` | In force |
 | the rest of `rust/trial/` | Leftover of the trial that chose Rust. Nothing is built on it |
 | `screenshots/` | Pictures for the README |
