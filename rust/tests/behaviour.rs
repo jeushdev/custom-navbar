@@ -722,14 +722,17 @@ fn installs_with_one_click() {
     use dockcraft::install::Places;
     use dockcraft::install_window::{self, Job};
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::HiDpi::*;
+    // As in the installer, in both threads: Windows moves clicks between threads that see the scale of the screen differently.
+    let see_scale = || unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    see_scale();
     let folder = Driver::new_folder("install-window");
     let places = Places::pretended(&folder);
     let [left, top, right, bottom] = Driver::usual_area();
     let window = {
         let places = places.clone();
         std::thread::spawn(move || {
-            use windows::Win32::UI::HiDpi::*;
-            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }; // As the installer does, or Windows moves the clicks.
+            see_scale();
             unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.unwrap();
             install_window::run(Job::Install(b"not a real program"), places, RECT { left, top, right, bottom }, 1.25, true).unwrap();
         })
