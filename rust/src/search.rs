@@ -80,15 +80,27 @@ fn search_web(text: &str) {
     }
 }
 
-/// What to start this browser with. A quote or a backslash at the end would end the text early or add to it.
+/// What to start this browser with. What was typed must stay one piece, or its end could give the browser orders.
 fn question(browser: &str, text: &str) -> Option<String> {
-    let text = text.replace('"', "\\\"");
-    let text = text.trim_end_matches('\\');
+    let text = inside_quotes(text);
     match Path::new(browser).file_stem()?.to_str()?.to_lowercase().as_str() {
         "brave" | "chrome" | "chromium" | "msedge" | "vivaldi" => Some(format!("\"? {text}\"")),
         "firefox" => Some(format!("-search \"{text}\"")),
         _ => None,
     }
+}
+
+/// Windows ends quoted text at a quote, unless an odd number of backslashes comes before it.
+fn inside_quotes(text: &str) -> String {
+    let (mut inside, mut backslashes) = (String::new(), 0);
+    for letter in text.trim_end_matches('\\').chars() {
+        if letter == '"' {
+            inside.extend(std::iter::repeat_n('\\', backslashes + 1));
+        }
+        backslashes = if letter == '\\' { backslashes + 1 } else { 0 };
+        inside.push(letter);
+    }
+    inside
 }
 
 fn escaped(text: &str) -> String {
@@ -158,6 +170,9 @@ mod tests {
     #[test]
     fn asks_browsers_in_their_own_way() {
         assert_eq!(question(r"C:\Apps\Brave.exe", r#"a "b" c\"#).unwrap(), r#""? a \"b\" c""#);
+        // The typed backslash must not cancel the one that keeps the quote inside.
+        assert_eq!(question(r"C:\Apps\Brave.exe", r#"a\" --flag"#).unwrap(), r#""? a\\\" --flag""#);
+        assert_eq!(question(r"C:\Apps\Brave.exe", r"C:\Users").unwrap(), r#""? C:\Users""#);
         assert_eq!(question(r"C:\Apps\firefox.exe", "cats").unwrap(), r#"-search "cats""#);
         assert_eq!(question(r"C:\Apps\other.exe", "cats"), None);
     }
