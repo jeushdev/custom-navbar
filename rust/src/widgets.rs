@@ -412,7 +412,11 @@ pub fn set_area(area: Area, scale: f32) -> Result<()> {
                 SWP_NOACTIVATE | SWP_NOZORDER,
             )?
         };
+        // All of them are made anew in the new size.
         widgets.end_hold();
+        widgets.finish_typing(true)?;
+        widgets.hovered = None;
+        widgets.root.Children()?.RemoveAll()?;
         widgets.widgets.clear();
         widgets.fill()
     })
@@ -990,6 +994,9 @@ impl Widgets {
             Test::SET_MENU_CHOICE => test.menu_choice = Some(l as usize),
             Test::GROWTH => return Some((self.widgets.get(i?)?.growth * 1000.0) as isize),
             Test::STATE => return Some(self.tick as isize),
+            Test::DRAWN_WIDGETS => {
+                return self.root.Children().and_then(|all| all.Count()).ok().map(|count| count as isize)
+            }
             _ => return None,
         }
         Some(0)

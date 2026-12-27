@@ -44,6 +44,8 @@ impl Test {
     pub const SWITCHER: usize = 9;
     /// What the status bar does.
     pub const BAR: usize = 11;
+    /// How many widgets are drawn, whether they have a window or not.
+    pub const DRAWN_WIDGETS: usize = 14;
     /// The middle of the first reading, from the corner of the status bar.
     pub const BAR_PART: usize = 40_000;
     /// The middle of the first control, from the corner of the status bar's panel.

@@ -212,6 +212,7 @@ fn pictures_of_scenes() {
         };
         picture(shown("Dockcraft", "Dockcraft picture"), &format!("scene-{start}-dock"));
         picture(shown("Dockcraft widget", "Dockcraft widgets"), &format!("scene-{start}-widgets"));
+        picture(shown("Dockcraft card picture", "Dockcraft card picture"), &format!("scene-{start}-bar"));
         dock.ask(Test::SWITCH_STEP, 1);
         dock.until("it shows and stands still", |dock| dock.switcher().0 && !dock.switcher().1);
         picture(dock.window("Dockcraft switcher"), &format!("scene-{start}-switcher"));

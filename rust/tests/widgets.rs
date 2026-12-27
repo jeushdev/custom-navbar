@@ -171,6 +171,45 @@ fn shows_hides_and_moves_widgets() {
 
 #[test]
 #[ignore = "starts a dock"]
+fn follows_a_changed_screen() {
+    let mut desk = Desk::new("widgets-screen", 0);
+    let shown = [Kind::Music, Kind::Focus, Kind::Buddy];
+    desk.toggle(Kind::Tasks);
+    desk.click(Kind::Tasks, What::Type(Field::NewTask));
+    for letter in "tea".encode_utf16() {
+        desk.send(Kind::Tasks, WM_CHAR, letter as usize, (0, 0));
+    }
+    let [left, top, right, bottom] = AREA;
+    for (area, percent) in [([left, top, right - 400, bottom - 100], 100), (AREA, 150), (AREA, 100)] {
+        let before = desk.rect(Kind::Buddy);
+        desk.0.change_screen(area, percent);
+        let start = std::time::Instant::now();
+        // While it makes them anew, some have no window yet and it answers nothing.
+        let drawn = loop {
+            assert!(start.elapsed() < Duration::from_secs(5), "the widgets stay where they were");
+            sleep(Duration::from_millis(20));
+            let are_there = shown.iter().chain([&Kind::Tasks]).all(|kind| desk.0.widget(*kind).is_some());
+            if are_there && desk.rect(Kind::Buddy) != before {
+                match desk.0.tell_widget(Kind::Buddy, Test::MESSAGE, Test::DRAWN_WIDGETS, 0) {
+                    0 => (),
+                    drawn => break drawn,
+                }
+            }
+        };
+        assert_eq!(drawn, shown.len() as isize + 1, "nothing of the old screen stays at {area:?} {percent} %");
+        for kind in shown {
+            let place = desk.rect(kind);
+            assert!(
+                place.left >= area[0] && place.top >= area[1] && place.right <= area[2] && place.bottom <= area[3],
+                "{kind:?} {place:?} in {area:?}"
+            );
+        }
+    }
+    assert_eq!(desk.state().tasks.last().map(|task| task.name.as_str()), Some("tea"), "what was typed is kept");
+}
+
+#[test]
+#[ignore = "starts a dock"]
 fn clicks_and_typing_do_what_they_say() {
     let desk = Desk::new("widgets-click", 1);
     for kind in [Kind::Tasks, Kind::Habits, Kind::Countdown, Kind::Note, Kind::Weather] {
