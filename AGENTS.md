@@ -15,7 +15,7 @@ in the root are the first version, which stays as the backup.
 | `changes/` | one folder per change, with its status |
 | `_shared/` | rules that hold for every change: [look](_shared/look.md), [safe testing](_shared/testing.md), [repository](_shared/repository.md) |
 | `_templates/change/` | copy this to start a change |
-| `_tools/` | `links.py` checks every link and input path here, `map.py` that the map names every source file |
+| `_tools/` | `links.py` checks every link and input path here, `map.py` that the map names every source file, `check.ps1` runs these and all tests that show nothing |
 
 ## Route by task
 

@@ -22,4 +22,4 @@ Do NOT load: the C# files, `rust/trial/`, or all of `rust/src/`. The map names t
 - commits on the branch, named in `changes/{name}/CONTEXT.md`
 
 ## Check
-`cargo test --manifest-path rust/Cargo.toml`, `python -I _tools/links.py` and `python -I _tools/map.py` all pass.
+`./_tools/check.ps1 -Quick` passes. GitHub runs the same on every push.

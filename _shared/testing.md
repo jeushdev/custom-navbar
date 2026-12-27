@@ -12,6 +12,12 @@ The PC that runs the tests is the one the owner works on.
 
 ## Commands, from the root of the repository
 
+Everything that shows nothing on the screen, as below, with the code style and the links of these documents:
+
+```powershell
+./_tools/check.ps1
+```
+
 Quick, shows nothing:
 
 ```powershell
