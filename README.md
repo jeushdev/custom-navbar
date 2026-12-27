@@ -17,12 +17,16 @@ Designed by jeushdev.
 - Shows your pinned and open apps. Click to open, switch or minimize. Right-click for recent files, pinning and closing.
 - Has music controls, background app icons and USB devices.
 - Floats over your apps and reserves no space. It hides when a window covers its place, comes back when the mouse touches the edge, and stays away while an app is full screen.
-- Moves to any edge of the screen when you drag it there.
+- Moves to any edge of the screen, or to another screen, when you drag it there.
 - Can hide the Windows taskbar, and brings it back when the dock closes or crashes.
 
 ![The dock with snow, grass and cherry blossom](screenshots/scenes.png)
 
 ![The dock at the bottom, the top, the left and the right](screenshots/edges.png)
+
+Size, colors, glass, corners, scenery and everything else you can choose are in one window, and the dock changes while you look.
+
+![The Customize window, with the place and size of the dock](screenshots/customize.png)
 
 ### Your own scenes
 
@@ -30,7 +34,7 @@ Right-click the dock and choose "Make a scene". Start from a coral reef, a deser
 
 No idea how to draw it? Write what you would like, and Dockcraft copies a request that you can paste in any AI chat. Paste the answer back and you have a new scene. Scenes are short texts, so you can send one to a friend.
 
-![The scene maker with a desert and a fox](screenshots/scene-maker.png)
+![The scene maker with a coral reef and an octopus](screenshots/scene-maker.png)
 
 ### Widgets and status bar
 
@@ -42,7 +46,7 @@ Eleven widgets can sit on the desktop: music, focus timer, buddy, weather, habit
 
 It has pinned apps, recent files, all apps and power buttons. Start typing to find apps, files and settings.
 
-![The Start panel, and a search for display](screenshots/start-and-search.png)
+![The Start panel, and a search for note](screenshots/start-and-search.png)
 
 ### Alt+Tab
 
@@ -50,7 +54,9 @@ The window switcher follows the scene, with live previews of your windows. In th
 
 ![Alt+Tab as signs in the snow, a train and a cherry branch](screenshots/alt-tab.png)
 
-The pictures of the dock, the Start panel and Alt+Tab show the first version, which had no status bar yet. The widgets are from the current one.
+### Screen readers
+
+The dock, its panels, the widgets and Alt+Tab tell Windows what is in them, so screen readers can read them out and voice control can use them. The Start panel, Customize, the scene maker and Alt+Tab also work with the keyboard alone.
 
 ## Try it
 
@@ -88,6 +94,7 @@ Your choices are kept in `.dockcraft` in your user folder.
 - **Your own scenes.** A scene is data and never code: colors, choices and three small drawings, checked before use. The rest is drawn from these. See [design.rs](rust/src/design.rs).
 - **Background app icons.** Windows has no official way to list them. The dock puts a hidden window in front of the taskbar's, reads each icon message and passes it on unchanged. See [tray.rs](rust/src/tray.rs).
 - **A way back.** While the taskbar is hidden, a second small process waits for the dock to end and then restores the taskbar. See [taskbar.rs](rust/src/taskbar.rs).
+- **Screen readers.** Everything is drawn as a picture, so each window also keeps a list of what is in it, with names and roles, and answers Windows' UI Automation with that. See [readable.rs](rust/src/readable.rs).
 - **Low cost.** Everything that moves shares one clock, because Windows puts the whole screen together again for each moment at which something changes. The measurements are in [NOTES.md](rust/NOTES.md#what-it-costs).
 
 ## Privacy
@@ -98,10 +105,11 @@ Your choices are kept in `.dockcraft` in your user folder.
 
 ## Limits
 
-- It shows on the main screen only.
+- There is one dock, on one screen at a time. Moving it between screens has only been tried with pretended ones.
 - It has been used on one PC so far.
+- Tests read it the way a screen reader does, but nobody who relies on one has tried it yet.
 - Some of it relies on how Windows 11 works inside, such as the background app icons and the place of Windows' own pop-ups. An update of Windows can break that.
-- **Not tried yet:** the finished installer file, ejecting a USB drive, and the power buttons.
+- **Not tried yet:** the installer on another PC, ejecting a USB drive, and the power buttons.
 
 ## Work on it
 
