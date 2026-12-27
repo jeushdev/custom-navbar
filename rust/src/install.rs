@@ -196,7 +196,9 @@ mod tests {
         places.claude().unwrap().set(true).unwrap();
         places.install(b"new").unwrap();
         assert_eq!(std::fs::read(places.program()).unwrap(), b"new");
-        assert_eq!(PathBuf::from(crate::files::target_of(&places.shortcut).unwrap()), places.program());
+        // Windows writes the full name into the shortcut, even if the folder was given by its short one, such as RUNNER~1.
+        let target = crate::files::target_of(&places.shortcut).unwrap();
+        assert_eq!(std::fs::canonicalize(target).unwrap(), std::fs::canonicalize(places.program()).unwrap());
         assert!(places.starts_with_windows() && places.claude().unwrap().is_on(), "an update keeps the choices");
         assert_eq!(
             registry::read(&places.key(APPS), "UninstallString").unwrap(),
