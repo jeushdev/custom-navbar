@@ -188,6 +188,9 @@ fn reads_and_changes_choices() {
     until("the panel opens", || dock.sees("Dockcraft quick settings"));
     let panel = dock.window("Dockcraft quick settings");
     assert!(is_on(&reader.find(panel, "Wi-Fi")) && !is_on(&reader.find(panel, "Bluetooth")));
+    let links = ["Wi-Fi networks", "USB", "Sound output", "Cast", "Battery saver", "Night light", "Do not disturb"];
+    let told = reader.names(panel);
+    assert!(links.iter().all(|link| told.contains(&link.to_string())), "pictures have names too: {told:?}");
     if names.iter().any(|name| name.starts_with("Volume")) {
         let volume: IUIAutomationRangeValuePattern = pattern(&reader.find(panel, "Volume"), UIA_RangeValuePatternId);
         let goal = if unsafe { volume.CurrentValue() }.unwrap() == 30.0 { 40.0 } else { 30.0 };

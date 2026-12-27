@@ -42,6 +42,10 @@ Easy to change later. Newest last.
   Settings.
 - The brightness is only set for the power source in use, as Windows' own slider does.
 - With the dock at the top, "Top middle" puts the status bar at the top right.
+- The status bar can be dragged to its three places, not to any other. Near one of them, that place becomes its own. Let go
+  anywhere else, it springs back. It stays on the screen of the dock and goes along when the dock is dragged to another.
+- What the bar's panel can open is shown as pictures on shelves. The line above them names the one under the mouse or the
+  keyboard at once, so they have no tooltips.
 - Widgets lie on the desktop behind all apps, and clicks bring none of them forward. Someone who starts out sees Music, Focus
   timer and Buddy. The rest is in the dock's menu and in Customize.
 - Widgets find a free place by themselves, from the right. On a small screen the last ones land on top of others. A list of

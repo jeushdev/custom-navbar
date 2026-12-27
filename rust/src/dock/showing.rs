@@ -123,7 +123,9 @@ impl Dock {
             }
         }
         let switcher_moves = self.switcher.step(seconds)?;
-        if self.motion.is_moving() || panel_moves || switcher_moves {
+        let bar = self.status.bar.as_mut();
+        let bar_moves = bar.map_or(Ok(false), |bar| bar.step_motion(seconds, (x, y), animates()))?;
+        if self.motion.is_moving() || panel_moves || switcher_moves || bar_moves {
             return Ok(());
         }
         self.frames.running.store(false, Ordering::Release);

@@ -543,6 +543,70 @@ fn the_battery_panel_works_with_mouse_and_keyboard() {
 }
 
 #[test]
+#[ignore = "starts docks"]
+fn drags_the_status_bar_between_its_places() {
+    let mut dock = start_with_bar("drag-bar", 0);
+    let [left, top, right, bottom] = dock.area;
+    let spot = |dock: &Driver| dock.settings().status_bar_spot;
+    let tell_at = |dock: &Driver, message: u32, (x, y): (i32, i32)| {
+        dock.mouse(x, y);
+        let place = bar(dock).place();
+        bar(dock).tell(message, 0, (x - place.left, y - place.top));
+    };
+    let move_to = |dock: &Driver, from: (i32, i32), to: (i32, i32)| {
+        for i in 1..=20 {
+            tell_at(dock, WM_MOUSEMOVE, (from.0 + (to.0 - from.0) * i / 20, from.1 + (to.1 - from.1) * i / 20));
+            sleep(Duration::from_millis(12));
+        }
+    };
+    let grip = |dock: &Driver| {
+        let (place, part) = (bar(dock).place(), bar(dock).part(1));
+        (place.left + part.0, place.top + part.1)
+    };
+    let home = bar(&dock).place();
+    let gap = right - home.right;
+
+    // An unsteady click is still a click, and opens the panel.
+    let start = grip(&dock);
+    tell_at(&dock, WM_LBUTTONDOWN, start);
+    tell_at(&dock, WM_MOUSEMOVE, (start.0 + 4, start.1 - 4));
+    tell_at(&dock, WM_LBUTTONUP, (start.0 + 4, start.1 - 4));
+    assert!(dock.ask(Test::BAR, 0) & 4 != 0 && bar(&dock).place() == home);
+
+    // Let go away from its places, it springs back. The drag closes the panel and is not a click.
+    let nowhere = (left + 300, (top + bottom) / 2);
+    tell_at(&dock, WM_LBUTTONDOWN, start);
+    move_to(&dock, start, nowhere);
+    assert!(bar(&dock).place().left < home.left - 200 && dock.ask(Test::BAR, 0) & 4 == 0);
+    tell_at(&dock, WM_LBUTTONUP, nowhere);
+    dock.until("it springs back", |dock| bar(dock).place() == home && !dock.state().moving);
+    assert!(spot(&dock) == BarSpot::BottomRight && dock.ask(Test::BAR, 0) & 4 == 0);
+
+    // Near another place, that one becomes its own, and is remembered.
+    let middle = (left + right) / 2;
+    for (to, wanted) in [
+        ((right - 60, top + 30), BarSpot::TopRight),
+        ((middle, top + 30), BarSpot::TopMiddle),
+        ((right - 60, bottom - 30), BarSpot::BottomRight),
+    ] {
+        let from = grip(&dock);
+        tell_at(&dock, WM_LBUTTONDOWN, from);
+        move_to(&dock, from, to);
+        assert_eq!(spot(&dock), wanted);
+        tell_at(&dock, WM_LBUTTONUP, to);
+        dock.until("it lands", |dock| {
+            let place = bar(dock).place();
+            let across = match wanted {
+                BarSpot::TopMiddle => ((place.left + place.right) / 2 - middle).abs() <= 1,
+                _ => place.right == right - gap,
+            };
+            across && if wanted == BarSpot::BottomRight { place.bottom == bottom - gap } else { place.top == top + gap }
+        });
+    }
+    assert_eq!(dock.ask(Test::BAR, 0) & 4, 0, "a drag is not a click");
+}
+
+#[test]
 #[ignore = "shows docks on the screen"]
 fn switches_windows() {
     let mut dock = start("switcher", 0);

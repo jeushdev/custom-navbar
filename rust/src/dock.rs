@@ -670,6 +670,7 @@ impl Dock {
         }
         // Whatever is open belongs to the old screen.
         self.end_drag();
+        self.let_go_of_bar();
         self.hover(None)?;
         self.dismiss_panel(false);
         self.tray_list.hide();
@@ -952,7 +953,7 @@ impl Dock {
     }
 }
 
-fn middle(place: RECT) -> (i32, i32) {
+pub(crate) fn middle(place: RECT) -> (i32, i32) {
     ((place.left + place.right) / 2, (place.top + place.bottom) / 2)
 }
 

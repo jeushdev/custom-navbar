@@ -5,7 +5,7 @@ use crate::design::Theme;
 use crate::scene::SceneKind::{self, *};
 use std::f64::consts::PI;
 
-type Sprite = &'static [&'static str];
+pub type Sprite = &'static [&'static str];
 const SNOWMAN: Sprite = &[
     "...kkkk...",
     "...kkkk...",
@@ -31,6 +31,141 @@ const SMALL_CHERRY: Sprite = &["..pp..", ".pqppp", "pppqpp", ".pppq.", "..bb..",
 const SNOWBALL: Sprite = &[".www.", "wwwww", "wwwws", "wwwss", ".sss."];
 const LADYBUG: Sprite = &[".rrr.", "rkrkr", "rrkrr", "rkrkr", ".kkk."];
 const BLOSSOM: Sprite = &[".p.p.", "ppppp", ".pyp.", "ppppp", ".p.p."];
+
+// What the panel can open, as things to put on a shelf. Each is up to 14 wide and 12 high.
+pub const WIFI: Sprite = &[
+    "....wwwwww....",
+    "..wwwwwwwwww..",
+    ".wwws....swww.",
+    "www........www",
+    ".....wwww.....",
+    "...wwwwwwww...",
+    "...wws..sww...",
+    "..............",
+    "......yy......",
+    ".....yyyy.....",
+    "......oo......",
+    "..............",
+];
+pub const BLUETOOTH: Sprite = &[
+    "..uuuuuu..",
+    ".uuuwuuuu.",
+    "uuuuwwuuuu",
+    "uuwuwuwuuu",
+    "uuuwwwuuuu",
+    "uuuuwuuuuU",
+    "uuuwwwuuuU",
+    "uuwuwuwuUU",
+    "uuuuwwuuUU",
+    ".uuuwuuUU.",
+    "..uuUUUU..",
+];
+pub const USB: Sprite = &[
+    "..wwwwww..",
+    "..wkwwks..",
+    "..wkwwks..",
+    "..wwwwws..",
+    ".rrrrrrrR.",
+    ".rwrrrrrR.",
+    ".rwrrrrrR.",
+    ".rrrrrrrR.",
+    ".rrrrrrrR.",
+    ".rrrrrrRR.",
+    "..rrrrRR..",
+];
+pub const HEADPHONES: Sprite = &[
+    "....wwwwww....",
+    "..www....www..",
+    ".ww........ww.",
+    ".w..........w.",
+    ".w..........w.",
+    "ppq........ppq",
+    "pppq......pppq",
+    "pppq......pppq",
+    "pppq......pppq",
+    "pppq......pppq",
+    ".pq........pq.",
+];
+pub const CAST: Sprite = &[
+    "wwwwwwwwwwwwww",
+    "wUUUUUUUUUUUUs",
+    "wUUUUUUUUUUUUs",
+    "wyyyyUUUUUUUUs",
+    "wUUUUyUUUUUUUs",
+    "wyyUUUyUUUUUUs",
+    "wUUyUUyUUUUUUs",
+    "wyUyUUyUUUUUUs",
+    "wsssssssssssss",
+    "......tt......",
+    "....tttttt....",
+];
+pub const LANGUAGE: Sprite = &[
+    ".wwwwwwww.....",
+    "wwwwkkwwww....",
+    "wwwkwwkwww....",
+    "wwwkkkkwwwooo.",
+    "wwwkwwkwwooooo",
+    "wwwkwwkwwocooo",
+    ".wwwwwwwoocccc",
+    "..ww.oooooocoo",
+    "..w..ooooococo",
+    "......oooooooo",
+    "...........oo.",
+    "............o.",
+];
+pub const BATTERY_SAVER: Sprite = &[
+    ".........gg...",
+    "......gggg....",
+    ".....ggGgg....",
+    ".....gGgg.....",
+    "wwwwwGwwwwww..",
+    "w..........w..",
+    "w.ggg.ggg..www",
+    "w.ggg.ggg..www",
+    "w.GGG.GGG..www",
+    "w..........w..",
+    "ssssssssssss..",
+];
+pub const LAMP: Sprite = &[
+    "....yyyyyy....",
+    "....yyyyyo....",
+    "...yyyyyyoo...",
+    "...yyyyyyoo...",
+    "..yyyyyyyyoo..",
+    "..oooooooooo..",
+    "......aa......",
+    "......aa......",
+    "......aa......",
+    "......aa......",
+    "....aaaaaa....",
+];
+pub const SLIDERS: Sprite = &[
+    "...yy.........",
+    "wwwyywwwwwwwww",
+    "...oo.........",
+    "..............",
+    ".........gg...",
+    "wwwwwwwwwggwww",
+    ".........GG...",
+    "..............",
+    ".....pp.......",
+    "wwwwwppwwwwwww",
+    ".....qq.......",
+    "..............",
+];
+pub const MOON: Sprite = &[
+    "...yyyy...www.",
+    "..yyyy......w.",
+    ".yyyy......w..",
+    ".yyyy.....www.",
+    "yyyyy.........",
+    "yyyyy.........",
+    "yyyyyy......o.",
+    ".yyyyyyy..yyo.",
+    ".yyyyyyyyyyo..",
+    "..yyyyyyyoo...",
+    "....ooooo.....",
+];
 
 /// A snowman that melts, a flower that wilts or a cherry tree that loses its blossoms. It is 18 wide with its puddle or
 /// fallen petals, and stands on the bottom row.
@@ -532,6 +667,15 @@ pub fn standing_edge(on: &mut Canvas, theme: &Theme, with_things: bool) {
         let ground = surface[x as usize + thing[0].len() / 2];
         on.sprite(thing, x, ground + if scene == Snow { 1 } else { -1 });
     }
+}
+
+/// Things beside each other on a shelf with snow, grass or petals. Each has the same room.
+pub fn shelf(on: &mut Canvas, theme: &Theme, things: &[Sprite], room_for: i32) {
+    for (thing, i) in things.iter().zip(0..) {
+        let middle = (2 * i + 1) * on.width / (2 * room_for);
+        on.sprite(thing, middle - thing[0].len() as i32 / 2, ROOM_ABOVE - 4);
+    }
+    standing_edge(on, theme, false);
 }
 
 /// Icicles, vines or blossoms that hang from the bottom edge of a card at the top of the screen.

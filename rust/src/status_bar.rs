@@ -2,8 +2,10 @@
 use crate::canvas::{round, Canvas};
 use crate::card::{Card, Frame};
 use crate::design::Theme;
+use crate::dock::middle;
 use crate::graphics::{Font, Graphics, Pen, Place, Style, Text, LIGHT};
 use crate::layout::BORDER;
+use crate::motion::Motion;
 use crate::scene::DockEdge;
 use crate::settings::{BarSpot, Settings};
 use crate::status::Battery;
@@ -59,6 +61,15 @@ pub struct StatusBar {
     /// Nothing moves in front of an app.
     pub is_calm: bool,
     beside_buttons: bool,
+    pub press: Option<Press>,
+    motion: Motion,
+}
+
+/// The mouse button is down on the bar.
+pub struct Press {
+    pub at: (i32, i32),
+    pub item: Option<usize>,
+    pub drags: bool,
 }
 
 impl StatusBar {
@@ -74,7 +85,53 @@ impl StatusBar {
             hovered: None,
             is_calm: false,
             beside_buttons: false,
+            press: None,
+            motion: Motion::new(1.0),
         })
+    }
+
+    // Dragging. It is pulled along as if on a rubber band, like the dock.
+
+    /// Which of its other places is this near to the mouse.
+    pub fn spot_near(&self, mouse: (i32, i32), zone: f64, edge: DockEdge) -> Option<BarSpot> {
+        let choice = self.choice.as_ref()?;
+        [BarSpot::BottomRight, BarSpot::TopRight, BarSpot::TopMiddle]
+            .into_iter()
+            .filter(|spot| *spot != choice.spot && !(*spot == BarSpot::TopMiddle && edge == DockEdge::Top))
+            .map(|spot| (spot, distance_to(self.place_at(spot, choice, self.card.size()), mouse)))
+            .filter(|(_, distance)| *distance <= zone)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(spot, _)| spot)
+    }
+
+    pub fn hold_from(&mut self, (x, y): (i32, i32)) {
+        self.motion.hold((x as f64, y as f64));
+    }
+
+    pub fn is_dragged(&self) -> bool {
+        self.press.as_ref().is_some_and(|press| press.drags)
+    }
+
+    /// Lets it swing back to its place, and returns what was pressed if it wasn't dragged.
+    pub fn let_go(&mut self) -> Option<usize> {
+        let press = self.press.take()?;
+        if press.drags {
+            self.motion.let_go();
+            return None;
+        }
+        press.item
+    }
+
+    /// Returns whether it still moves.
+    pub fn step_motion(&mut self, seconds: f64, mouse: (i32, i32), animates: bool) -> Result<bool> {
+        if !self.motion.is_moving() {
+            return Ok(false);
+        }
+        if !animates {
+            self.motion.finish();
+        }
+        self.card.move_by(self.motion.step(seconds, (mouse.0 as f64, mouse.1 as f64)))?;
+        Ok(self.motion.is_moving())
     }
 
     /// Where it is. A dock at the top takes the middle for itself.
@@ -114,21 +171,15 @@ impl StatusBar {
     }
 
     fn put_in_place(&mut self, (width, height): (i32, i32)) -> Result<bool> {
-        let Some(Choice { no_scenery, scene, big, spot, area, scale, .. }) = self.choice.clone() else {
-            return Ok(false);
-        };
-        let gap = (GAP_TO_EDGE * scale).round() as i32;
-        let right = area.2 - gap - width;
-        let (left, top) = match spot {
-            BarSpot::TopRight if self.beside_buttons => {
-                (right - (WINDOW_BUTTONS * scale).round() as i32 + gap, area.1 + gap)
-            }
-            BarSpot::TopRight => (right, area.1 + gap),
-            BarSpot::TopMiddle => (area.0 + (area.2 - area.0 - width) / 2, area.1 + gap),
-            BarSpot::BottomRight => (right, area.3 - gap - height),
-        };
-        let place = RECT { left, top, right: left + width, bottom: top + height };
+        let Some(choice) = self.choice.clone() else { return Ok(false) };
+        let place = self.place_at(choice.spot, &choice, (width, height));
+        let Choice { no_scenery, scene, big, spot, scale, .. } = choice;
         let moved = place != self.card.place;
+        if self.is_dragged() {
+            let (from, to) = (middle(self.card.place), middle(place)); // It stays under the mouse, and springs from there.
+            self.motion.set_place((0.0, 0.0), ((from.0 - to.0) as f64, (from.1 - to.1) as f64));
+            self.card.move_by(self.motion.step(0.0, (0.0, 0.0)))?;
+        }
         let frame = Frame {
             scene: (!no_scenery).then_some(scene),
             scale,
@@ -139,6 +190,20 @@ impl StatusBar {
         };
         self.card.arrange(place, frame)?;
         Ok(moved)
+    }
+
+    fn place_at(&self, spot: BarSpot, &Choice { area, scale, .. }: &Choice, (width, height): (i32, i32)) -> RECT {
+        let gap = (GAP_TO_EDGE * scale).round() as i32;
+        let right = area.2 - gap - width;
+        let (left, top) = match spot {
+            BarSpot::TopRight if self.beside_buttons => {
+                (right - (WINDOW_BUTTONS * scale).round() as i32 + gap, area.1 + gap)
+            }
+            BarSpot::TopRight => (right, area.1 + gap),
+            BarSpot::TopMiddle => (area.0 + (area.2 - area.0 - width) / 2, area.1 + gap),
+            BarSpot::BottomRight => (right, area.3 - gap - height),
+        };
+        RECT { left, top, right: left + width, bottom: top + height }
     }
 
     /// The corner of the screen where windows have their buttons, if the bar would be on top of them.
@@ -326,6 +391,11 @@ impl StatusBar {
         }
         self.draw()
     }
+}
+
+fn distance_to(place: RECT, (x, y): (i32, i32)) -> f64 {
+    let past = |at: i32, from: i32, to: i32| (from - at).max(at - to).max(0) as f64;
+    past(x, place.left, place.right).hypot(past(y, place.top, place.bottom))
 }
 
 /// Rounded down to whole pixels of the screen, so the bar stays slim.

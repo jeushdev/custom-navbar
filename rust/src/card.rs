@@ -42,6 +42,7 @@ pub struct Card {
     built: Option<(Frame, Style, (i32, i32))>,
     was_shown: bool,
     pub place: RECT,
+    offset: (i32, i32), // How far it is pulled away from its place.
     pub is_shown: bool,
     _target: DesktopWindowTarget,
 }
@@ -98,6 +99,7 @@ impl Card {
                 built: None,
                 was_shown: false,
                 place: RECT::default(),
+                offset: (0, 0),
                 is_shown: false,
                 _target: target,
             })
@@ -119,15 +121,29 @@ impl Card {
             self.build(&frame, width, height)?;
         }
         if moved || changed {
-            let (above, below) =
-                if frame.hangs { (0, (ROOM_BELOW - 1) * frame.cell) } else { (ROOM_ABOVE * frame.cell, 0) };
-            let quietly = SWP_NOACTIVATE | SWP_NOZORDER;
-            unsafe {
-                SetWindowPos(self.window, None, place.left, place.top, width, height, quietly)?;
-                SetWindowPos(self.seen, None, place.left, place.top - above, width, above + height + below, quietly)?;
-            }
+            self.put_windows()?;
         }
         Ok(changed)
+    }
+
+    /// Shows it this far from its place.
+    pub fn move_by(&mut self, offset: (i32, i32)) -> Result<()> {
+        if offset == std::mem::replace(&mut self.offset, offset) {
+            return Ok(());
+        }
+        self.put_windows()
+    }
+
+    fn put_windows(&self) -> Result<()> {
+        let Some((frame, ..)) = &self.built else { return Ok(()) };
+        let (above, below) =
+            if frame.hangs { (0, (ROOM_BELOW - 1) * frame.cell) } else { (ROOM_ABOVE * frame.cell, 0) };
+        let ((width, height), quietly) = (self.size(), SWP_NOACTIVATE | SWP_NOZORDER);
+        let (left, top) = (self.place.left + self.offset.0, self.place.top + self.offset.1);
+        unsafe {
+            SetWindowPos(self.window, None, left, top, width, height, quietly)?;
+            SetWindowPos(self.seen, None, left, top - above, width, above + height + below, quietly)
+        }
     }
 
     fn build(&mut self, frame: &Frame, width: i32, height: i32) -> Result<()> {

@@ -5,7 +5,7 @@ use crate::devices;
 use crate::languages;
 use crate::quick_settings::{self, QuickSettings, Radios};
 use crate::settings::BarSpot;
-use crate::status_bar::{self, Reading, StatusBar};
+use crate::status_bar::{self, Press, Reading, StatusBar};
 use crate::status_panel::{self, Deed, List, StatusPanel};
 
 const STEP: u32 = 160;
@@ -17,7 +17,6 @@ pub struct StatusArea {
     pub bar: Option<StatusBar>,
     pub panel: Option<StatusPanel>,
     quick: Option<QuickSettings>,
-    pressed: Option<usize>,
     previous: Window, // Gets the keyboard back when the panel closes.
     is_moving: bool,
 }
@@ -194,6 +193,7 @@ impl Dock {
         let bar = self.status.bar.as_ref()?;
         let place = bar.card.place;
         let done = match message {
+            WM_MOUSEMOVE if bar.press.is_some() => self.drag_bar(),
             WM_MOUSEMOVE => {
                 let over = bar.item_at(x, y);
                 self.watch_for_leaving(bar.card.window);
@@ -201,8 +201,11 @@ impl Dock {
             }
             WM_MOUSELEAVE => self.hover(None),
             WM_LBUTTONDOWN => {
-                self.status.pressed = bar.item_at(x, y);
-                self.tip.hide();
+                self.press_bar(x, y);
+                Ok(())
+            }
+            WM_CAPTURECHANGED => {
+                self.let_go_of_bar();
                 Ok(())
             }
             readable::USE => {
@@ -211,7 +214,11 @@ impl Dock {
             }
             WM_LBUTTONUP => {
                 let released = bar.item_at(x, y);
-                let reading = self.status.pressed.take().filter(|i| Some(*i) == released).and_then(|i| bar.reading(i));
+                let pressed = self.let_go_of_bar().filter(|i| Some(*i) == released);
+                if self.test.is_none() {
+                    let _ = unsafe { ReleaseCapture() };
+                }
+                let reading = pressed.and_then(|i| self.status.bar.as_ref()?.reading(i));
                 self.open_reading(reading)
             }
             WM_MOUSEWHEEL => {
@@ -235,6 +242,46 @@ impl Dock {
             _ => return None,
         };
         Some((done, None))
+    }
+
+    fn press_bar(&mut self, x: i32, y: i32) {
+        let (at, is_test) = (self.mouse(), self.test.is_some());
+        self.tip.hide();
+        let Some(bar) = &mut self.status.bar else { return };
+        bar.press = Some(Press { at, item: bar.item_at(x, y), drags: false });
+        if !is_test {
+            unsafe { SetCapture(bar.card.window) }; // Else a fast mouse would leave the bar unnoticed.
+        }
+    }
+
+    /// Pulls the bar along, and gives it another of its places when the mouse comes near that one.
+    fn drag_bar(&mut self) -> Result<()> {
+        let (mouse, scale, edge) = (self.mouse(), self.screen_scale as f64, self.settings.edge);
+        let Some(bar) = &mut self.status.bar else { return Ok(()) };
+        let Some(press) = &mut bar.press else { return Ok(()) };
+        if !press.drags {
+            let from = if press.item.is_some() { DRAG_FROM_BUTTON } else { DRAG_FROM };
+            if distance(mouse, press.at) < from * scale {
+                return Ok(());
+            }
+            press.drags = true;
+            bar.hold_from(mouse);
+            self.keep_moving();
+            self.hover(None)?;
+            self.dismiss_status_panel(false);
+        }
+        let near = self.status.bar.as_ref().and_then(|bar| bar.spot_near(mouse, SIDE_ZONE * scale, edge));
+        let Some(spot) = near else { return Ok(()) };
+        self.act(Action::StatusBar(BarChange::Spot(spot)))?;
+        if let Some(bar) = &mut self.status.bar {
+            bar.hold_from(mouse);
+        }
+        Ok(())
+    }
+
+    /// Returns what was pressed, if the bar wasn't dragged.
+    pub(super) fn let_go_of_bar(&mut self) -> Option<usize> {
+        self.status.bar.as_mut()?.let_go()
     }
 
     fn open_reading(&mut self, reading: Option<Reading>) -> Result<()> {

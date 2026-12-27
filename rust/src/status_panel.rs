@@ -24,25 +24,36 @@ const GAP_TO_BAR: f32 = 10.0;
 const PADDING: f32 = 11.0;
 const PICTURE_ROWS: i32 = 28;
 const SLIDER_ROWS: i32 = 10;
+const ON_SHELF: usize = 5;
 const MUTED: u32 = 0xFFC9C9D2;
 const OFF: u32 = 0x80F2F2F5;
 const FOCUS: u32 = 0xB0FFFFFF;
 
+/// Something the panel can open. It is shown as a picture, and its name is told in words.
+struct Link {
+    name: &'static str,
+    picture: art::Sprite,
+    deed: Deed,
+}
+
 /// Windows has no official switch for battery saver, night light and do not disturb, so they open the page in its Settings.
-fn links(has_languages: bool) -> Vec<(&'static str, Deed)> {
+fn links(has_languages: bool) -> Vec<Link> {
+    let link = |name, picture, deed| Link { name, picture, deed };
     let mut links = vec![
-        ("Wi-Fi networks", Deed::Open(Flyout::WiFi)),
-        ("Bluetooth", Deed::Open(Flyout::Bluetooth)),
-        ("USB", Deed::Choose(List::Devices)),
-        ("Sound output", Deed::Open(Flyout::Sound)),
-        ("Cast", Deed::Open(Flyout::Cast)),
-        ("Language", Deed::Choose(List::Languages)),
-        ("Battery saver", Deed::OpenPage("batterysaver")),
-        ("Night light", Deed::OpenPage("nightlight")),
-        ("Quick settings", Deed::Open(Flyout::QuickSettings)),
-        ("Do not disturb", Deed::OpenPage("notifications")),
+        link("Wi-Fi networks", art::WIFI, Deed::Open(Flyout::WiFi)),
+        link("Bluetooth", art::BLUETOOTH, Deed::Open(Flyout::Bluetooth)),
+        link("USB", art::USB, Deed::Choose(List::Devices)),
+        link("Sound output", art::HEADPHONES, Deed::Open(Flyout::Sound)),
+        link("Cast", art::CAST, Deed::Open(Flyout::Cast)),
+        link("Language", art::LANGUAGE, Deed::Choose(List::Languages)),
+        link("Battery saver", art::BATTERY_SAVER, Deed::OpenPage("batterysaver")),
+        link("Night light", art::LAMP, Deed::OpenPage("nightlight")),
+        link("Quick settings", art::SLIDERS, Deed::Open(Flyout::QuickSettings)),
+        link("Do not disturb", art::MOON, Deed::OpenPage("notifications")),
     ];
-    links.retain(|(_, deed)| has_languages || *deed != Deed::Choose(List::Languages));
+    if !has_languages {
+        links.retain(|link| link.name != "Language");
+    }
     links
 }
 
@@ -96,7 +107,9 @@ pub struct StatusPanel {
     picture: Option<Place>,
     labels: Vec<Label>,
     controls: Vec<(Control, Place)>,
-    links: Vec<(&'static str, Deed)>,
+    links: Vec<Link>,
+    shelves: Vec<Place>,
+    heading: (f32, f32), // Of the shelves. It names what the mouse or the keyboard is on.
     facts: Facts,
     radios: Radios,
     waits: bool, // For Windows to switch a radio.
@@ -118,6 +131,8 @@ impl StatusPanel {
             labels: vec![],
             controls: vec![],
             links: links(languages::has_several()),
+            shelves: vec![],
+            heading: (0.0, 0.0),
             facts: Facts::default(),
             radios: Radios::default(),
             waits: false,
@@ -292,27 +307,33 @@ impl StatusPanel {
             line(&claude_left(&self.facts), font, LIGHT, &mut y)?;
             y += (4.0 * scale).round();
         }
-        line("Open", font - 1.0, MUTED, &mut y)?;
-        let (pad_x, pad_y) = ((6.0 * scale).round(), (3.0 * scale).round());
-        let (mut x, mut line_height) = (left - pad_x, 0.0);
-        for (i, (name, _)) in self.links.iter().enumerate() {
-            let name = text(name, Font::Text, font)?;
-            let size = ((name.width + 2.0 * pad_x).round(), (name.height + 2.0 * pad_y).round());
-            if x + size.0 > left + width + pad_x {
-                (x, y) = (left - pad_x, y + size.1);
+        self.heading = (left, y);
+        y += text("Open", Font::Text, font)?.height.round();
+        let cell = small_cell(big, scale) as f32;
+        let place = Place {
+            x: left,
+            y: 0.0,
+            width: (width / cell).floor() * cell,
+            height: (art::ROOM_ABOVE + art::OVERHANG) as f32 * cell,
+        };
+        self.shelves.clear();
+        for start in (0..self.links.len()).step_by(ON_SHELF) {
+            let shelf = Place { y, ..place };
+            let room = shelf.width / ON_SHELF as f32;
+            for i in 0..ON_SHELF.min(self.links.len() - start) {
+                let x = left + i as f32 * room;
+                controls.push((Control::Link(start + i), Place { x, width: room, ..shelf }));
             }
-            controls.push((Control::Link(i), Place { x, y, width: size.0, height: size.1 }));
-            labels.push(Label { x: x + pad_x, y: y + pad_y, text: name, color: LIGHT });
-            (x, line_height) = (x + size.0, size.1);
+            self.shelves.push(shelf);
+            y += shelf.height;
         }
-        y += line_height;
         (self.labels, self.controls) = (labels, controls);
-        Ok(((width + 2.0 * left) as i32, (y + left - pad_y).round() as i32))
+        Ok(((width + 2.0 * left) as i32, (y + left).round() as i32))
     }
 
     fn draw(&self) -> Result<()> {
         let Some(sizes) = &self.sizes else { return Ok(()) };
-        let Sizes { ref scene, scale, .. } = *sizes;
+        let Sizes { ref scene, big, scale, font, .. } = *sizes;
         self.card.draw(|pen| {
             if let (Some(place), Some(battery)) = (self.picture, &self.facts.battery) {
                 let mut on = Canvas::new(sizes.columns, PICTURE_ROWS);
@@ -337,10 +358,32 @@ impl StatusPanel {
                     pen.outline(*place, 7.0 * scale, scale.round().max(1.0), FOCUS)?;
                 }
             }
+            for (shelf, links) in self.shelves.iter().zip(self.links.chunks(ON_SHELF)) {
+                let mut on =
+                    Canvas::new((shelf.width / small_cell(big, scale) as f32) as i32, art::ROOM_ABOVE + art::OVERHANG);
+                let pictures: Vec<_> = links.iter().map(|link| link.picture).collect();
+                art::shelf(&mut on, scene, &pictures, ON_SHELF as i32);
+                pen.picture(&on.premultiplied(), on.width, on.height, *shelf, true)?;
+            }
+            let (words, color) = match self.named() {
+                Some(name) => (format!("Open {name}"), LIGHT),
+                None => ("Open".into(), MUTED),
+            };
+            let words = self.graphics.text(&words, Font::Text, font * scale, (sizes.columns * sizes.cell) as f32)?;
+            pen.text(&words, self.heading.0.round(), self.heading.1.round(), color)?;
             self.labels
                 .iter()
                 .try_for_each(|label| pen.text(&label.text, label.x.round(), label.y.round(), label.color))
         })
+    }
+
+    /// The link that the mouse is on, or else the keyboard.
+    fn named(&self) -> Option<&'static str> {
+        let focused = self.focused.and_then(|i| self.controls.get(i)).map(|(control, _)| *control);
+        match self.hovered.or(focused)? {
+            Control::Link(i) => self.links.get(i).map(|link| link.name),
+            _ => None,
+        }
     }
 
     fn draw_control(
@@ -356,7 +399,7 @@ impl StatusPanel {
                 let is_on = if control == Control::WiFi { self.radios.wifi } else { self.radios.bluetooth };
                 let mut on = Canvas::new(14, 7);
                 art::switch(&mut on, scene, is_on == Some(true), self.graphics.style().accent);
-                let cell = ((if big { 2.5 } else { 2.0 } * scale) as i32).max(1) as f32;
+                let cell = small_cell(big, scale) as f32;
                 let (width, height) = (14.0 * cell, 7.0 * cell);
                 let at = Place {
                     x: place.x + place.width - width - (4.0 * scale).round(),
@@ -394,7 +437,7 @@ impl StatusPanel {
                 Control::Bluetooth => ("Bluetooth", Role::Switch(self.radios.bluetooth == Some(true))),
                 Control::Volume => ("Volume", Role::Slider((self.volume * 100.0).round())),
                 Control::Brightness => ("Brightness", Role::Slider((self.brightness.unwrap_or(0.0) * 100.0).round())),
-                Control::Link(i) => (self.links.get(*i).map_or("", |(name, _)| name), Role::Button),
+                Control::Link(i) => (self.links.get(*i).map_or("", |link| link.name), Role::Button),
             };
             let is_off = match control {
                 Control::WiFi => self.radios.wifi.is_none(),
@@ -496,7 +539,7 @@ impl StatusPanel {
         let switch = match control {
             Control::WiFi => Ask::WiFi(!self.radios.wifi?),
             Control::Bluetooth => Ask::Bluetooth(!self.radios.bluetooth?),
-            Control::Link(i) => return self.links.get(i).map(|(_, deed)| *deed),
+            Control::Link(i) => return self.links.get(i).map(|link| link.deed),
             Control::Volume | Control::Brightness => return None,
         };
         (!std::mem::replace(&mut self.waits, true)).then_some(Deed::Ask(switch))
@@ -517,6 +560,7 @@ impl StatusPanel {
             VK_DOWN | VK_RIGHT => false,
             _ => return Ok(None),
         };
+        self.hovered = None;
         self.focused = Some(match self.focused {
             None => {
                 if back {
@@ -529,6 +573,11 @@ impl StatusPanel {
         });
         self.draw().map(|_| None)
     }
+}
+
+/// For the switches and what is on the shelves.
+fn small_cell(big: bool, scale: f32) -> i32 {
+    ((if big { 2.5 } else { 2.0 } * scale) as i32).max(1)
 }
 
 /// Leaves the corner pixels out, so the picture fits the round glass.
