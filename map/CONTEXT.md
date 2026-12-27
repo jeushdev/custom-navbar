@@ -1,7 +1,7 @@
 # The map - which file does what, and what else moves
 
 One screen instead of a card per file: each file in `rust/src/` already says its job in its first lines, and those win over
-this map. Checked against commit 92877cb on 2026-12-27. The pop-ups that are being built are not in it yet.
+this map. Checked on 2026-12-27, with the pop-ups in it.
 
 ## Names that mean two things
 - **Dockcraft** is the product and the Rust program. **CustomDock** is the C# program.
@@ -25,6 +25,7 @@ Paths are in `rust/src/`. "Also moves" is the first ring only.
 | Tray and taskbar | `tray.rs`, `taskbar.rs` | The second process that brings the taskbar back, started in `main.rs` |
 | Readings | `watch.rs`, `status.rs`, `usage.rs`, `dates.rs` | Dock, status bar and its panel, widgets |
 | Status bar and its panel | `status_bar.rs`, `status_panel.rs`, `status_art.rs`, `card.rs`, `quick_settings.rs`, `dock/status_area.rs` | `card.rs` is also the installer's window. The dock leaves out what the bar shows |
+| Pop-ups of Windows, and menus for devices, languages, recent files and Start | `flyouts.rs`, `devices.rs`, `languages.rs`, `recent.rs`, `system_menu.rs` | They open from the dock and the status bar: `dock.rs`, `dock/status_area.rs`, `status_panel.rs`. `flyouts.rs` finds the pop-ups by names inside Windows, which an update of Windows can change |
 | Desktop widgets | `widgets.rs`, `widget_cards.rs`, `widget_art.rs`, `widget_readings.rs`, `widget_state.rs` | A new one needs a `Kind`, a card and a drawing, and a menu entry comes with it. Names in `widget_state.rs` are in people's saved files |
 | Choices | `settings.rs`, `look.rs`, `customize.rs` | Names in `settings.rs` and `look.rs` are in people's saved files, so renaming one loses their choice. New choices need a row in `customize.rs` |
 | Installing | `install.rs`, `install_window.rs`, `claude_code.rs`, `registry.rs`, `main.rs`, `rust/installer/` | Other programs' settings and the registry. Flags in `main.rs` are used by tests, the installer and people's saved settings |
