@@ -74,7 +74,8 @@ Easy to change later. Newest last.
 - A right click on Start gives the tools of Windows' own Start button, with the dock's menu under "Dockcraft". Everywhere
   else on the dock, except on an app, it gives the dock's menu as before.
 - Apps list their recent files. Their other jump list entries, such as "New private window", can't be read by programs.
-- The finished installer file has not been run yet, not even in a test folder. `installer/tests/whole.rs` does that.
+- `installer/tests/whole.rs` ran the finished installer on 2026-12-27: it installs, updates, starts and removes the dock in a
+  test folder. It has not been run on another PC yet.
 
 ## Signing the installer
 

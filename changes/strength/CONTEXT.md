@@ -1,5 +1,5 @@
 ---
-status: check
+status: done
 branch: strengthen
 started: 2026-12-27
 ---
@@ -12,7 +12,8 @@ without a dock, and each has a test where one is possible out of sight.
 
 **Stays as it is:** how the dock looks.
 
-**Now:** fixed and tested out of sight. Not in the installed dock yet.
+**Now:** in the installed dock since 2026-12-27. `switch.ps1 -Back` and the way forward again were tried on the owner's PC, and
+the finished installer in a test folder.
 
 **Only the owner can try:** a restart, sleep, energy saver, unplugging a real screen, an app that runs as administrator,
 full screen after Explorer restarts, the pop-ups of Windows, and ejecting a USB drive.
