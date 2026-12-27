@@ -34,11 +34,15 @@ impl Dock {
         Ok(())
     }
 
-    pub(super) fn handle_switcher(&mut self, message: u32, at: (i32, i32)) -> Option<Result<()>> {
+    pub(super) fn handle_switcher(&mut self, message: u32, used: usize, at: (i32, i32)) -> Option<Result<()>> {
         match message {
             WM_MOUSEMOVE => self.switcher.mouse_moved(at),
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
                 let go = self.switcher.click(at);
+                return Some(self.switch_finish(go));
+            }
+            readable::USE => {
+                let go = self.switcher.take(used);
                 return Some(self.switch_finish(go));
             }
             _ => return None,

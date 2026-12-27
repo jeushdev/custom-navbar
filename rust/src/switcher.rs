@@ -2,6 +2,7 @@
 use crate::design::Theme;
 use crate::graphics::{color, paint, Graphics, Place};
 use crate::input::{self, animates};
+use crate::readable::{on_screen, Role, Thing};
 use crate::switch_scene::{Sign, SwitchScene, SCREEN_WIDTH};
 use crate::windows_list::{app_windows, Window};
 use std::cell::RefCell;
@@ -315,9 +316,27 @@ impl Switcher {
 
     /// Returns whether a window was clicked, which then is the chosen one.
     pub fn click(&mut self, at: (i32, i32)) -> bool {
-        let sign = self.sign_at(at);
-        self.chosen = sign.unwrap_or(self.chosen);
-        sign.is_some()
+        self.sign_at(at).is_some_and(|i| self.take(i))
+    }
+
+    /// Chooses this one, if it is there.
+    pub fn take(&mut self, i: usize) -> bool {
+        let is_there = i < self.signs.len();
+        if is_there {
+            self.chosen = i;
+        }
+        is_there
+    }
+
+    /// For screen readers: the windows by their titles.
+    pub fn things(&self) -> Vec<Thing> {
+        let place = |i| self.sign_place(i).map_or(RECT::default(), |(place, _)| on_screen(self.window, place));
+        let all = self.signs.iter().enumerate();
+        all.map(|(i, sign)| {
+            let is_chosen = i == self.chosen;
+            Thing::new(i, &sign.title, Role::Choice(is_chosen), place(i)).focused(is_chosen)
+        })
+        .collect()
     }
 }
 

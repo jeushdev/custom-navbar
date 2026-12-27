@@ -10,6 +10,7 @@ use crate::lookup::{Lookup, News, Pretend};
 use crate::menu;
 use crate::motion::Motion;
 use crate::power::Power;
+use crate::readable::{on_screen, Role, Thing};
 use crate::scene::DockEdge;
 use crate::scenery::Scenery;
 use crate::search::{self, Entry, Target};
@@ -1004,6 +1005,39 @@ impl Panel {
             _ => return None,
         };
         Some((text, self.tile_place(i)?))
+    }
+
+    /// For screen readers: the search box, then all tiles.
+    pub fn things(&self) -> Vec<Thing> {
+        let focused = if self.is_searching() { Some(self.selected) } else { self.focused };
+        let search = on_screen(self.window, self.pixels(SEARCH));
+        let mut all = vec![Thing::new(0, "Search", Role::Field(self.text.text()), search).focused(focused.is_none())];
+        for (i, tile) in self.tiles.iter().enumerate() {
+            let name = match &tile.what {
+                What::Entry(entry) if entry.detail.is_empty() => entry.name.clone(),
+                What::Entry(entry) => format!("{}, {}", entry.name, entry.detail),
+                What::AllRecent => "Show all recent files".into(),
+                What::Account => format!("Account of {}", self.user),
+                What::Power => "Power".into(),
+            };
+            // One that is scrolled out of sight has no place.
+            let place = self.tile_place(i).filter(|_| i >= self.listed || self.is_in_sight(tile.place));
+            all.push(Thing::new(i + 1, name, Role::Button, place.unwrap_or_default()).focused(focused == Some(i)));
+        }
+        all
+    }
+
+    fn is_in_sight(&self, place: Place) -> bool {
+        let middle = place.y + place.height / 2.0 - self.scroll;
+        (0.0..self.list_place().height).contains(&middle)
+    }
+
+    /// Acts like a click on one of these.
+    pub fn use_thing(&mut self, id: usize) -> Result<Option<Wish>> {
+        match id.checked_sub(1) {
+            Some(i) => Ok(self.click_tile(i)),
+            None => self.focus(None).map(|_| None),
+        }
     }
 
     fn click_tile(&mut self, i: usize) -> Option<Wish> {

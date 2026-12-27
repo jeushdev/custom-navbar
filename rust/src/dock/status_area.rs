@@ -205,16 +205,14 @@ impl Dock {
                 self.tip.hide();
                 Ok(())
             }
+            readable::USE => {
+                let reading = bar.reading(w.0);
+                self.open_reading(reading)
+            }
             WM_LBUTTONUP => {
                 let released = bar.item_at(x, y);
                 let reading = self.status.pressed.take().filter(|i| Some(*i) == released).and_then(|i| bar.reading(i));
-                reading.map_or(Ok(()), |reading| {
-                    self.act(if reading == Reading::Time {
-                        Action::Flyout(Flyout::Notifications)
-                    } else {
-                        Action::StatusPanel
-                    })
-                })
+                self.open_reading(reading)
             }
             WM_MOUSEWHEEL => {
                 let on_volume =
@@ -237,6 +235,14 @@ impl Dock {
             _ => return None,
         };
         Some((done, None))
+    }
+
+    fn open_reading(&mut self, reading: Option<Reading>) -> Result<()> {
+        match reading {
+            None => Ok(()),
+            Some(Reading::Time) => self.act(Action::Flyout(Flyout::Notifications)),
+            Some(_) => self.act(Action::StatusPanel),
+        }
     }
 
     /// Unlike the dock's own menus, this one does not bring up the dock.
@@ -388,6 +394,7 @@ impl Dock {
                 }
                 Ok(deed)
             }
+            readable::USE => panel.use_thing(w.0, l.0),
             WM_CAPTURECHANGED => {
                 panel.let_go();
                 Ok(None)

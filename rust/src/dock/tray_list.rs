@@ -60,7 +60,7 @@ impl Dock {
         })
     }
 
-    pub(super) fn handle_tray_list(&mut self, message: u32, x: i32, y: i32) -> Option<Result<()>> {
+    pub(super) fn handle_tray_list(&mut self, message: u32, used: usize, (x, y): (i32, i32)) -> Option<Result<()>> {
         let over = (0..self.tray_icons.len()).find(|i| self.tray_cell(*i).contains(x as f32, y as f32));
         Some(match message {
             WM_MOUSEMOVE => {
@@ -69,17 +69,23 @@ impl Dock {
             }
             WM_MOUSELEAVE => self.hover(None),
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONUP => {
-                if let Some((i, place)) = over.and_then(|i| Some((i, self.hovered_place(Hovered::TrayIcon(i))?))) {
-                    self.tip.hide();
-                    self.tray_icons[i].click(
-                        message == WM_RBUTTONUP,
-                        message == WM_LBUTTONDBLCLK,
-                        (middle(place).0, place.top),
-                    );
+                if let Some(i) = over {
+                    self.click_tray_icon(i, message == WM_RBUTTONUP, message == WM_LBUTTONDBLCLK);
                 }
+                Ok(())
+            }
+            readable::USE => {
+                self.click_tray_icon(used, false, false);
                 Ok(())
             }
             _ => return None,
         })
+    }
+
+    fn click_tray_icon(&mut self, i: usize, is_right: bool, is_double: bool) {
+        if let (Some(place), Some(icon)) = (self.hovered_place(Hovered::TrayIcon(i)), self.tray_icons.get(i)) {
+            self.tip.hide();
+            icon.click(is_right, is_double, (middle(place).0, place.top));
+        }
     }
 }

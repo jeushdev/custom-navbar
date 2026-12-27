@@ -34,12 +34,18 @@ impl Dock {
                 0
             }
             Test::SET_SCALE => {
-                test.new_screen = Some((self.area, l as f32 / 100.0));
+                test.screens[0].scale = l as f32 / 100.0;
                 0
             }
-            Test::SET_AREA => {
+            Test::SET_AREA | Test::ADD_SCREEN => {
                 let side = |i: i32| (l >> (16 * i)) as i16 as i32;
-                test.new_screen.as_mut()?.0 = (side(3), side(2), side(1), side(0));
+                let area = (side(3), side(2), side(1), side(0));
+                let new = Screen { whole: area, free: area, ..test.screens[0].clone() };
+                if w == Test::SET_AREA {
+                    test.screens = vec![new];
+                } else {
+                    test.screens.push(Screen { name: "other".into(), is_main: false, ..new });
+                }
                 0
             }
             Test::SET_MENU_CHOICE => {

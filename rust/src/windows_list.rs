@@ -4,6 +4,7 @@ use std::ffi::c_void;
 use windows::core::PWSTR;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Threading::*;
@@ -199,6 +200,15 @@ pub fn highest(is_one: impl Fn(Window) -> bool) -> Option<Window> {
         found.is_none()
     });
     found
+}
+
+impl Window {
+    /// The whole screen that most of it is on.
+    pub fn screen(self) -> RECT {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = unsafe { GetMonitorInfoW(MonitorFromWindow(self.handle(), MONITOR_DEFAULTTOPRIMARY), &mut info) };
+        info.rcMonitor
+    }
 }
 
 /// Whether any app window reaches into this part of the screen. "Show desktop" lifts the desktop above the apps, so the

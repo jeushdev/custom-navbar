@@ -5,6 +5,7 @@ use crate::graphics::{Font, Graphics, Pen, Place, LIGHT};
 use crate::input;
 use crate::install::Places;
 use crate::look::Look;
+use crate::readable::{self, on_screen, Role, Thing};
 use crate::scene::SceneKind;
 use std::cell::RefCell;
 use std::process::Command;
@@ -192,6 +193,31 @@ impl Installer {
         }
     }
 
+    fn name(&self, what: What) -> &'static str {
+        match (what, &self.step, self.job) {
+            (What::Switch, ..) => "Also delete my settings and notes",
+            (What::Go, _, Job::Remove) => "Remove",
+            (What::Go, ..) => "Install",
+            (What::Leave, Step::Ask, _) => "Cancel",
+            (What::Leave, ..) => "Close",
+        }
+    }
+
+    /// For screen readers: the buttons by their numbers, then the text.
+    fn things(&self) -> Vec<Thing> {
+        let at = |place: Place| on_screen(self.card.window, place.scaled(self.scale));
+        let mut all: Vec<Thing> = (self.parts().into_iter().enumerate())
+            .map(|(i, (what, place))| {
+                let role = if what == What::Switch { Role::Switch(self.with_settings) } else { Role::Button };
+                Thing::new(i, self.name(what), role, at(place)).focused(self.focused == Some(what))
+            })
+            .collect();
+        let (title, about) = self.words();
+        let place = at(Place { x: LEFT, y: 26.0, width: ROOM, height: SWITCH.y - 26.0 });
+        all.push(Thing::new(all.len(), format!("{title}\n{about}"), Role::Text, place));
+        all
+    }
+
     fn draw(&self) -> Result<()> {
         let (scale, accent) = (self.scale, self.graphics.style().accent);
         let px = |place: Place| {
@@ -217,21 +243,10 @@ impl Installer {
                 let middle = |height: f32| (whole.y + (whole.height - height) / 2.0).round();
                 if what == What::Switch {
                     pen.fill(whole, 8.0 * scale, if is_hovered { 0x2EFFFFFF } else { 0x1AFFFFFF })?;
-                    let name = self.graphics.text(
-                        "Also delete my settings and notes",
-                        Font::Text,
-                        13.0 * scale,
-                        ROOM * scale,
-                    )?;
+                    let name = self.graphics.text(self.name(what), Font::Text, 13.0 * scale, ROOM * scale)?;
                     pen.text(&name, whole.x + (14.0 * scale).round(), middle(name.height), LIGHT)?;
                     draw_switch(pen, place, scale, self.with_settings, accent)?;
                 } else {
-                    let name = match (what, &self.step, self.job) {
-                        (What::Go, _, Job::Remove) => "Remove",
-                        (What::Go, ..) => "Install",
-                        (_, Step::Ask, _) => "Cancel",
-                        _ => "Close",
-                    };
                     let is_main = place == GO;
                     pen.fill(
                         whole,
@@ -243,7 +258,7 @@ impl Installer {
                             _ => 0x24FFFFFF,
                         },
                     )?;
-                    let name = self.graphics.text(name, Font::Bold, 13.0 * scale, whole.width)?;
+                    let name = self.graphics.text(self.name(what), Font::Bold, 13.0 * scale, whole.width)?;
                     pen.text(
                         &name,
                         (whole.x + (whole.width - name.width) / 2.0).round(),
@@ -270,7 +285,16 @@ impl Installer {
     }
 }
 
+fn things_in(window: HWND) -> Option<Vec<Thing>> {
+    INSTALLER.with(|cell| {
+        cell.try_borrow().ok()?.as_ref().filter(|installer| installer.card.window == window).map(Installer::things)
+    })
+}
+
 extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(answer) = readable::answer(window, message, w, l, things_in) {
+        return answer;
+    }
     let (x, y) = (l.0 as i16 as i32, (l.0 >> 16) as i16 as i32);
     let is_done = INSTALLER.with(|cell| {
         let mut cell = cell.try_borrow_mut().ok()?;
@@ -293,6 +317,10 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
             }
             WM_LBUTTONUP => installer.part_at(x, y).is_some_and(|what| installer.choose(what)),
             WM_KEYDOWN => installer.key(VIRTUAL_KEY(w.0 as u16), unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0),
+            readable::USE => {
+                let what = installer.parts().get(w.0).map(|(what, _)| *what);
+                what.is_some_and(|what| installer.choose(what))
+            }
             WM_CLOSE => true,
             _ => return None,
         };
@@ -301,6 +329,9 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
     });
     match is_done {
         Some(is_done) => {
+            if matches!(message, WM_KEYDOWN | readable::USE) {
+                readable::follow_focus(window, things_in);
+            }
             if is_done {
                 unsafe { PostQuitMessage(0) };
             }

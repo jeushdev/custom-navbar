@@ -2,6 +2,7 @@
 //! sends messages to the dock to say where the mouse is and what is going on, and to ask what the dock did.
 use crate::hiding::Situation;
 use crate::install::Places;
+use crate::screens::Screen;
 use crate::settings::Settings;
 use crate::tray::TrayMessage;
 use crate::widget_state::{self, Kind};
@@ -24,8 +25,8 @@ pub struct Test {
     pub situation: u32,
     pub menu_choice: Option<usize>,
     pub front: Window,
-    /// Its area and scale, once it has changed.
-    pub new_screen: Option<((i32, i32, i32, i32), f32)>,
+    /// The first one is the main screen.
+    pub screens: Vec<Screen>,
     log: PathBuf,
 }
 
@@ -52,7 +53,10 @@ impl Test {
     pub const STATUS_PANEL_PART: usize = 50_000;
     /// Another area, as four numbers of 16 bits. The scale in percent comes first.
     pub const SET_SCALE: usize = 12;
+    /// It is the only screen then.
     pub const SET_AREA: usize = 13;
+    /// Connects one more screen with this area.
+    pub const ADD_SCREEN: usize = 14;
     /// Acts as if drawing had failed.
     pub const FAIL: usize = 10;
     /// The middle of the first sign in the switcher.
@@ -74,8 +78,8 @@ impl Test {
     pub const FULL_SCREEN: u32 = 4;
     pub const COVERED: u32 = 8;
 
-    pub fn new(log: PathBuf) -> Self {
-        Test { mouse: (-1, -1), situation: 0, menu_choice: None, front: Window(0), new_screen: None, log }
+    pub fn new(log: PathBuf, screens: Vec<Screen>) -> Self {
+        Test { mouse: (-1, -1), situation: 0, menu_choice: None, front: Window(0), screens, log }
     }
 
     /// Whether this is a window that the same run of the tests opened. Another run may be going on at the same time.
@@ -412,9 +416,8 @@ impl Driver {
 
     /// Acts as if the screen had changed.
     pub fn change_screen(&mut self, area: [i32; 4], percent: isize) {
-        let packed = area.iter().fold(0u64, |all, side| all << 16 | *side as i16 as u16 as u64);
         self.ask(Test::SET_SCALE, percent);
-        self.ask(Test::SET_AREA, packed as isize);
+        self.ask(Test::SET_AREA, packed(area));
         self.area = area;
         unsafe { SendMessageW(self.window, WM_DISPLAYCHANGE, WPARAM(0), LPARAM(0)) };
     }
@@ -478,6 +481,11 @@ impl Driver {
     pub fn settings(&self) -> Settings {
         Settings::load(&self.folder.join("settings.json"))
     }
+}
+
+/// An area as four numbers of 16 bits.
+pub fn packed(area: [i32; 4]) -> isize {
+    area.iter().fold(0u64, |all, side| all << 16 | *side as i16 as u16 as u64) as isize
 }
 
 impl Drop for Driver {

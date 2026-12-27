@@ -26,7 +26,7 @@ impl Dock {
         Ok(())
     }
 
-    fn tip_text(&self, over: Hovered) -> Option<String> {
+    pub(super) fn tip_text(&self, over: Hovered) -> Option<String> {
         let facts = &self.facts;
         let track = || facts.track.as_ref().map(|track| track.label.clone());
         Some(match over {

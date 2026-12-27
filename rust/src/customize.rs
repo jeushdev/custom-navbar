@@ -8,6 +8,7 @@ use crate::graphics::{paint, Font, Graphics, Pen, Place, Text, LIGHT};
 use crate::layout::is_upright;
 use crate::look::*;
 use crate::newcomer::FoundApp;
+use crate::readable::{on_screen, Role, Thing};
 use crate::scene::{DockEdge, Scene, SceneKind};
 use crate::scene_files::Kept;
 use crate::settings::{BarSpot, Settings};
@@ -559,8 +560,10 @@ impl Customize {
         self.choose(i)
     }
 
-    fn choose(&mut self, i: usize) -> Result<Option<Wish>> {
-        Ok(Some(match self.spots[i].what.clone() {
+    /// Acts like a click on one of the spots.
+    pub fn choose(&mut self, i: usize) -> Result<Option<Wish>> {
+        let Some(what) = self.spots.get(i).map(|spot| spot.what.clone()) else { return Ok(None) };
+        Ok(Some(match what {
             What::Page(page) => return self.turn_to(page),
             What::Next if self.page + 1 < self.pages.len() => return self.turn_to(self.page + 1),
             What::Next => Wish::Close,
@@ -568,6 +571,41 @@ impl Customize {
             What::Close => Wish::Close,
             What::Do(action) => Wish::Act(action),
         }))
+    }
+
+    /// For screen readers: all spots, with the options called after their row.
+    pub fn things(&self) -> Vec<Thing> {
+        let options = self.rows().into_iter().flat_map(|(row, _)| match row {
+            Row::Choice { name, options } => options
+                .iter()
+                .map(|option| {
+                    // Several widgets can show at once.
+                    let role = match option.action {
+                        Action::Widget(_) => Role::Switch(option.is_chosen),
+                        Action::MakeScene { .. } => Role::Button,
+                        _ => Role::Choice(option.is_chosen),
+                    };
+                    (format!("{name}: {}", option.name), role)
+                })
+                .collect(),
+            Row::Switch { name, about, is_on, .. } => vec![(format!("{name}, {about}"), Role::Switch(*is_on))],
+        });
+        let is_last = self.page + 1 >= self.pages.len();
+        let buttons = self.spots.iter().map_while(|spot| {
+            Some(match spot.what {
+                What::Page(i) => (self.pages[i].name.to_string(), Role::Choice(i == self.page)),
+                What::Next => (if is_last { "Done" } else { "Next" }.into(), Role::Button),
+                What::Original => ("Original look".into(), Role::Button),
+                What::Close => ("Close".into(), Role::Button),
+                What::Do(_) => return None,
+            })
+        });
+        let all = self.spots.iter().zip(buttons.chain(options)).enumerate();
+        all.map(|(i, (spot, (name, role)))| {
+            let place = on_screen(self.dialog.window, spot.place.scaled(self.scale));
+            Thing::new(i, name, role, place).focused(self.focused == Some(i))
+        })
+        .collect()
     }
 
     fn turn_to(&mut self, page: usize) -> Result<Option<Wish>> {

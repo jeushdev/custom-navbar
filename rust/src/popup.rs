@@ -1,5 +1,6 @@
 //! Small windows next to the dock, such as the tooltips and the list of tray icons.
 use crate::graphics::{paint, Graphics, Pen, Place};
+use crate::readable::hide_picture;
 use windows::core::{w, Interface, Result};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -22,7 +23,7 @@ impl Popup {
     /// Messages of the window go to the given procedure, or nowhere: then clicks go through it.
     pub fn new(graphics: &Graphics, owner: HWND, procedure: Option<WNDPROC>) -> Result<Self> {
         unsafe extern "system" fn usual(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-            DefWindowProcW(window, message, w, l)
+            hide_picture(window, message, w, l).unwrap_or_else(|| DefWindowProcW(window, message, w, l))
         }
         unsafe {
             let module = GetModuleHandleW(None)?;

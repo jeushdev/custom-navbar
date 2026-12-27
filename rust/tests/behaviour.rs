@@ -2,7 +2,7 @@
 //! clicked, opened or changed, but the docks can be seen: cargo test --test behaviour -- --ignored
 use dockcraft::quick_settings;
 use dockcraft::settings::BarSpot;
-use dockcraft::testing::{child_of, open_samples, tell_threads, window_of, Driver, Test};
+use dockcraft::testing::{child_of, open_samples, packed, tell_threads, window_of, Driver, Test};
 use dockcraft::widget_state::Kind;
 use std::cell::RefCell;
 use std::thread::sleep;
@@ -98,6 +98,46 @@ fn drags_from_edge_to_edge() {
     assert!(!state.dragging && !state.scenery_away && state.edge == 0, "{state:?}");
     assert_eq!(dock.pair(Test::OFFSET), (0, 0));
     assert_eq!(dock.settings().edge as i32, 0);
+    assert_eq!(dock.log(), "", "a drag is not a click");
+}
+
+fn drag_to(dock: &mut Driver, (x, y): (i32, i32)) {
+    let from = dock.part(0);
+    dock.send(WM_LBUTTONDOWN, from.0, from.1);
+    for i in 1..=10 {
+        dock.send(WM_MOUSEMOVE, from.0 + (x - from.0) * i / 10, from.1 + (y - from.1) * i / 10);
+    }
+    dock.send(WM_LBUTTONUP, x, y);
+    dock.until("it lands", |dock| !dock.state().moving);
+}
+
+fn is_in(dock: &Driver, [left, top, right, bottom]: [i32; 4]) -> bool {
+    let place = dock.place();
+    place.left >= left && place.top >= top && place.right <= right && place.bottom <= bottom
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
+fn moves_to_another_screen_and_back() {
+    let mut dock = start("screens", 0);
+    let [left, top, right, bottom] = dock.area;
+    let other = [left, bottom + 100, right, bottom + 800];
+    dock.ask(Test::ADD_SCREEN, packed(other));
+    // Let go in the middle, it goes to the side that is nearest.
+    drag_to(&mut dock, ((left + right) / 2, other[1] + 200));
+    assert!(is_in(&dock, other), "{:?}", dock.place());
+    assert_eq!((dock.state().edge, dock.settings().screen.as_deref()), (1, Some("other")));
+    drag_to(&mut dock, ((left + right) / 2, top + 500));
+    assert!(is_in(&dock, dock.area), "{:?}", dock.place());
+    assert_eq!((dock.state().edge, dock.settings().screen), (0, None));
+
+    // While that screen is not connected, the dock is on the main one, and knows where it belongs.
+    drag_to(&mut dock, ((left + right) / 2, other[3] - 200));
+    assert!(is_in(&dock, other), "{:?}", dock.place());
+    let main = dock.area;
+    dock.change_screen(main, 100);
+    dock.until("it comes home", |dock| dock.place().bottom <= bottom);
+    assert_eq!(dock.settings().screen.as_deref(), Some("other"));
     assert_eq!(dock.log(), "", "a drag is not a click");
 }
 

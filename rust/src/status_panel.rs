@@ -7,10 +7,12 @@ use crate::graphics::{Font, Graphics, Pen, Place, Text, LIGHT};
 use crate::languages;
 use crate::layout::{BORDER, GAP_TO_EDGE};
 use crate::quick_settings::{Ask, Radios};
+use crate::readable::{on_screen, Role, Thing};
 use crate::scene::SceneKind;
 use crate::settings::{BarSpot, Settings};
 use crate::status::Battery;
 use crate::status_art as art;
+use crate::status_bar::describe;
 use crate::view::{Facts, HOVERED};
 use crate::watch;
 use windows::core::{w, Result, PCWSTR};
@@ -287,10 +289,7 @@ impl StatusPanel {
         };
         if self.facts.uses_claude {
             line("Claude", font - 1.0, MUTED, &mut y)?;
-            let left = self.facts.usage_resets_at.map(|resets_at| {
-                format!("{:.0}% left, resets at {}", self.facts.claude_left() * 100.0, watch::local_time(resets_at))
-            });
-            line(left.as_deref().unwrap_or("No current reading"), font, LIGHT, &mut y)?;
+            line(&claude_left(&self.facts), font, LIGHT, &mut y)?;
             y += (4.0 * scale).round();
         }
         line("Open", font - 1.0, MUTED, &mut y)?;
@@ -385,6 +384,39 @@ impl StatusPanel {
         self.controls
             .get(i)
             .map(|(_, place)| ((place.x + place.width / 2.0) as i32, (place.y + place.height / 2.0) as i32))
+    }
+
+    /// For screen readers: the controls by their numbers, then what else it says.
+    pub fn things(&self) -> Vec<Thing> {
+        let controls = self.controls.iter().enumerate().map(|(i, (control, place))| {
+            let (name, role) = match control {
+                Control::WiFi => ("Wi-Fi", Role::Switch(self.radios.wifi == Some(true))),
+                Control::Bluetooth => ("Bluetooth", Role::Switch(self.radios.bluetooth == Some(true))),
+                Control::Volume => ("Volume", Role::Slider((self.volume * 100.0).round())),
+                Control::Brightness => ("Brightness", Role::Slider((self.brightness.unwrap_or(0.0) * 100.0).round())),
+                Control::Link(i) => (self.links.get(*i).map_or("", |(name, _)| name), Role::Button),
+            };
+            let is_off = match control {
+                Control::WiFi => self.radios.wifi.is_none(),
+                Control::Bluetooth => self.radios.bluetooth.is_none(),
+                _ => false,
+            };
+            Thing::new(i, name, role, on_screen(self.card.window, *place)).off(is_off).focused(self.focused == Some(i))
+        });
+        let battery = self.facts.battery.as_ref().map(describe);
+        let claude = self.facts.uses_claude.then(|| format!("Claude: {}", claude_left(&self.facts)));
+        let says = battery.into_iter().chain(claude).enumerate();
+        let place = self.picture.map_or(RECT::default(), |place| on_screen(self.card.window, place));
+        controls.chain(says.map(|(i, text)| Thing::new(self.controls.len() + i, text, Role::Text, place))).collect()
+    }
+
+    /// Acts like a click on a control. A slider goes to this value, from 0 to 100.
+    pub fn use_thing(&mut self, i: usize, value: isize) -> Result<Option<Deed>> {
+        match self.controls.get(i).map(|(control, _)| *control) {
+            Some(slider @ (Control::Volume | Control::Brightness)) => self.set(slider, value as f64 / 100.0),
+            Some(control) => Ok(self.use_control(control)),
+            None => Ok(None),
+        }
     }
 
     pub fn mouse_moved(&mut self, x: i32, y: i32) -> Result<Option<Deed>> {
@@ -507,6 +539,12 @@ fn round_corners(on: &mut Canvas) {
             on.erase(x, y);
         }
     }
+}
+
+fn claude_left(facts: &Facts) -> String {
+    facts.usage_resets_at.map_or("No current reading".into(), |resets_at| {
+        format!("{:.0}% left, resets at {}", facts.claude_left() * 100.0, watch::local_time(resets_at))
+    })
 }
 
 fn mood(battery: &Battery, theme: &Theme) -> &'static str {

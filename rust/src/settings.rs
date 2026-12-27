@@ -19,6 +19,9 @@ pub enum BarSpot {
 #[serde(rename_all = "PascalCase", default)]
 pub struct Settings {
     pub edge: DockEdge,
+    /// What Windows calls the screen that the dock was dragged to. None for the main one.
+    #[serde(deserialize_with = "text_or_none", skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
     pub scene: SceneKind,
     /// The file of a scene that somebody made, shown in place of the other one for as long as it can be read.
     #[serde(deserialize_with = "text_or_none", skip_serializing_if = "Option::is_none")]
@@ -45,6 +48,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             edge: DockEdge::Bottom,
+            screen: None,
             scene: SceneKind::Snow,
             own_scene: None,
             pinned: vec![EXPLORER.into()],

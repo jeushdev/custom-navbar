@@ -113,6 +113,22 @@ kind of land, needs a word in `design.rs`, a drawing in `own_art.rs` and nothing
 draws it. `cargo test --test maker -- --ignored` makes scenes on a real dock beyond the left edge of all screens and writes
 pictures of them into the folder for temporary files.
 
+### Screen readers
+
+To a screen reader a window with pictures is empty. So each window lists what is in it as `Thing`s: a number, a name, a role and
+a place. `readable.rs` passes the list on through Windows' UI Automation. Each window has a `things` function beside its
+drawing, and a way to use a thing by its number, which acts like a click. What is new to click needs a name there.
+
+UI Automation asks from its own threads, and a window's things belong to the thread of that window. So the question is posted
+to it. While the dock is busy, the answer is "not there" and nobody waits for long. Using something is posted too, because it
+can open a menu, which only returns when it closes. `cargo test --test reading -- --ignored` reads real docks out of sight.
+
+### Screens
+
+`screens.rs` lists the screens. The dock is on one of them, with its bar, Start panel and widgets, and goes to another when it
+is dragged there. `Settings::screen` keeps the name Windows has for it. While that screen is not connected the dock is on the
+main one, and it goes back when the screen returns.
+
 ### Status bar and pop-ups
 
 `card.rs` is a piece of glass with a window of its own and scenery on its edge. `status_bar.rs` and `status_panel.rs` use it,

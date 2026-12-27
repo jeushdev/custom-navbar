@@ -3,6 +3,7 @@
 use crate::canvas::Canvas;
 use crate::design::Theme;
 use crate::graphics::{paint, paint_part, Graphics, Pen, Place, Style};
+use crate::readable::hide_picture;
 use crate::status_art::{hanging_edge, standing_edge, OVERHANG, ROOM_ABOVE, ROOM_BELOW};
 use crate::view::milliseconds;
 use windows::core::{h, w, Interface, Result, PCWSTR};
@@ -49,7 +50,7 @@ impl Card {
     /// The class of the window that takes the mouse has to be registered already.
     pub fn new(graphics: &Graphics, class: PCWSTR, takes_focus: bool) -> Result<Self> {
         unsafe extern "system" fn usual(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-            DefWindowProcW(window, message, w, l)
+            hide_picture(window, message, w, l).unwrap_or_else(|| DefWindowProcW(window, message, w, l))
         }
         unsafe {
             let module = GetModuleHandleW(None)?;

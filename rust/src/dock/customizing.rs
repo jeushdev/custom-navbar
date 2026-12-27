@@ -112,6 +112,7 @@ impl Dock {
             WM_MOUSELEAVE => self.customize.hover(None).map(|_| None),
             WM_LBUTTONDOWN => self.customize.press(x, y),
             WM_KEYDOWN => self.customize.key(VIRTUAL_KEY(w.0 as u16), unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0),
+            readable::USE => self.customize.choose(w.0),
             WM_CLOSE => Ok(Some(customize::Wish::Close)),
             _ => return None,
         };

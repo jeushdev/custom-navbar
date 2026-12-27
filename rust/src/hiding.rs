@@ -95,6 +95,9 @@ impl Hiding {
 /// Apps have tabs, menus and scroll bars at the other edges, so there it takes a short wait right where the dock is.
 fn is_at_edge(now: &Situation) -> bool {
     let ((x, y), place, screen) = (now.mouse, now.place, now.screen);
+    if !is_on_screen(now) {
+        return false;
+    }
     let along = x >= place.left && x < place.right;
     let beside = y >= place.top && y < place.bottom;
     match now.edge {
@@ -105,10 +108,17 @@ fn is_at_edge(now: &Situation) -> bool {
     }
 }
 
+/// Another screen can lie beyond the edge.
+fn is_on_screen(now: &Situation) -> bool {
+    let ((x, y), screen) = (now.mouse, now.screen);
+    (screen.left..screen.right).contains(&x) && (screen.top..screen.bottom).contains(&y)
+}
+
 /// Includes the gap between the dock and the edge.
 fn is_on_dock(now: &Situation) -> bool {
     let ((x, y), place, edge) = (now.mouse, now.place, now.edge);
-    (x >= place.left || edge == DockEdge::Left)
+    is_on_screen(now)
+        && (x >= place.left || edge == DockEdge::Left)
         && (x < place.right || edge == DockEdge::Right)
         && (y >= place.top || edge == DockEdge::Top)
         && (y < place.bottom || edge == DockEdge::Bottom)
@@ -168,6 +178,15 @@ mod tests {
         };
         assert_eq!(ticks_until_change(&mut hiding, Situation { mouse: (0, 100), ..side }), None);
         assert_eq!(ticks_until_change(&mut hiding, side), Some((3, true)));
+    }
+
+    #[test]
+    fn ignores_the_mouse_on_a_screen_below_or_beside_it() {
+        let mut hiding = Hiding::default();
+        assert_eq!(ticks_until_change(&mut hiding, OVER_APP), Some((18, false)));
+        for mouse in [(100, 1300), (-300, 1199), (2500, 1199)] {
+            assert_eq!(ticks_until_change(&mut hiding, Situation { mouse, ..OVER_APP }), None);
+        }
     }
 
     #[test]

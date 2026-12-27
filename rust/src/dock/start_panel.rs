@@ -97,6 +97,7 @@ impl Dock {
         let is_down = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0 as i32) } < 0;
         let wish = match message {
             WM_KEYDOWN => self.panel.key(VIRTUAL_KEY(w.0 as u16), is_down(VK_SHIFT), is_down(VK_CONTROL), pins),
+            readable::USE => self.panel.use_thing(w.0),
             WM_CHAR => self.panel.letter(w.0 as u16, pins).map(|_| None),
             WM_MOUSEMOVE => {
                 self.watch_for_leaving(self.panel.window);

@@ -8,6 +8,7 @@ use crate::dock::start_over;
 use crate::graphics::{paint, Font, Graphics, Pen, PixelArt, Place, Style, LIGHT};
 use crate::input::{self, animates};
 use crate::menu::{self, Entry};
+use crate::readable;
 use crate::scene::DockEdge;
 use crate::status::battery;
 use crate::testing::Test;
@@ -36,6 +37,7 @@ use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
 
 mod mouse;
+mod reading;
 mod typing;
 
 const CLASS: PCWSTR = w!("Dockcraft widget");
@@ -332,7 +334,7 @@ pub fn open(
             live: Live { today, hour, now: usage::now(), ..Live::default() },
             note_height_of: None,
             readings: Readings::start(Window(picture.0 as isize), NEWS, is_test),
-            test: is_test.then(|| Test::new(file.with_extension("log"))),
+            test: is_test.then(|| Test::new(file.with_extension("log"), vec![])),
             file,
             wants: Wants::default(),
             widgets: vec![],
@@ -1050,6 +1052,7 @@ impl Widgets {
                         }),
                     ));
                 }
+                readable::USE => self.use_piece(i, w.0),
                 WM_KEYDOWN => self.key(VIRTUAL_KEY(w.0 as u16)),
                 WM_CHAR => self.letter(w.0 as u16),
                 WM_KILLFOCUS if !self.menu_open => self.finish_typing(true).map(|_| ()),
@@ -1189,6 +1192,9 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
         // Windows points to the change that it is about to make.
         unsafe { (*(l.0 as *mut WINDOWPOS)).flags |= SWP_NOZORDER };
     }
+    if let Some(answer) = readable::answer(window, message, w, l, reading::things_in) {
+        return answer;
+    }
     if message == Test::MESSAGE {
         if let Some(answer) = with(|widgets| widgets.answer_test(widgets.index(window), w.0, l.0)).flatten() {
             return LRESULT(answer);
@@ -1199,6 +1205,9 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
         Some((done, menu)) => {
             if let Err(problem) = done.and_then(|_| menu.map_or(Ok(()), open_menu)) {
                 start_over(problem);
+            }
+            if matches!(message, WM_KEYDOWN | WM_CHAR | WM_LBUTTONUP | readable::USE) {
+                readable::follow_focus(window, reading::things_in);
             }
             LRESULT(0)
         }

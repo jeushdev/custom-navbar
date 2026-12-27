@@ -1,9 +1,10 @@
 //! The window of the scene maker: it draws what `maker.rs` has on its pages, and passes on the mouse and the keyboard.
 use crate::customize::{dialog, Dialog};
-use crate::design::{Part, Theme};
+use crate::design::{Part, Theme, SLOTS};
 use crate::graphics::{paint, Font, Graphics, Pen, Place, Text, LIGHT};
 use crate::input;
 use crate::maker::*;
+use crate::readable::{self, on_screen, Role, Thing};
 use crate::scene_files::Kept;
 use windows::core::{w, Result, PCWSTR};
 use windows::Foundation::Numerics::Vector2;
@@ -163,6 +164,18 @@ impl MakerWindow {
                 }
                 deeds
             }
+            readable::USE => {
+                let what = self.items.get(w.0).filter(|item| !item.is_off).and_then(|item| item.what.clone());
+                let typed = maker.typing.as_ref().map(|typing| What::Type(typing.field));
+                match what {
+                    Some(what) if typed.as_ref() != Some(&what) => {
+                        let mut deeds = maker.finish_typing(true);
+                        deeds.extend(maker.choose(what));
+                        deeds
+                    }
+                    _ => vec![],
+                }
+            }
             WM_KEYDOWN => {
                 let is_down = |key: VIRTUAL_KEY| !is_test && unsafe { GetKeyState(key.0 as i32) } < 0;
                 let control = is_down(VK_CONTROL) && !is_down(VK_MENU);
@@ -254,6 +267,54 @@ impl MakerWindow {
             }
         }
         Ok(())
+    }
+
+    /// For screen readers: what is on the page, with a name for what only has a picture or a color.
+    pub fn things(&self) -> Vec<Thing> {
+        let Some(maker) = &self.maker else { return vec![] };
+        let all = self.items.iter().enumerate().filter_map(|(i, item)| {
+            let chosen = Role::Choice(item.is_chosen);
+            let (name, role) = match (&item.show, &item.what) {
+                (Show::Title(text) | Show::Words(text) | Show::Message(text), _) => (text.clone(), Role::Text),
+                (Show::Page(_, name), _) => (name.to_string(), chosen),
+                (Show::Button(name), Some(What::Mirror)) => (name.clone(), Role::Switch(item.is_chosen)),
+                (Show::Button(name), Some(What::Tool(_) | What::Part(_))) => (name.clone(), chosen),
+                (Show::Button(name) | Show::MainButton(name), _) => (name.clone(), Role::Button),
+                (Show::Symbol(_), Some(what)) => (format!("{what:?}"), Role::Button), // Undo, Redo and Close.
+                (Show::Card(_, _, name), what) => (format!("{}{name}", group_of(what.as_ref())), chosen),
+                (Show::Picture(..), _) => ("The scene on a dock".into(), Role::Text),
+                (Show::Filled(_), Some(What::Hue)) => ("Hue, arrow keys change it".into(), Role::Canvas),
+                (Show::Filled(_), _) => {
+                    let color = maker.text_of(Field::Digits);
+                    (format!("Strength and lightness, arrow keys change them, now {color}"), Role::Canvas)
+                }
+                (Show::Swatch(_, name), _) => (name.clone(), chosen),
+                (Show::Ink(_), Some(What::Ink(letter))) => (format!("Paint: {}", ink_name(*letter)), chosen),
+                (Show::Spot(_), Some(What::Glass(tint))) => (format!("Glass: {tint:?}"), chosen),
+                (Show::Field(field, _), _) => {
+                    let name = match field {
+                        Field::Name => "Name of the scene",
+                        Field::Wish => "What you would like",
+                        Field::Digits => "Color as six digits",
+                    };
+                    let typing = maker.typing.as_ref().filter(|typing| typing.field == *field);
+                    let text = typing.map_or_else(|| maker.text_of(*field), |typing| typing.text.text());
+                    (name.into(), Role::Field(text))
+                }
+                (Show::Grid, _) => {
+                    let (x, y) = maker.cursor;
+                    let letter = maker.design.drawing(maker.part).get(y).and_then(|row| row.get(x)).copied();
+                    let color = letter.map_or("empty".into(), ink_name);
+                    (format!("{} drawing, column {}, row {}, {color}", maker.part.name(), x + 1, y + 1), Role::Canvas)
+                }
+                _ => return None,
+            };
+            let typed = maker.typing.as_ref().map(|typing| What::Type(typing.field));
+            let has_focus = item.what.is_some() && item.what == typed.or_else(|| maker.focused.clone());
+            let place = on_screen(self.dialog.window, item.place.scaled(self.scale));
+            (!name.is_empty()).then(|| Thing::new(i, name, role, place).off(item.is_off).focused(has_focus))
+        });
+        all.collect()
     }
 
     // Drawing.
@@ -490,4 +551,24 @@ impl MakerWindow {
         }
         Ok(())
     }
+}
+
+/// What a card is about, for people who don't see where it lies.
+fn group_of(what: Option<&What>) -> &'static str {
+    match what {
+        Some(What::Own(_)) => "Your scene: ",
+        Some(What::Colors(_)) => "Colors: ",
+        Some(What::Ground(_)) => "Land: ",
+        Some(What::Hanging(_)) => "Hanging: ",
+        Some(What::Air(_)) => "Air: ",
+        Some(What::AltTab(_)) => "Alt+Tab: ",
+        Some(What::LowBattery(_)) => "Low battery: ",
+        _ => "",
+    }
+}
+
+/// What the color of this letter is for. A dot is no color.
+fn ink_name(letter: u8) -> String {
+    let slot = SLOTS.iter().find(|(known, ..)| *known == letter);
+    slot.map_or("empty".into(), |(_, _, group, name)| format!("{group}, {}", name.to_lowercase()))
 }

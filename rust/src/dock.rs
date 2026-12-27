@@ -23,10 +23,12 @@ use crate::newcomer::{self, FoundApp};
 use crate::panel::{self, Panel, Wish};
 use crate::popup::{keep_on, Popup, BACK};
 use crate::power::Power;
+use crate::readable;
 use crate::recent;
 use crate::recovery;
 use crate::scene::{DockEdge, SceneKind};
 use crate::scenery::Scenery;
+use crate::screens::{self, Screen};
 use crate::search::{self, Target};
 use crate::settings::{BarSpot, Settings};
 use crate::switch_scene::Sign;
@@ -66,6 +68,7 @@ mod customizing;
 mod dragging;
 mod making;
 mod menus;
+mod reading;
 mod showing;
 mod start_panel;
 mod status_area;
@@ -193,6 +196,7 @@ pub struct Dock {
     scenery_away: bool, // Until the dock has settled at another edge.
     pressed: Option<Press>,
     is_dragging: bool,
+    dragged_over: Area,       // The screen that the mouse was on last.
     reachable: Vec<DockEdge>, // The mouse has been away from these, so coming near them counts.
     hovered: Option<Hovered>,
     tip: Popup,
@@ -377,8 +381,16 @@ impl Frames {
 impl Dock {
     unsafe fn open(options: Options) -> Result<Dock> {
         let Options { settings, settings_file, test_area, is_new } = options;
-        let area = test_area.unwrap_or_else(free_area);
-        let scale = scale_at(area);
+        let main = || Screen {
+            name: "main".into(),
+            is_main: true,
+            whole: test_area.unwrap_or_else(main_screen),
+            free: test_area.unwrap_or_else(free_area),
+            scale: scale_at(test_area.unwrap_or_else(free_area)),
+        };
+        let screens = if test_area.is_some() { vec![main()] } else { screens::all() };
+        let home = screens::pick(&screens, settings.screen.as_deref()).unwrap_or_else(main);
+        let (area, scale) = (home.free, home.scale);
 
         let module = GetModuleHandleW(None)?;
         let class = w!("Dockcraft");
@@ -494,7 +506,7 @@ impl Dock {
             tray,
             tray_list,
             tray_icons: vec![],
-            test: test_area.map(|_| Test::new(settings_file.with_extension("log"))),
+            test: test_area.map(|_| Test::new(settings_file.with_extension("log"), screens)),
             settings,
             own_scene,
             settings_file,
@@ -506,7 +518,7 @@ impl Dock {
             scale,
             watch,
             motion,
-            screen: test_area.unwrap_or_else(main_screen),
+            screen: home.whole,
             corner: (0, 0),
             latest: Facts::default(),
             facts: Facts::default(),
@@ -523,6 +535,7 @@ impl Dock {
             scenery_away: false,
             pressed: None,
             is_dragging: false,
+            dragged_over: home.whole,
             reachable: vec![],
             _target: target,
         })
@@ -648,13 +661,8 @@ impl Dock {
     }
 
     fn screen_changed(&mut self) -> Result<()> {
-        let (screen, area, scale) = match &self.test {
-            Some(test) => {
-                let Some((area, scale)) = test.new_screen else { return Ok(()) };
-                (area, area, scale)
-            }
-            None => (main_screen(), free_area(), scale_at(free_area())),
-        };
+        let Some(home) = screens::pick(&self.screens(), self.settings.screen.as_deref()) else { return Ok(()) };
+        let Screen { whole: screen, free: area, scale, .. } = home;
         // While screens are switched, there can be a moment without any.
         let is_real = area.2 - area.0 > SMALLEST_SCREEN && area.3 - area.1 > SMALLEST_SCREEN;
         if !is_real || (screen, area, scale) == (self.screen, self.area, self.screen_scale) {
@@ -666,7 +674,25 @@ impl Dock {
         self.dismiss_panel(false);
         self.tray_list.hide();
         self.switcher.finish()?;
-        (self.screen, self.area) = (screen, area);
+        self.use_screen(&home)?;
+        self.arrange_bar()?;
+        self.draw_dock()?;
+        self.put_in_place(None)?;
+        if self.customize.is_open {
+            self.open_customize(self.customize.is_setup)?;
+        }
+        self.maker.show_in(rect(area), scale)?;
+        Ok(())
+    }
+
+    fn screens(&self) -> Vec<Screen> {
+        self.test.as_ref().map_or_else(screens::all, |test| test.screens.clone())
+    }
+
+    /// All that belongs to the dock goes to this screen. The dock itself still needs to be drawn there.
+    fn use_screen(&mut self, home: &Screen) -> Result<()> {
+        let (area, scale) = (home.free, home.scale);
+        (self.screen, self.area) = (home.whole, area);
         widgets::set_area(area, scale)?;
         unsafe {
             SetWindowPos(
@@ -680,13 +706,6 @@ impl Dock {
             )?
         };
         self.screen_scale = scale;
-        self.arrange_bar()?;
-        self.draw_dock()?;
-        self.put_in_place(None)?;
-        if self.customize.is_open {
-            self.open_customize(self.customize.is_setup)?;
-        }
-        self.maker.show_in(rect(area), scale)?;
         Ok(())
     }
 
@@ -829,7 +848,7 @@ impl Dock {
     fn handle(&mut self, window: HWND, message: u32, w: WPARAM, l: LPARAM) -> Option<(Result<()>, Option<Menu>)> {
         let (x, y) = ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16) as i16 as i32);
         if window == self.tray_list.window {
-            return self.handle_tray_list(message, x, y).map(|done| (done, None));
+            return self.handle_tray_list(message, w.0, (x, y)).map(|done| (done, None));
         }
         if window == self.panel.window {
             return self.handle_panel(message, w, l);
@@ -841,7 +860,7 @@ impl Dock {
             return self.handle_maker(message, w, (x, y)).map(|done| (done, None));
         }
         if window == self.switcher.window {
-            return self.handle_switcher(message, (x, y)).map(|done| (done, None));
+            return self.handle_switcher(message, w.0, (x, y)).map(|done| (done, None));
         }
         if self.status.bar.as_ref().is_some_and(|bar| bar.card.window == window) {
             return self.handle_bar(message, w, l);
@@ -853,6 +872,7 @@ impl Dock {
             return Some((self.join_explorer(), None));
         }
         let done = match message {
+            readable::USE => return Some(self.use_part(w.0)),
             START_KEY => self.toggle_panel(),
             SWITCH_STEP => self.switch_step(w.0 as isize),
             SWITCH_FINISH => self.switch_finish(w.0 != 0),
@@ -894,8 +914,10 @@ impl Dock {
             WM_MOUSELEAVE => self.hover(None),
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => self.press(x, y),
             WM_LBUTTONUP => {
-                let part = self.release(x, y);
-                return Some(part.map_or((Ok(()), None), |part| self.click(part)));
+                return Some(match self.release(x, y) {
+                    Ok(Some(part)) => self.click(part),
+                    released => (released.map(|_| ()), None),
+                });
             }
             WM_RBUTTONUP => return Some((Ok(()), self.right_click(x, y))),
             WM_CAPTURECHANGED => {
@@ -904,7 +926,10 @@ impl Dock {
             }
             EDGE_NEWS => {
                 match w.0 as u32 {
-                    ABN_FULLSCREENAPP => self.full_screen = l.0 != 0,
+                    // One on another screen is not in the way.
+                    ABN_FULLSCREENAPP => {
+                        self.full_screen = l.0 != 0 && Window::foreground().screen() == rect(self.screen);
+                    }
                     ABN_POSCHANGED => {
                         let _ = unsafe { PostMessageW(self.input, SCREEN_CHANGED, None, None) };
                     }
@@ -944,6 +969,9 @@ pub fn start_over(problem: Error) -> ! {
 }
 
 extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(answer) = readable::answer(window, message, w, l, reading::things_in) {
+        return answer;
+    }
     // Some calls of the dock send messages back to it at once. Those find it busy and take their usual course.
     let done = DOCK.with(|cell| {
         let mut cell = cell.try_borrow_mut().ok()?;
@@ -961,6 +989,7 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
             if let Err(problem) = result.and_then(|_| menu.map_or(Ok(()), open_menu)) {
                 start_over(problem);
             }
+            reading::follow_focus(window, message, w);
             LRESULT(answer)
         }
         None if message == WM_CLOSE && Window(window.0 as isize).title() == "Dockcraft" => {

@@ -23,7 +23,7 @@ if (-not $Quick) {
     $before = $env:DOCKCRAFT_TESTS_UNSEEN
     $env:DOCKCRAFT_TESTS_UNSEEN = 1
     try {
-        foreach ($name in 'behaviour', 'widgets', 'maker') {
+        foreach ($name in 'behaviour', 'widgets', 'maker', 'reading') {
             Invoke-Step cargo test --quiet --manifest-path "$rust/Cargo.toml" --test $name '--' --ignored
         }
     } finally { $env:DOCKCRAFT_TESTS_UNSEEN = $before }

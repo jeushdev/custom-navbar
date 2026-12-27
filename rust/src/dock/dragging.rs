@@ -1,4 +1,4 @@
-//! Pressing, dragging and letting go of the dock, which can move it to another edge of the screen.
+//! Pressing, dragging and letting go of the dock, which can move it to another edge or another screen.
 use super::*;
 
 impl Dock {
@@ -29,6 +29,7 @@ impl Dock {
             }
             self.is_dragging = true;
             self.reachable.clear();
+            self.dragged_over = self.screen;
             self.hover(None)?;
             self.tray_list.hide();
             self.dismiss_panel(true);
@@ -56,30 +57,47 @@ impl Dock {
     }
 
     fn change_edge_near(&mut self, mouse: (i32, i32)) -> Result<()> {
-        let (screen, zone) = (self.screen, SIDE_ZONE * self.scale as f64);
-        let sides = [
-            (DockEdge::Bottom, screen.3 - 1 - mouse.1),
-            (DockEdge::Top, mouse.1 - screen.1),
-            (DockEdge::Left, mouse.0 - screen.0),
-            (DockEdge::Right, screen.2 - 1 - mouse.0),
-        ];
+        let other = self.other_screen_at(mouse);
+        let (screen, scale) = other.as_ref().map_or((self.screen, self.scale), |other| (other.whole, other.scale));
+        if screen != std::mem::replace(&mut self.dragged_over, screen) {
+            self.reachable.clear(); // The sides of another screen have not been left yet.
+        }
+        let (sides, zone) = (sides_from(screen, mouse), SIDE_ZONE * scale as f64);
         for (edge, distance) in sides {
             if distance as f64 > zone && !self.reachable.contains(&edge) {
                 self.reachable.push(edge); // Only coming near a side counts, not still being there.
             }
         }
         let near = sides.into_iter().filter(|(edge, distance)| {
-            *distance as f64 <= zone && *edge != self.settings.edge && self.reachable.contains(edge)
+            let is_new = other.is_some() || *edge != self.settings.edge;
+            *distance as f64 <= zone && is_new && self.reachable.contains(edge)
         });
         let Some((edge, _)) = near.min_by_key(|(_, distance)| *distance) else { return Ok(()) };
-        self.reachable.retain(|e| *e != self.settings.edge);
-        self.move_to_edge(edge)?;
+        self.reachable.retain(|e| other.is_none() && *e != self.settings.edge);
+        match other {
+            Some(other) => self.move_to_screen(&other, edge)?,
+            None => self.move_to_edge(edge)?,
+        }
         self.hold_from(mouse);
         Ok(())
     }
 
-    pub(super) fn move_to_edge(&mut self, edge: DockEdge) -> Result<()> {
+    fn other_screen_at(&self, mouse: (i32, i32)) -> Option<Screen> {
+        self.screens().into_iter().find(|one| one.whole != self.screen && screens::contains(one.whole, mouse))
+    }
+
+    fn move_to_screen(&mut self, other: &Screen, edge: DockEdge) -> Result<()> {
         let from = middle(self.place());
+        self.settings.screen = (!other.is_main).then(|| other.name.clone());
+        self.use_screen(other)?;
+        self.move_to_edge_from(edge, from)
+    }
+
+    pub(super) fn move_to_edge(&mut self, edge: DockEdge) -> Result<()> {
+        self.move_to_edge_from(edge, middle(self.place()))
+    }
+
+    fn move_to_edge_from(&mut self, edge: DockEdge, from: (i32, i32)) -> Result<()> {
         self.settings.edge = edge;
         self.save();
         self.scenery_away = true; // It grows back when the dock has settled in its new place.
@@ -92,17 +110,24 @@ impl Dock {
     }
 
     /// Returns what was clicked, if it wasn't dragged.
-    pub(super) fn release(&mut self, x: i32, y: i32) -> Option<Part> {
-        let press = self.pressed.take()?;
+    pub(super) fn release(&mut self, x: i32, y: i32) -> Result<Option<Part>> {
+        let Some(press) = self.pressed.take() else { return Ok(None) };
         let _ = self.view.hold(None); // If it fails, so does the next drawing, which is noticed.
         if self.test.is_none() {
             let _ = unsafe { ReleaseCapture() };
         }
         if self.is_dragging {
+            // Let go in the middle of another screen, it goes to the nearest side there.
+            let mouse = self.mouse();
+            if let Some(other) = self.other_screen_at(mouse) {
+                let sides = sides_from(other.whole, mouse);
+                let nearest = sides.into_iter().min_by_key(|(_, distance)| *distance);
+                self.move_to_screen(&other, nearest.map_or(self.settings.edge, |(edge, _)| edge))?;
+            }
             self.end_drag();
-            return None;
+            return Ok(None);
         }
-        press.part.filter(|part| self.view.part_at(x as f32, y as f32) == Some(*part))
+        Ok(press.part.filter(|part| self.view.part_at(x as f32, y as f32) == Some(*part)))
     }
 
     pub(super) fn end_drag(&mut self) {
@@ -113,4 +138,14 @@ impl Dock {
             self.keep_moving();
         }
     }
+}
+
+/// How far this place is from each side of a screen.
+fn sides_from((left, top, right, bottom): Area, (x, y): (i32, i32)) -> [(DockEdge, i32); 4] {
+    [
+        (DockEdge::Bottom, bottom - 1 - y),
+        (DockEdge::Top, y - top),
+        (DockEdge::Left, x - left),
+        (DockEdge::Right, right - 1 - x),
+    ]
 }

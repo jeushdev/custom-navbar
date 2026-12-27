@@ -16,7 +16,7 @@ Paths are in `rust/src/`. "Also moves" is the first ring only.
 
 | Part | Files | Also moves |
 |---|---|---|
-| The dock: place, clicks, dragging, menu | `dock.rs` with one file per job in `dock/` (`dock/showing.rs`, `dock/dragging.rs`, `dock/menus.rs`, `dock/tips.rs`, `dock/tray_list.rs`, `dock/start_panel.rs`, `dock/switching.rs`, `dock/customizing.rs`), `hiding.rs`, `motion.rs`, `layout.rs`, `view.rs`, `menu.rs`, `popup.rs` | A new menu entry shifts the numbers in both tests, such as `FIRST_ENTRY`. The window title `Dockcraft` is how `install.rs`, `testing.rs` and `switch.ps1` find the dock |
+| The dock: place, clicks, dragging, menu | `dock.rs` with one file per job in `dock/` (`dock/showing.rs`, `dock/dragging.rs`, `dock/menus.rs`, `dock/tips.rs`, `dock/tray_list.rs`, `dock/start_panel.rs`, `dock/switching.rs`, `dock/customizing.rs`), `hiding.rs`, `screens.rs`, `motion.rs`, `layout.rs`, `view.rs`, `menu.rs`, `popup.rs` | A new menu entry shifts the numbers in both tests, such as `FIRST_ENTRY`. The window title `Dockcraft` is how `install.rs`, `testing.rs` and `switch.ps1` find the dock |
 | Drawing | `graphics.rs`, `canvas.rs`, `icon.rs`, `beat.rs` | Everything seen. Measure afterwards |
 | Scenery | `scene.rs`, `scenery.rs` | Dock, Start panel, bar, widgets, Alt+Tab. `tests/scenes.rs` compares each frame with `tests/scenes.txt`, made from the C# scene by `check-scenes` |
 | Apps and windows | `apps.rs`, `windows_list.rs`, `pins.rs`, `newcomer.rs` | Dock, Start panel, Alt+Tab, and what a new person starts with |
@@ -25,6 +25,7 @@ Paths are in `rust/src/`. "Also moves" is the first ring only.
 | Keys and Alt+Tab | `keys.rs`, `input.rs`, `switcher.rs`, `switch_scene.rs` | `input.rs` is used nearly everywhere the mouse is |
 | Tray, taskbar and coming back after a crash | `tray.rs`, `taskbar.rs`, `recovery.rs` | The second process that brings the taskbar back, started in `main.rs` |
 | Readings | `watch.rs`, `status.rs`, `usage.rs`, `dates.rs` | Dock, status bar and its panel, widgets |
+| Screen readers | `readable.rs`, `dock/reading.rs`, `widgets/reading.rs` | Each window lists its things in a `things` function next to its drawing: something new to click needs a name there. `rust/tests/reading.rs` reads real docks |
 | Status bar and its panel | `status_bar.rs`, `status_panel.rs`, `status_art.rs`, `card.rs`, `quick_settings.rs`, `dock/status_area.rs` | `card.rs` is also the installer's window. The dock leaves out what the bar shows |
 | Pop-ups of Windows, and menus for devices, languages, recent files and Start | `flyouts.rs`, `devices.rs`, `languages.rs`, `recent.rs`, `system_menu.rs` | They open from the dock and the status bar: `dock.rs`, `dock/status_area.rs`, `status_panel.rs`. `flyouts.rs` finds the pop-ups by names inside Windows, which an update of Windows can change |
 | Desktop widgets | `widgets.rs` with `widgets/mouse.rs` and `widgets/typing.rs`, `widget_cards.rs`, `widget_art.rs`, `widget_readings.rs`, `widget_state.rs` | A new one needs a `Kind`, a card and a drawing, and a menu entry comes with it. Names in `widget_state.rs` are in people's saved files |
