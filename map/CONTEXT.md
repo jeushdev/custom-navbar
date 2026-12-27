@@ -1,0 +1,52 @@
+# The map - which file does what, and what else moves
+
+One screen instead of a card per file: each file in `rust/src/` already says its job in its first lines, and those win over
+this map. Checked against commit 92877cb on 2026-12-27. The pop-ups that are being built are not in it yet.
+
+## Names that mean two things
+- **Dockcraft** is the product and the Rust program. **CustomDock** is the C# program.
+- **Panel**: `panel.rs` is the Start panel, `status_panel.rs` the battery and quick settings.
+- **Card**: `card.rs` is a piece of glass with its own window, `widget_cards.rs` says what is on a desktop widget.
+- **Scene**: `scene.rs` draws it, `scenery.rs` makes it grow and move, `switch_scene.rs` is what Alt+Tab shows.
+- **Settings**: `settings.rs` keeps the dock's choices, `quick_settings.rs` changes Windows, `pages.rs` lists pages of Windows Settings.
+
+## The Rust dock: in force
+
+Paths are in `rust/src/`. "Also moves" is the first ring only.
+
+| Part | Files | Also moves |
+|---|---|---|
+| The dock: place, clicks, dragging, menu | `dock.rs`, `hiding.rs`, `motion.rs`, `layout.rs`, `view.rs`, `menu.rs`, `popup.rs` | A new menu entry shifts the numbers in both tests, such as `FIRST_ENTRY`. The window title `Dockcraft` is how `install.rs`, `testing.rs` and `switch.ps1` find the dock |
+| Drawing | `graphics.rs`, `canvas.rs`, `icon.rs`, `beat.rs` | Everything seen. Measure afterwards |
+| Scenery | `scene.rs`, `scenery.rs` | Dock, Start panel, bar, widgets, Alt+Tab. `tests/scenes.rs` compares each frame with `tests/scenes.txt`, made from the C# scene by `check-scenes` |
+| Apps and windows | `apps.rs`, `windows_list.rs`, `pins.rs`, `newcomer.rs` | Dock, Start panel, Alt+Tab, and what a new person starts with |
+| Start panel | `panel.rs`, `lookup.rs`, `search.rs`, `files.rs`, `pages.rs`, `text_box.rs`, `power.rs` | `text_box.rs` is also what people type in on widgets |
+| Keys and Alt+Tab | `keys.rs`, `input.rs`, `switcher.rs`, `switch_scene.rs` | `input.rs` is used nearly everywhere the mouse is |
+| Tray and taskbar | `tray.rs`, `taskbar.rs` | The second process that brings the taskbar back, started in `main.rs` |
+| Readings | `watch.rs`, `status.rs`, `usage.rs`, `dates.rs` | Dock, status bar and its panel, widgets |
+| Status bar and its panel | `status_bar.rs`, `status_panel.rs`, `status_art.rs`, `card.rs`, `quick_settings.rs`, `dock/status_area.rs` | `card.rs` is also the installer's window. The dock leaves out what the bar shows |
+| Desktop widgets | `widgets.rs`, `widget_cards.rs`, `widget_art.rs`, `widget_readings.rs`, `widget_state.rs` | A new one needs a `Kind`, a card and a drawing, and a menu entry comes with it. Names in `widget_state.rs` are in people's saved files |
+| Choices | `settings.rs`, `look.rs`, `customize.rs` | Names in `settings.rs` and `look.rs` are in people's saved files, so renaming one loses their choice. New choices need a row in `customize.rs` |
+| Installing | `install.rs`, `install_window.rs`, `claude_code.rs`, `registry.rs`, `main.rs`, `rust/installer/` | Other programs' settings and the registry. Flags in `main.rs` are used by tests, the installer and people's saved settings |
+| Tests | `testing.rs`, `rust/tests/` | `dock.rs` and `widgets.rs` answer its messages. `measure.rs` and the installer's test use it too |
+
+Checks by hand: `rust/src/bin/facts.rs` tells what the dock finds on this PC, without names.
+
+## Other areas
+
+| Area | State |
+|---|---|
+| root `*.cs`, `*.xaml`, `CustomDock.csproj` | Backup. Still in use until the owner switches. `Scene.cs` and `DockSettings.cs` are also compiled by `rust/check-scenes` |
+| `rust/trial/src/bin/measure.rs` | In force |
+| the rest of `rust/trial/` | Leftover of the trial that chose Rust. Nothing is built on it |
+| `screenshots/` | Pictures for the README |
+
+## What points in from outside
+
+Nothing in the repository shows these, and they break silently:
+
+- Windows starts the dock in use by its full path (registry value `CustomDock`, or `Dockcraft` after switching).
+- The status line setting of the plan usage runs a dock by its full path too.
+- `rust/installer/switch.ps1` expects its own copy of the repository in `.claude/{copy}/` and the C# dock in `bin/Release` of the
+  project folder, four folders up.
+- Saved choices of people are in `.dockcraft` in their user folder, those of the C# dock in `.custom-dock`.
