@@ -2,6 +2,10 @@
 name = "dockcraft"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.88"
+description = "A glass dock for Windows 11 with pixel scenery, a Start panel, desktop widgets and its own Alt+Tab"
+repository = "https://github.com/jeushdev/custom-navbar"
+publish = false
 
 [workspace]
 exclude = ["trial", "installer"]

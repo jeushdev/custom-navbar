@@ -2,6 +2,9 @@
 name = "dockcraft-installer"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.88"
+description = "The one-file installer of Dockcraft"
+publish = false
 
 [dependencies]
 dockcraft = { path = ".." }

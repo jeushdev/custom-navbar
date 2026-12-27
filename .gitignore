@@ -13,6 +13,12 @@ screenshots/*
 !screenshots/cherry-blossom-options.png
 !screenshots/scenes-on-each-edge.png
 !screenshots/scenery-grows.gif
+!screenshots/hero.gif
+!screenshots/scenes.png
+!screenshots/edges.png
+!screenshots/start-and-search.png
+!screenshots/alt-tab.png
+!screenshots/widgets.png
 
 # Rust keeps source code in folders with this name
 !rust/src/bin/
