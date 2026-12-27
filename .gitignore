@@ -19,6 +19,7 @@ screenshots/*
 !screenshots/start-and-search.png
 !screenshots/alt-tab.png
 !screenshots/widgets.png
+!screenshots/scene-maker.png
 
 # Rust keeps source code in folders with this name
 !rust/src/bin/
