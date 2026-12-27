@@ -37,9 +37,9 @@ Checks by hand: `rust/src/bin/facts.rs` tells what the dock finds on this PC, wi
 
 | Area | State |
 |---|---|
-| root `*.cs`, `*.xaml`, `CustomDock.csproj` | The first version. The owner uses the Rust dock since 2026-12-27 and keeps this one as the backup. `Scene.cs` and `DockSettings.cs` are also compiled by `rust/check-scenes` |
+| `csharp/` | The first version. The owner uses the Rust dock since 2026-12-27 and keeps this one as the backup. `Scene.cs` and `DockSettings.cs` are also compiled by `rust/check-scenes` |
 | `rust/trial/src/bin/measure.rs` | In force |
-| the rest of `rust/trial/` | Leftover of the trial that chose Rust. Nothing is built on it |
+| `_archive/rust-trial/` | The small docks of the trial that chose Rust. Nothing is built on it |
 | `screenshots/` | Pictures for the README |
 
 ## What points in from outside

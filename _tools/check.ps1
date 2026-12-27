@@ -11,8 +11,7 @@ function Invoke-Step {
     if ($LASTEXITCODE) { throw "failed: $command $rest" }
 }
 
-# Of the trial, only the measuring tool is still in use.
-foreach ($part in @($rust, '--all-targets'), @("$rust/installer", '--all-targets'), @("$rust/trial", '--bin', 'measure')) {
+foreach ($part in @($rust, '--all-targets'), @("$rust/installer", '--all-targets'), @("$rust/trial", '--all-targets')) {
     Push-Location $part[0]
     try {
         Invoke-Step cargo fmt --check

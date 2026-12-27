@@ -1,13 +1,14 @@
-# Moves for later - proposed, none made
+# Moves
 
-Do these only after the pop-ups are merged and the PC runs the Rust dock, and only with the owner's yes. Each is a change of
-its own.
+The owner said yes to the first two on 2026-12-27, and they are done:
 
-| From | To | Why | What points at it |
-|---|---|---|---|
-| root `*.cs`, `*.xaml`, `CustomDock.csproj`, `app.manifest` | `csharp/` | The root then shows only the layout and one program | `rust/check-scenes/check-scenes.csproj` (two paths), and "The first version" in the README. The next build lands in `csharp/bin/` |
-| `rust/trial/src/bin/dock.rs`, `hard.rs`, `overlay.rs`, `rust/trial/src/scene.rs` | `_archive/rust-trial/` | The trial is over, only `measure.rs` is used | `rust/trial/Cargo.toml`. The `trial` mode of `measure.rs` needs a look first |
-| parts of `rust/NOTES.md` | choices, signing and measurements in files of their own | A build step then reads a third of it | `NOTES.md` is named in `stages/`, `_shared/` and `map/` |
+| From | To | Why |
+|---|---|---|
+| root `*.cs`, `*.xaml`, `CustomDock.csproj`, `app.manifest` | `csharp/` | The root shows only the layout and one program |
+| `rust/trial/src/bin/dock.rs`, `hard.rs`, `overlay.rs`, `rust/trial/src/scene.rs` | `_archive/rust-trial/` | The trial is over, only `measure.rs` is used |
+
+Still an idea: parts of `rust/NOTES.md` (choices, signing, measurements) in files of their own, so that a build step reads a
+third of it. `NOTES.md` is named in `stages/`, `_shared/` and `map/`.
 
 ## Stays where it is
 

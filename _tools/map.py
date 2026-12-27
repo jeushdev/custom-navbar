@@ -13,7 +13,7 @@ named = set(re.findall(r"`([\w/.-]+\.(?:rs|ps1|txt|cs|csproj))`", text))
 
 # lib.rs only lists the others.
 files = {path.relative_to(source).as_posix() for path in source.rglob("*.rs")} - {"lib.rs"}
-places = [source, root, root / "rust", root / "rust" / "installer", root / "rust" / "trial" / "src" / "bin"]
+places = [source, root, root / "csharp", root / "rust", root / "rust" / "installer", root / "rust" / "trial" / "src" / "bin"]
 
 problems = [f"not in the map: rust/src/{name}" for name in sorted(files) if name not in named and f"rust/src/{name}" not in named]
 problems += [f"in the map, but gone: {name}" for name in sorted(named) if not any((place / name).exists() for place in places)]

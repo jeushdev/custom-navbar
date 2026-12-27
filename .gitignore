@@ -24,3 +24,5 @@ screenshots/*
 !rust/src/bin/
 !rust/trial/src/bin/
 !rust/installer/src/bin/
+!_archive/rust-trial/src/bin/
+target/

@@ -1,5 +1,5 @@
 ---
-status: release
+status: done
 branch: quality
 started: 2026-12-27
 ---
@@ -12,5 +12,5 @@ project (2026-12-27).
 
 **Stays as it is:** how the dock looks and what it does.
 
-**Now:** waits to be merged into `installer`. The owner decides what goes on `main`, on the license, and on the
-[moves](../icm-layout/moves.md).
+**Now:** on `main` since 2026-12-27, with the MIT license and the [moves](../icm-layout/moves.md). The owner said yes to all
+three.

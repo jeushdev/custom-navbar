@@ -8,7 +8,7 @@ One job: turn the approved design, or a clear bug, into code.
 - Reference (every run): `../../rust/NOTES.md`
 - Reference (every run): `../../_shared/repository.md`
 
-Do NOT load: the C# files, `rust/trial/`, or all of `rust/src/`. The map names the few files that matter.
+Do NOT load: `csharp/`, `_archive/`, `rust/trial/`, or all of `rust/src/`. The map names the few files that matter.
 
 ## Process
 1. If the look changes and `design.md` has no pick by the owner, stop and go back to 01.

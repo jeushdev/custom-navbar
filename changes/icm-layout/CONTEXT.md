@@ -1,5 +1,5 @@
 ---
-status: release
+status: done
 branch: icm
 started: 2026-12-27
 ---
@@ -13,4 +13,4 @@ routing, in plain text files.
 
 **Stays as it is:** all code, in the same place. Only files were added.
 
-**Now:** merged into `installer`. The owner decides about [the moves](moves.md).
+**Now:** done, with the first two of [the moves](moves.md).

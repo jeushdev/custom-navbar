@@ -111,8 +111,12 @@ This runs the formatter, the linter, the quick tests, the tests that drive a rea
 
 ### The first version
 
-The C# files in the root are the first version, written with WPF. It stays as a backup. It needs the [.NET 10 SDK](https://dotnet.microsoft.com/download) and is built with `dotnet build -c Release`.
+The first version, written in C# with WPF, is in [csharp/](csharp/). It stays as a backup. It needs the [.NET 10 SDK](https://dotnet.microsoft.com/download) and is built with `dotnet build csharp -c Release`.
 
 ## Credits
 
 Inspired by [Smooth](https://github.com/fursonek/smooth) by fursonek. `_tools/links.py` is from [icm-architect](https://github.com/RinDig/icm-architect), under the MIT License.
+
+## License
+
+[MIT](LICENSE). You may use, change and share the code if you keep the copyright notice.
