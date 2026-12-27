@@ -52,6 +52,20 @@ Easy to change later. Newest last.
   as they are.
 - Removing the dock keeps the person's settings unless they ask to delete them. The program can't delete itself while it
   runs, so it goes to the folder for temporary files. The settings of the C# dock always stay.
+- Windows' own pop-ups open at the status bar, or at the dock if the bar is off: quick settings with the lists of Wi-Fi
+  networks, Bluetooth devices, sound outputs and screens to cast to, and the notifications with the calendar. Windows gives
+  no way to say where, so `flyouts.rs` moves them once they show. They can flash in their usual corner for a moment. That
+  also happens with Windows+A and Windows+N. In full screen, while the bar is away, they stay where Windows puts them.
+- One that is too high to fit above or below the bar goes beside it. A new notification only moves if it would cover the bar.
+- The dock has no Wi-Fi list of its own, because Windows only gives it to programs that may know the location.
+- Not moved: the display for volume and brightness, and what opens by Windows' own keys, such as the clipboard and emoji.
+- The menu of USB devices is the dock's own. Drives, and devices that Windows wants ejected, come first with "Eject". Windows
+  itself then says whether it is safe. Ejecting has not been tried, because no USB drive was there.
+- "Background apps" now shows the icons of Windows for removing hardware, location and the microphone. Only its volume,
+  network and battery icons are left out.
+- A right click on Start gives the tools of Windows' own Start button, with the dock's menu under "Dockcraft". Everywhere
+  else on the dock, except on an app, it gives the dock's menu as before.
+- Apps list their recent files. Their other jump list entries, such as "New private window", can't be read by programs.
 - The finished installer file has not been run yet, not even in a test folder. `installer/tests/whole.rs` does that.
 
 # Signing the installer
@@ -80,6 +94,10 @@ scroll yet. Use `Graphics::style()` for the chosen glass color, corners and high
 `card.rs` is a piece of glass with a window of its own and scenery on its edge. `status_bar.rs` and `status_panel.rs` use it,
 `status_art.rs` draws their pictures, `quick_settings.rs` changes Wi-Fi, Bluetooth, volume and brightness, and
 `dock/status_area.rs` connects them to the dock. Tests can run beyond the left edge of all screens, where nobody sees them.
+
+`flyouts.rs` opens and moves the pop-ups of Windows on a thread of its own. It sleeps until Windows says that one shows.
+`devices.rs`, `languages.rs`, `recent.rs` and `system_menu.rs` fill the menus for USB devices, keyboard languages, recent files
+and Start.
 
 `widgets.rs` shows the widgets in one window that clicks go through, with an empty window under each for the mouse and
 keyboard. `widget_cards.rs` says what is where on each, from what `widget_state.rs` keeps and `widget_readings.rs` finds out,

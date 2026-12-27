@@ -1,10 +1,12 @@
 //! How the dock runs the status bar and its panel: when they show, and what a click on them does.
 use super::*;
 use crate::beat;
+use crate::devices;
+use crate::languages;
 use crate::quick_settings::{self, QuickSettings, Radios};
 use crate::settings::BarSpot;
 use crate::status_bar::{self, Reading, StatusBar};
-use crate::status_panel::{self, Deed, StatusPanel};
+use crate::status_panel::{self, Deed, List, StatusPanel};
 
 const STEP: u32 = 160;
 const VOLUME_STEP: f64 = 0.02;
@@ -88,6 +90,9 @@ impl Dock {
             bar.card.show()?;
         } else {
             bar.card.hide();
+        }
+        if let Some(flyouts) = &self.flyouts {
+            flyouts.set_bar(self.bar_home());
         }
         self.keep_bar_moving();
         if moved && self.has_content() {
@@ -180,7 +185,7 @@ impl Dock {
             WM_LBUTTONUP => {
                 let released = bar.item_at(x, y);
                 let reading = self.status.pressed.take().filter(|i| Some(*i) == released).and_then(|i| bar.reading(i));
-                reading.map_or(Ok(()), |reading| self.act(if reading == Reading::Time { Action::Notifications } else { Action::StatusPanel }))
+                reading.map_or(Ok(()), |reading| self.act(if reading == Reading::Time { Action::Flyout(Flyout::Notifications) } else { Action::StatusPanel }))
             }
             WM_MOUSEWHEEL => {
                 let on_volume = bar.item_at(x - place.left, y - place.top).and_then(|i| bar.reading(i)) == Some(Reading::Volume);
@@ -193,19 +198,43 @@ impl Dock {
                 }
             }
             WM_RBUTTONUP => {
-                let owner = bar.card.window;
-                let edge = if StatusBar::spot(&self.settings) == BarSpot::BottomRight { DockEdge::Bottom } else { DockEdge::Top };
                 self.dismiss_status_panel(false);
                 let done = self.hover(None);
                 let (x, y) = self.mouse();
-                // Unlike the dock's own menus, this one does not bring up the dock.
-                let chosen_by_test = self.test.as_mut().map(|test| test.menu_choice.take());
-                return Some((done, Some(Menu { place: RECT { left: x, top: y, right: x, bottom: y }, edge, owner, entries: self.bar_entries(), chosen_by_test })));
+                return Some((done, self.bar_menu(RECT { left: x, top: y, right: x, bottom: y }, self.bar_entries())));
             }
             WM_CLOSE => Ok(()),
             _ => return None,
         };
         Some((done, None))
+    }
+
+    /// Unlike the dock's own menus, this one does not bring up the dock.
+    fn bar_menu(&mut self, place: RECT, entries: Vec<Entry<Action>>) -> Option<Menu> {
+        let owner = self.status.bar.as_ref()?.card.window;
+        let chosen_by_test = self.test.as_mut().map(|test| test.menu_choice.take());
+        Some(Menu { place, edge: self.bar_edge(), owner, entries, chosen_by_test })
+    }
+
+    fn bar_edge(&self) -> DockEdge {
+        if StatusBar::spot(&self.settings) == BarSpot::BottomRight { DockEdge::Bottom } else { DockEdge::Top }
+    }
+
+    /// Where the pop-ups of Windows go, or None while the bar doesn't show.
+    pub(super) fn bar_home(&self) -> Option<Home> {
+        let card = self.status.bar.as_ref().map(|bar| &bar.card).filter(|card| card.is_shown)?;
+        Some(Home { edge: self.bar_edge(), part: card.place, clear: card.place, area: rect(self.area), scale: self.screen_scale })
+    }
+
+    fn list_entries(&self, list: List) -> Vec<Entry<Action>> {
+        match list {
+            List::Devices => device_entries(),
+            List::Languages => {
+                let window = self.status.previous;
+                let current = languages::of(window);
+                languages::all().into_iter().map(|language| Entry::checked(&language.name, language.number == current, Action::Language(window, language.number))).collect()
+            }
+        }
     }
 
     // The panel.
@@ -269,7 +298,7 @@ impl Dock {
         Ok(())
     }
 
-    pub(super) fn handle_status_panel(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Option<Result<()>> {
+    pub(super) fn handle_status_panel(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Option<(Result<()>, Option<Menu>)> {
         let (x, y) = ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16) as i16 as i32);
         let is_test = self.test.is_some();
         let panel = self.status.panel.as_mut().filter(|panel| panel.is_open())?;
@@ -301,10 +330,19 @@ impl Dock {
             WM_CLOSE => Ok(Some(Deed::Dismiss)),
             _ => return None,
         };
-        Some(deed.and_then(|deed| match deed {
-            None => Ok(()),
+        if let Ok(Some(Deed::Choose(list))) = deed {
+            self.dismiss_status_panel(false);
+            let place = self.status.bar.as_ref()?.card.place;
+            return Some((Ok(()), self.bar_menu(place, self.list_entries(list))));
+        }
+        let done = deed.and_then(|deed| match deed {
+            None | Some(Deed::Choose(_)) => Ok(()),
             Some(Deed::Ask(ask)) => self.ask_quick(ask),
             Some(Deed::Dismiss) => { self.dismiss_status_panel(true); Ok(()) }
+            Some(Deed::Open(flyout)) => {
+                self.dismiss_status_panel(false);
+                self.act(Action::Flyout(flyout))
+            }
             Some(Deed::OpenPage(page)) => {
                 self.dismiss_status_panel(false);
                 match &self.test {
@@ -313,7 +351,8 @@ impl Dock {
                 }
                 Ok(())
             }
-        }))
+        });
+        Some((done, None))
     }
 
     /// For tests: whether the bar shows, is calm and has its panel open, and how many readings it has.
@@ -321,6 +360,18 @@ impl Dock {
         let Some(bar) = &self.status.bar else { return 0 };
         bar.card.is_shown as isize | (bar.is_calm as isize) << 1 | (self.status.panel_is_open() as isize) << 2 | (self.status.is_moving as isize) << 3 | (bar.count() as isize) << 8
     }
+}
+
+/// Those to eject come first.
+pub(super) fn device_entries() -> Vec<Entry<Action>> {
+    let mut entries: Vec<_> = devices::connected().into_iter().map(|device| match device.ejects {
+        Some(number) => Entry::new(format!("Eject {}", device.name), Action::Eject(number)),
+        None => Entry::new(device.name, Action::Run(Target::Page("connecteddevices".into()))),
+    }).collect();
+    if entries.is_empty() {
+        entries.push(Entry::new("No USB devices connected", Action::Run(Target::Page("connecteddevices".into()))));
+    }
+    entries
 }
 
 /// Where a dock of this size goes so that it keeps this gap to the bar.

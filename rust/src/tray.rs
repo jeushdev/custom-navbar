@@ -259,14 +259,16 @@ fn text(letters: &[u16]) -> String {
     String::from_utf16_lossy(&letters[..end])
 }
 
+/// Windows' own volume, network and battery icons. Its other ones, such as the one to remove hardware safely, are shown.
+const IN_THE_DOCK: [&str; 3] = ["7820ae73-", "7820ae74-", "7820ae75-"];
+
 fn read_icon(data: &TrayMessage) {
     if data.signature != SIGNATURE {
         return;
     }
     let has = |flag| data.flags & flag != 0;
     let key = if has(HAS_GUID) { format!("{:?}", data.guid).to_lowercase() } else { format!("{}:{}", data.window, data.id) };
-    // Windows' own volume, network and battery icons are already in the dock.
-    if key.starts_with("7820ae7") {
+    if IN_THE_DOCK.iter().any(|own| key.starts_with(own)) {
         return;
     }
     let Some((.., icons)) = host() else { return };

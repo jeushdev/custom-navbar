@@ -1,10 +1,13 @@
 //! The dock itself: where it is, when it shows, and what happens when it is clicked or dragged.
 use crate::apps::{self, DockItem};
 use crate::customize::{self, Customize};
+use crate::devices;
+use crate::flyouts::{Flyout, Flyouts, Home};
 use crate::graphics::{Font, Graphics, Place, Text, LIGHT};
 use crate::hiding::{Hiding, Situation};
 use crate::input::{self, animates, InputWatch};
 use crate::keys::{self, Allowed, Messages};
+use crate::languages;
 use crate::layout::{is_upright, Part, GAP_TO_EDGE};
 use crate::install::Places;
 use crate::look::Change;
@@ -15,12 +18,14 @@ use crate::motion::Motion;
 use crate::panel::{self, Panel, Wish};
 use crate::popup::{keep_on, Popup, BACK};
 use crate::power::Power;
+use crate::recent;
 use crate::scene::{DockEdge, SceneKind};
 use crate::scenery::Scenery;
 use crate::search::{self, Target};
 use crate::settings::{BarSpot, Settings};
 use crate::switch_scene::Sign;
 use crate::switcher::{self, Switcher};
+use crate::system_menu;
 use crate::taskbar::Taskbar;
 use crate::testing::Test;
 use crate::tray::{Tray, TrayIcon};
@@ -98,8 +103,14 @@ pub enum Action {
     Next,
     Start,
     Tray,
-    QuickSettings,
-    Notifications,
+    /// Opens or closes a pop-up of Windows at the status bar or the dock.
+    Flyout(Flyout),
+    /// Lets a USB device be unplugged.
+    Eject(u32),
+    /// Lets this window type in another language.
+    Language(Window, isize),
+    /// Opens a file in an app.
+    OpenWith(String, String),
     StatusBar(BarChange),
     /// Opens or closes the battery panel of the status bar.
     StatusPanel,
@@ -142,6 +153,7 @@ pub struct Dock {
     latest: Facts, // Everything that is known.
     facts: Facts,  // What the dock itself shows.
     status: StatusArea,
+    flyouts: Option<Flyouts>, // Not in a test.
     motion: Motion,
     frames: Frames,
     last_frame: Instant,
@@ -355,6 +367,7 @@ impl Dock {
             latest: Facts::default(),
             facts: Facts::default(),
             status: StatusArea::default(),
+            flyouts: test_area.is_none().then(Flyouts::start),
             frames: Frames::new(tell),
             last_frame: now,
             hiding: Hiding::default(),
@@ -914,8 +927,8 @@ impl Dock {
             Part::PlayPause => Action::PlayOrPause,
             Part::Next => Action::Next,
             Part::Tray => Action::Tray,
-            Part::Status => Action::QuickSettings,
-            Part::Clock => Action::Notifications,
+            Part::Status => Action::Flyout(Flyout::QuickSettings),
+            Part::Clock => Action::Flyout(Flyout::Notifications),
             Part::Line | Part::Music | Part::Usage => return (Ok(()), None),
         };
         (self.act(action), None)
@@ -1060,9 +1073,7 @@ impl Dock {
         let scale = self.scale;
         let (columns, rows) = (icons.len().min(TRAY_COLUMNS), icons.len().div_ceil(TRAY_COLUMNS));
         let size = |cells: usize| ((cells as f32 * TRAY_CELL + 2.0 * TRAY_PADDING) * scale).round() as i32;
-        let Some(button) = self.view.place_of(Part::Tray) else { return Ok(()) };
-        let dock = self.place();
-        let button = RECT { left: dock.left + button.x as i32, top: dock.top + button.y as i32, right: dock.left + (button.x + button.width) as i32, bottom: dock.top + (button.y + button.height) as i32 };
+        let (Some(button), dock) = (self.on_screen(Part::Tray), self.place()) else { return Ok(()) };
         let place = self.beside(self.settings.edge, button, dock, (size(columns), size(rows)), 8.0);
         let cells: Vec<Place> = (0..icons.len()).map(|i| self.tray_cell(i)).collect();
         let hovered = self.hovered;
@@ -1113,6 +1124,11 @@ impl Dock {
             let entries = self.app_entries(app);
             return self.menu_at(part, entries);
         }
+        if part == Some(Part::Start) {
+            let mut entries = system_menu::entries();
+            entries.extend([Entry::Line, Entry::More("USB devices".into(), status_area::device_entries()), Entry::More("Dockcraft".into(), self.dock_entries())]);
+            return self.menu_at(Part::Start, entries);
+        }
         let mouse = self.mouse();
         let place = RECT { left: mouse.0, top: mouse.1, right: mouse.0, bottom: mouse.1 };
         Some(self.menu(place, self.dock_entries()))
@@ -1123,6 +1139,10 @@ impl Dock {
         let is_open = !app.windows.is_empty();
         if is_open {
             entries.push(Entry::Line);
+        }
+        let files = recent::files_of(&app.key);
+        if !files.is_empty() {
+            entries.push(Entry::More("Recent files".into(), files.into_iter().map(|(name, path)| Entry::new(name, Action::OpenWith(app.key.clone(), path))).collect()));
         }
         entries.push(Entry::new(if is_open { "Open another" } else { "Open" }, Action::Open(app.key.clone())));
         let pinned = self.settings.pinned.iter().any(|key| key.to_lowercase() == app.key.to_lowercase());
@@ -1152,9 +1172,21 @@ impl Dock {
     }
 
     fn menu_at(&mut self, part: Part, entries: Vec<Entry<Action>>) -> Option<Menu> {
+        let place = self.on_screen(part)?;
+        Some(self.menu(place, entries))
+    }
+
+    fn on_screen(&self, part: Part) -> Option<RECT> {
         let (at, dock) = (self.view.place_of(part)?, self.place());
         let (left, top) = (dock.left + at.x as i32, dock.top + at.y as i32);
-        Some(self.menu(RECT { left, top, right: left + at.width as i32, bottom: top + at.height as i32 }, entries))
+        Some(RECT { left, top, right: left + at.width as i32, bottom: top + at.height as i32 })
+    }
+
+    fn flyout_home(&self, flyout: Flyout) -> Option<Home> {
+        self.bar_home().or_else(|| {
+            let part = self.on_screen(if flyout == Flyout::Notifications { Part::Clock } else { Part::Status })?;
+            Some(Home { edge: self.settings.edge, part, clear: self.place(), area: rect(self.area), scale: self.screen_scale })
+        })
     }
 
     fn menu(&mut self, place: RECT, entries: Vec<Entry<Action>>) -> Menu {
@@ -1222,8 +1254,12 @@ impl Dock {
             Action::RunAsAdministrator(key) => apps::launch(&key, true),
             Action::ShowInFolder(path) => search::show_in_folder(&path),
             Action::Power(power) => power.run(),
-            Action::QuickSettings => input::press(&[VK_LWIN, VK_A]),
-            Action::Notifications => input::press(&[VK_LWIN, VK_N]),
+            Action::Flyout(flyout) => if let (Some(flyouts), Some(home)) = (&self.flyouts, self.flyout_home(flyout)) {
+                flyouts.toggle(flyout, home);
+            },
+            Action::Eject(number) => devices::eject(number),
+            Action::Language(window, number) => languages::switch(window, number),
+            Action::OpenWith(app, file) => recent::open(&app, &file),
         }
         if leaves_panel {
             self.dismiss_panel(false);
@@ -1407,7 +1443,7 @@ impl Dock {
             return self.handle_bar(message, w, l);
         }
         if self.status.panel.as_ref().is_some_and(|panel| panel.card.window == window) {
-            return self.handle_status_panel(message, w, l).map(|done| (done, None));
+            return self.handle_status_panel(message, w, l);
         }
         let done = match message {
             START_KEY => self.toggle_panel(),
