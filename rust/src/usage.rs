@@ -1,16 +1,16 @@
 //! Claude Code sends plan usage to its status line command, which saves the last reading in a file.
-use serde::{Deserialize, Serialize};
 use crate::claude_code;
 use crate::dates::{date_of, day_number};
 use crate::saved;
 use crate::watch::local_time;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Usage {
@@ -54,7 +54,12 @@ pub fn save_from_status_line(next: Option<&str>, file: &Path) {
     if kept.is_some() {
         return; // The person's own status line stays as they made it.
     }
-    let _ = write!(std::io::stdout(), "5-hour limit: {:.0}% used, resets {}", usage.used_percent, local_time(usage.resets_at));
+    let _ = write!(
+        std::io::stdout(),
+        "5-hour limit: {:.0}% used, resets {}",
+        usage.used_percent,
+        local_time(usage.resets_at)
+    );
 }
 
 fn pass_on(command: &str, text: &[u8]) {
@@ -66,10 +71,18 @@ fn pass_on(command: &str, text: &[u8]) {
 /// The one that Claude Code would use for a status line: Git Bash, or PowerShell without it.
 fn shell(command: &str) -> Command {
     let under = |name: &str, path: &str| std::env::var_os(name).map(|folder| PathBuf::from(folder).join(path));
-    let places = [std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from), under("ProgramFiles", r"Git\bin\bash.exe"), under("LOCALAPPDATA", r"Programs\Git\bin\bash.exe")];
+    let places = [
+        std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from),
+        under("ProgramFiles", r"Git\bin\bash.exe"),
+        under("LOCALAPPDATA", r"Programs\Git\bin\bash.exe"),
+    ];
     let bash = places.into_iter().flatten().find(|path| path.is_file());
     let mut shell = Command::new(bash.as_deref().unwrap_or(Path::new("powershell.exe")));
-    if bash.is_some() { shell.args(["-c", command]) } else { shell.args(["-NoProfile", "-Command", command]) };
+    if bash.is_some() {
+        shell.args(["-c", command])
+    } else {
+        shell.args(["-NoProfile", "-Command", command])
+    };
     shell
 }
 
@@ -86,7 +99,10 @@ fn parse_status_line(text: &[u8]) -> Option<Usage> {
     let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
     let status: Value = serde_json::from_slice(text).ok()?;
     let limit = status.get("rate_limits")?.get("five_hour")?;
-    Some(Usage { used_percent: limit.get("used_percentage")?.as_f64()?, resets_at: limit.get("resets_at")?.as_f64()? as i64 })
+    Some(Usage {
+        used_percent: limit.get("used_percentage")?.as_f64()?,
+        resets_at: limit.get("resets_at")?.as_f64()? as i64,
+    })
 }
 
 pub fn now() -> i64 {
@@ -105,7 +121,11 @@ fn seconds(text: &str) -> Option<i64> {
         b'Z' => 0,
         sign @ (b'+' | b'-') => {
             let minutes = zone.get(1..3)?.parse::<i64>().ok()? * 60 + zone.get(4..6)?.parse::<i64>().ok()?;
-            if *sign == b'+' { minutes * 60 } else { -minutes * 60 }
+            if *sign == b'+' {
+                minutes * 60
+            } else {
+                -minutes * 60
+            }
         }
         _ => return None,
     };

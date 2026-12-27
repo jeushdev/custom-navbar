@@ -9,7 +9,9 @@ use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
 use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
-use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -27,10 +29,16 @@ pub enum Ask {
 
 /// Whether each one is on, or None if this PC doesn't have it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Radios { pub wifi: Option<bool>, pub bluetooth: Option<bool> }
+pub struct Radios {
+    pub wifi: Option<bool>,
+    pub bluetooth: Option<bool>,
+}
 
 /// Changes settings on a thread of its own, because Windows can take a second to switch Wi-Fi.
-pub struct QuickSettings { ask: Sender<Ask>, news: Receiver<Radios> }
+pub struct QuickSettings {
+    ask: Sender<Ask>,
+    news: Receiver<Radios>,
+}
 
 impl QuickSettings {
     /// Sends the message to the window after each look at the radios.
@@ -46,12 +54,16 @@ impl QuickSettings {
                 let mut looks = false;
                 for (i, ask) in asks.iter().enumerate() {
                     // While a slider is dragged, only its newest place counts.
-                    let is_old = asks[i + 1..].iter().any(|later| std::mem::discriminant(later) == std::mem::discriminant(ask));
+                    let is_old =
+                        asks[i + 1..].iter().any(|later| std::mem::discriminant(later) == std::mem::discriminant(ask));
                     if !is_old {
                         looks |= run(*ask);
                     }
                 }
-                if looks && (send.send(radios()).is_err() || unsafe { PostMessageW(tell.handle(), message, None, None) }.is_err()) {
+                if looks
+                    && (send.send(radios()).is_err()
+                        || unsafe { PostMessageW(tell.handle(), message, None, None) }.is_err())
+                {
                     return;
                 }
             }
@@ -72,11 +84,18 @@ impl QuickSettings {
 fn run(ask: Ask) -> bool {
     match ask {
         Ask::Look => return true,
-        Ask::Volume(level) => { let _ = set_volume(level); } // The speakers can be unplugged at any moment.
+        Ask::Volume(level) => {
+            let _ = set_volume(level);
+        } // The speakers can be unplugged at any moment.
         Ask::Brightness(level) => set_brightness(level),
         Ask::WiFi(on) | Ask::Bluetooth(on) => {
-            let (kind, page) = if matches!(ask, Ask::WiFi(_)) { (RadioKind::WiFi, "network-wifi") } else { (RadioKind::Bluetooth, "bluetooth") };
-            let switched = radio(kind).map(|radio| radio.SetStateAsync(if on { RadioState::On } else { RadioState::Off })?.get());
+            let (kind, page) = if matches!(ask, Ask::WiFi(_)) {
+                (RadioKind::WiFi, "network-wifi")
+            } else {
+                (RadioKind::Bluetooth, "bluetooth")
+            };
+            let switched =
+                radio(kind).map(|radio| radio.SetStateAsync(if on { RadioState::On } else { RadioState::Off })?.get());
             if !matches!(switched, Some(Ok(RadioAccessStatus::Allowed))) {
                 open_page(page); // Airplane mode, or not permitted.
             }
@@ -98,7 +117,9 @@ fn radios() -> Radios {
 
 /// Opens a page of Windows' Settings.
 pub fn open_page(name: &str) {
-    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(format!("ms-settings:{name}")), None, None, SW_SHOWNORMAL) };
+    unsafe {
+        ShellExecuteW(None, w!("open"), &HSTRING::from(format!("ms-settings:{name}")), None, None, SW_SHOWNORMAL)
+    };
 }
 
 pub fn speakers() -> Result<IAudioEndpointVolume> {
@@ -114,7 +135,9 @@ pub fn volume() -> Option<f64> {
 }
 
 pub fn volume_of(speakers: &IAudioEndpointVolume) -> Option<f64> {
-    unsafe { Some(if speakers.GetMute().ok()?.as_bool() { 0.0 } else { speakers.GetMasterVolumeLevelScalar().ok()? as f64 }) }
+    unsafe {
+        Some(if speakers.GetMute().ok()?.as_bool() { 0.0 } else { speakers.GetMasterVolumeLevelScalar().ok()? as f64 })
+    }
 }
 
 fn set_volume(level: f64) -> Result<()> {
@@ -135,7 +158,11 @@ pub fn brightness() -> Option<f64> {
 
 /// The screen has a brightness for each: 1 is plugged in, 2 is on battery.
 fn power_source() -> u8 {
-    if status::battery().is_some_and(|battery| !battery.plugged_in) { 2 } else { 1 }
+    if status::battery().is_some_and(|battery| !battery.plugged_in) {
+        2
+    } else {
+        1
+    }
 }
 
 fn set_brightness(level: f64) {
@@ -146,9 +173,27 @@ fn set_brightness(level: f64) {
 
 fn ask_screen(request: u32, input: &[u8], output: &mut [u8]) -> Option<()> {
     unsafe {
-        let screen = CreateFileW(w!(r"\\.\LCD"), GENERIC_READ.0 | GENERIC_WRITE.0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).ok()?;
+        let screen = CreateFileW(
+            w!(r"\\.\LCD"),
+            GENERIC_READ.0 | GENERIC_WRITE.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        )
+        .ok()?;
         let mut length = 0;
-        let done = DeviceIoControl(screen, request, Some(input.as_ptr() as _), input.len() as u32, Some(output.as_mut_ptr() as _), output.len() as u32, Some(&mut length), None);
+        let done = DeviceIoControl(
+            screen,
+            request,
+            Some(input.as_ptr() as _),
+            input.len() as u32,
+            Some(output.as_mut_ptr() as _),
+            output.len() as u32,
+            Some(&mut length),
+            None,
+        );
         let _ = CloseHandle(screen);
         done.ok()
     }

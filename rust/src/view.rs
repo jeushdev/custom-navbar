@@ -43,8 +43,14 @@ impl Facts {
     /// Only what the status bar and its panel show, so that nothing else makes them draw again.
     pub fn for_bar(&self) -> Facts {
         Facts {
-            usage: self.usage.clone(), usage_resets_at: self.usage_resets_at, network: self.network.clone(), battery: self.battery.clone(),
-            volume: self.volume, uses_claude: self.uses_claude, time: self.time.clone(), ..Facts::default()
+            usage: self.usage.clone(),
+            usage_resets_at: self.usage_resets_at,
+            network: self.network.clone(),
+            battery: self.battery.clone(),
+            volume: self.volume,
+            uses_claude: self.uses_claude,
+            time: self.time.clone(),
+            ..Facts::default()
         }
     }
 
@@ -54,7 +60,17 @@ impl Facts {
         if is_short {
             return Facts { apps, track, is_short, ..Facts::default() };
         }
-        Facts { apps, track, usage: self.usage.clone(), usage_resets_at: self.usage_resets_at, network: self.network.clone(), battery: self.battery.clone(), time, date, ..Facts::default() }
+        Facts {
+            apps,
+            track,
+            usage: self.usage.clone(),
+            usage_resets_at: self.usage_resets_at,
+            network: self.network.clone(),
+            battery: self.battery.clone(),
+            time,
+            date,
+            ..Facts::default()
+        }
     }
 
     /// How much is left of Claude's 5-hour limit, from 0 to 1.
@@ -64,15 +80,19 @@ impl Facts {
 }
 
 /// A text at a place on the dock.
-struct Label { text: Text, x: f32, y: f32 }
+struct Label {
+    text: Text,
+    x: f32,
+    y: f32,
+}
 
 pub struct View {
     graphics: Graphics,
     pub root: ContainerVisual,
     dock: ContainerVisual,
     icons: Vec<(Part, SpriteVisual, f32)>, // With how far down each one rests.
-    music_buttons: Vec<(Part, Place)>, // Inside the music part.
-    light: ShapeVisual, // Behind the flat button under the mouse.
+    music_buttons: Vec<(Part, Place)>,     // Inside the music part.
+    light: ShapeVisual,                    // Behind the flat button under the mouse.
     pub layout: Layout,
     scale: f32,
     hovered: Option<Part>,
@@ -118,7 +138,13 @@ impl View {
             labels.push((Part::Search, Label { x: 6.0, y: 3.0, text: search }));
         }
         items.extend((0..facts.apps.len()).map(|i| Item::new(Part::App(i), CELL.0, CELL.1)));
-        let line = || if upright { Item::new(Part::Line, 22.0, 1.5).spaced(7.0, 7.0) } else { Item::new(Part::Line, 1.5, 22.0).spaced(8.0, 8.0) };
+        let line = || {
+            if upright {
+                Item::new(Part::Line, 22.0, 1.5).spaced(7.0, 7.0)
+            } else {
+                Item::new(Part::Line, 1.5, 22.0).spaced(8.0, 8.0)
+            }
+        };
         let mut groups = [vec![], vec![]];
         if let Some(track) = facts.track.as_ref().filter(|_| look.shows(Piece::Music)) {
             groups[0].push(self.music(track, upright, &mut labels)?);
@@ -154,10 +180,20 @@ impl View {
         let mut parts = vec![];
         if !upright {
             parts.push((None, self.text("\u{E8D6}", Font::Symbols, 15.0)?, 4.0, 8.0));
-            parts.push((None, Text::scaled(self.graphics.text(&track.label, Font::Text, 12.0 * self.scale, 150.0 * self.scale)?, self.scale), 0.0, 4.0));
+            parts.push((
+                None,
+                Text::scaled(
+                    self.graphics.text(&track.label, Font::Text, 12.0 * self.scale, 150.0 * self.scale)?,
+                    self.scale,
+                ),
+                0.0,
+                4.0,
+            ));
         }
         let play_or_pause = if track.is_playing { "\u{E769}" } else { "\u{E768}" };
-        for (button, symbol) in [(Part::Previous, "\u{E892}"), (Part::PlayPause, play_or_pause), (Part::Next, "\u{E893}")] {
+        for (button, symbol) in
+            [(Part::Previous, "\u{E892}"), (Part::PlayPause, play_or_pause), (Part::Next, "\u{E893}")]
+        {
             parts.push((Some(button), self.text(symbol, Font::Symbols, 14.0)?, 6.0, 6.0));
         }
         let mut at = 0.0;
@@ -165,14 +201,23 @@ impl View {
         for (button, text, before, after) in parts {
             let (width, height) = (text.width, text.height);
             if let Some(button) = button {
-                let place = if upright { Place { x: 0.0, y: at, width: across, height: height + 6.0 } } else { Place { x: at, y: 3.0, width: before + width + after, height: 20.0 } };
+                let place = if upright {
+                    Place { x: 0.0, y: at, width: across, height: height + 6.0 }
+                } else {
+                    Place { x: at, y: 3.0, width: before + width + after, height: 20.0 }
+                };
                 self.music_buttons.push((button, place));
             }
-            let (x, y) = if upright { ((across - width) / 2.0, at + 3.0) } else { (at + before, (across - height) / 2.0) };
+            let (x, y) =
+                if upright { ((across - width) / 2.0, at + 3.0) } else { (at + before, (across - height) / 2.0) };
             labels.push((Part::Music, Label { text, x, y }));
             at += if upright { height + 6.0 } else { before + width + after };
         }
-        Ok(if upright { Item::new(Part::Music, across, at).spaced(0.0, 6.0) } else { Item::new(Part::Music, at, across).spaced(0.0, 10.0) })
+        Ok(if upright {
+            Item::new(Part::Music, across, at).spaced(0.0, 6.0)
+        } else {
+            Item::new(Part::Music, at, across).spaced(0.0, 10.0)
+        })
     }
 
     fn usage(&self, usage: Option<&(f64, String)>, upright: bool, labels: &mut Vec<(Part, Label)>) -> Result<Item> {
@@ -197,15 +242,28 @@ impl View {
         let network = match &facts.network {
             None => '\u{F384}',
             Some(network) if !network.is_wifi => '\u{E839}',
-            Some(network) => match network.bars { 0 | 1 => '\u{E872}', 2 => '\u{E873}', 3 => '\u{E874}', _ => '\u{E701}' },
+            Some(network) => match network.bars {
+                0 | 1 => '\u{E872}',
+                2 => '\u{E873}',
+                3 => '\u{E874}',
+                _ => '\u{E701}',
+            },
         };
         let mut parts = vec![(self.text(&network.to_string(), Font::Symbols, 16.0)?, 0.0)];
         if let Some(battery) = &facts.battery {
             let level = (battery.percent / 10) as u32;
-            let symbol = match (battery.plugged_in, level) { (true, 10) => 0xEA93, (true, _) => 0xE85A + level, (false, 10) => 0xE83F, (false, _) => 0xE850 + level };
+            let symbol = match (battery.plugged_in, level) {
+                (true, 10) => 0xEA93,
+                (true, _) => 0xE85A + level,
+                (false, 10) => 0xE83F,
+                (false, _) => 0xE850 + level,
+            };
             let symbol = char::from_u32(symbol).expect("a symbol in the font").to_string();
             parts.push((self.text(&symbol, Font::Symbols, 18.0)?, if upright { 6.0 } else { 10.0 }));
-            parts.push((self.text(&format!("{}%", battery.percent), Font::Text, if upright { 10.0 } else { 12.0 })?, if upright { 0.0 } else { 5.0 }));
+            parts.push((
+                self.text(&format!("{}%", battery.percent), Font::Text, if upright { 10.0 } else { 12.0 })?,
+                if upright { 0.0 } else { 5.0 },
+            ));
         }
         let side = |t: &Text| if upright { t.width } else { t.height };
         let across = parts.iter().map(|(text, _)| side(text)).fold(0.0, f32::max);
@@ -238,7 +296,12 @@ impl View {
     /// A place in pixels. Edges land on whole pixels, so nothing looks blurred.
     fn pixels(&self, place: Place) -> Place {
         let at = |v: f32| (v * self.scale).round();
-        Place { x: at(place.x), y: at(place.y), width: at(place.x + place.width) - at(place.x), height: at(place.y + place.height) - at(place.y) }
+        Place {
+            x: at(place.x),
+            y: at(place.y),
+            width: at(place.x + place.width) - at(place.x),
+            height: at(place.y + place.height) - at(place.y),
+        }
     }
 
     fn build(&mut self, facts: &Facts, labels: &[(Part, Label)]) -> Result<()> {
@@ -264,16 +327,30 @@ impl View {
                     Part::Usage => {
                         let bar = Place { y: place.y + place.height - 5.0, height: 5.0, ..*place };
                         pen.fill(self.pixels(bar), 2.5 * scale, FAINT)?;
-                        let used = facts.usage.as_ref().map_or(0.0, |(percent, _)| percent.clamp(0.0, 100.0) as f32 / 100.0);
+                        let used =
+                            facts.usage.as_ref().map_or(0.0, |(percent, _)| percent.clamp(0.0, 100.0) as f32 / 100.0);
                         if used > 0.0 {
-                            pen.fill(self.pixels(Place { width: bar.width * used, ..bar }), 2.5 * scale, graphics.style().accent)?;
+                            pen.fill(
+                                self.pixels(Place { width: bar.width * used, ..bar }),
+                                2.5 * scale,
+                                graphics.style().accent,
+                            )?;
                         }
                     }
                     Part::App(i) => {
                         let app = &facts.apps[*i];
                         if !app.windows.is_empty() {
                             let wide = if app.is_active { 12.0 } else { 4.0 };
-                            pen.fill(self.pixels(Place { x: place.x + (place.width - wide) / 2.0, y: place.y + 33.5, width: wide, height: 3.0 }), 1.5 * scale, LIGHT)?;
+                            pen.fill(
+                                self.pixels(Place {
+                                    x: place.x + (place.width - wide) / 2.0,
+                                    y: place.y + 33.5,
+                                    width: wide,
+                                    height: 3.0,
+                                }),
+                                1.5 * scale,
+                                LIGHT,
+                            )?;
                         }
                     }
                     _ => (),
@@ -281,7 +358,12 @@ impl View {
             }
             for (part, label) in labels {
                 let place = self.layout.places.iter().find(|(p, _)| p == part).expect("every label has a part").1;
-                pen.text(&label.text, ((place.x + label.x) * scale).round(), ((place.y + label.y) * scale).round(), LIGHT)?;
+                pen.text(
+                    &label.text,
+                    ((place.x + label.x) * scale).round(),
+                    ((place.y + label.y) * scale).round(),
+                    LIGHT,
+                )?;
             }
             Ok(())
         })?;
@@ -294,14 +376,25 @@ impl View {
                 Part::App(i) => (facts.apps[*i].icon.clone(), ICON, facts.apps[*i].name.chars().next()),
                 _ => continue,
             };
-            let at = self.pixels(Place { x: place.x + (place.width - side) / 2.0, y: place.y + (place.height - side) / 2.0, width: side, height: side });
+            let at = self.pixels(Place {
+                x: place.x + (place.width - side) / 2.0,
+                y: place.y + (place.height - side) / 2.0,
+                width: side,
+                height: side,
+            });
             let surface = graphics.surface(at.width, at.height)?;
             let letter = self.text(&letter.unwrap_or('?').to_uppercase().to_string(), Font::Text, 18.0)?;
             paint(&surface, |pen| match &icon {
                 Some(icon) => pen.icon(icon, Place { x: 0.0, y: 0.0, ..at }),
-                None => pen.text(&letter, (at.width - letter.width * scale) / 2.0, (at.height - letter.height * scale) / 2.0, LIGHT),
+                None => pen.text(
+                    &letter,
+                    (at.width - letter.width * scale) / 2.0,
+                    (at.height - letter.height * scale) / 2.0,
+                    LIGHT,
+                ),
             })?;
-            let sprite = graphics.sprite(&self.dock, &compositor.CreateSurfaceBrushWithSurface(&surface)?.cast()?, at)?;
+            let sprite =
+                graphics.sprite(&self.dock, &compositor.CreateSurfaceBrushWithSurface(&surface)?.cast()?, at)?;
             sprite.SetCenterPoint(Vector3 { X: at.width / 2.0, Y: at.height / 2.0, Z: 0.0 })?;
             icons.push((*part, sprite, at.y));
         }
@@ -313,8 +406,12 @@ impl View {
     /// Which part is at this place on the dock, in pixels from its top left corner.
     pub fn part_at(&self, x: f32, y: f32) -> Option<Part> {
         let (x, y) = (x / self.scale, y / self.scale);
-        let (part, place) = self.layout.places.iter().find(|(part, place)| *part != Part::Line && place.contains(x, y))?;
-        let button = self.music_buttons.iter().find(|(_, inside)| *part == Part::Music && inside.contains(x - place.x, y - place.y));
+        let (part, place) =
+            self.layout.places.iter().find(|(part, place)| *part != Part::Line && place.contains(x, y))?;
+        let button = self
+            .music_buttons
+            .iter()
+            .find(|(_, inside)| *part == Part::Music && inside.contains(x - place.x, y - place.y));
         Some(button.map_or(*part, |(button, _)| *button))
     }
 
@@ -350,7 +447,11 @@ impl View {
             grow.SetDuration(milliseconds(150))?;
             sprite.StartAnimation(h!("Scale"), &grow)?;
             let lift = compositor.CreateScalarKeyFrameAnimation()?;
-            lift.InsertKeyFrameWithEasingFunction(1.0, rest - if size > 1.0 { 3.0 * self.scale } else { 0.0 }, &steady)?;
+            lift.InsertKeyFrameWithEasingFunction(
+                1.0,
+                rest - if size > 1.0 { 3.0 * self.scale } else { 0.0 },
+                &steady,
+            )?;
             lift.SetDuration(milliseconds(150))?;
             sprite.StartAnimation(h!("Offset.Y"), &lift)?;
         }
@@ -372,7 +473,9 @@ impl View {
 
     /// Makes a held down icon fainter, or none.
     pub fn hold(&self, part: Option<Part>) -> Result<()> {
-        self.icons.iter().try_for_each(|(icon, sprite, _)| sprite.SetOpacity(if Some(*icon) == part { 0.7 } else { 1.0 }))
+        self.icons
+            .iter()
+            .try_for_each(|(icon, sprite, _)| sprite.SetOpacity(if Some(*icon) == part { 0.7 } else { 1.0 }))
     }
 
     /// Puts the dock's top left corner here in the window.
@@ -396,7 +499,10 @@ fn start_icon() -> Icon {
             let in_corner = near_x < 6 && near_y < 6 && (6 - near_x).pow(2) + (6 - near_y).pow(2) > 36;
             if !in_gap && !in_corner {
                 pixels[(y * SIDE + x) as usize] = match (x < SIDE / 2, y < SIDE / 2) {
-                    (true, true) => 0xFF35BDF5, (false, true) => 0xFF0A99E2, (true, false) => 0xFF148EE0, (false, false) => 0xFF0680D8,
+                    (true, true) => 0xFF35BDF5,
+                    (false, true) => 0xFF0A99E2,
+                    (true, false) => 0xFF148EE0,
+                    (false, false) => 0xFF0680D8,
                 };
             }
         }

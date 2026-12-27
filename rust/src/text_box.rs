@@ -3,18 +3,32 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// Places are counted in characters. What is selected is between the anchor and the caret.
 #[derive(Default, Debug)]
-pub struct TextBox { letters: Vec<char>, pub caret: usize, pub anchor: usize, has_lines: bool }
+pub struct TextBox {
+    letters: Vec<char>,
+    pub caret: usize,
+    pub anchor: usize,
+    has_lines: bool,
+}
 
 /// What a key did.
 #[derive(Debug, PartialEq)]
-pub enum Typed { Nothing, Moved, Changed, Copy(String), Cut(String), Paste }
+pub enum Typed {
+    Nothing,
+    Moved,
+    Changed,
+    Copy(String),
+    Cut(String),
+    Paste,
+}
 
 impl TextBox {
     /// With all of the text selected, or with the caret at the end of a text that may have several lines.
     pub fn with(text: &str, has_lines: bool) -> Self {
         let mut new = TextBox { has_lines, ..TextBox::default() };
         new.insert(text);
-        if !has_lines { new.anchor = 0; }
+        if !has_lines {
+            new.anchor = 0;
+        }
         new
     }
 
@@ -67,27 +81,47 @@ impl TextBox {
             VK_LEFT | VK_RIGHT => {
                 let left = key == VK_LEFT;
                 let to = match (has_selection && !shift, control) {
-                    (true, _) => if left { start } else { end },
+                    (true, _) => {
+                        if left {
+                            start
+                        } else {
+                            end
+                        }
+                    }
                     (_, true) => self.word(left),
-                    _ => if left { self.caret.saturating_sub(1) } else { self.caret + 1 },
+                    _ => {
+                        if left {
+                            self.caret.saturating_sub(1)
+                        } else {
+                            self.caret + 1
+                        }
+                    }
                 };
                 self.move_to(to, shift);
                 Typed::Moved
             }
             VK_HOME => {
-                let start = if control { None } else { self.letters[..self.caret].iter().rposition(|letter| *letter == '\n') };
+                let start =
+                    if control { None } else { self.letters[..self.caret].iter().rposition(|letter| *letter == '\n') };
                 self.move_to(start.map_or(0, |i| i + 1), shift);
                 Typed::Moved
             }
             VK_END => {
-                let end = if control { None } else { self.letters[self.caret..].iter().position(|letter| *letter == '\n') };
+                let end =
+                    if control { None } else { self.letters[self.caret..].iter().position(|letter| *letter == '\n') };
                 self.move_to(end.map_or(usize::MAX, |i| self.caret + i), shift);
                 Typed::Moved
             }
             VK_BACK | VK_DELETE => {
                 if !has_selection {
                     let left = key == VK_BACK;
-                    self.anchor = if control { self.word(left) } else if left { self.caret.saturating_sub(1) } else { (self.caret + 1).min(self.letters.len()) };
+                    self.anchor = if control {
+                        self.word(left)
+                    } else if left {
+                        self.caret.saturating_sub(1)
+                    } else {
+                        (self.caret + 1).min(self.letters.len())
+                    };
                 }
                 if self.caret == self.anchor {
                     return Typed::Nothing;
@@ -95,7 +129,10 @@ impl TextBox {
                 self.insert("");
                 Typed::Changed
             }
-            VK_A if control => { self.select_all(); Typed::Moved }
+            VK_A if control => {
+                self.select_all();
+                Typed::Moved
+            }
             VK_C if control && has_selection => Typed::Copy(self.selected()),
             VK_X if control && has_selection => {
                 let cut = self.selected();
@@ -112,11 +149,19 @@ impl TextBox {
         let is_space = |i: usize| self.letters[i].is_whitespace();
         let mut at = self.caret;
         if left {
-            while at > 0 && is_space(at - 1) { at -= 1; }
-            while at > 0 && !is_space(at - 1) { at -= 1; }
+            while at > 0 && is_space(at - 1) {
+                at -= 1;
+            }
+            while at > 0 && !is_space(at - 1) {
+                at -= 1;
+            }
         } else {
-            while at < self.letters.len() && !is_space(at) { at += 1; }
-            while at < self.letters.len() && is_space(at) { at += 1; }
+            while at < self.letters.len() && !is_space(at) {
+                at += 1;
+            }
+            while at < self.letters.len() && is_space(at) {
+                at += 1;
+            }
         }
         at
     }

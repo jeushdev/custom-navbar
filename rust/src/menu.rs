@@ -7,7 +7,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub enum Entry<T> {
     Line,
-    Do { text: String, checked: bool, action: T },
+    Do {
+        text: String,
+        checked: bool,
+        action: T,
+    },
     /// Opens more entries beside it.
     More(String, Vec<Entry<T>>),
 }
@@ -48,7 +52,9 @@ pub fn choose<T>(owner: HWND, place: RECT, edge: DockEdge, entries: Vec<Entry<T>
             DockEdge::Left => (place.right, place.top, TPM_LEFTALIGN | TPM_TOPALIGN),
             DockEdge::Right => (place.left, place.top, TPM_RIGHTALIGN | TPM_TOPALIGN),
         };
-        let chosen = TrackPopupMenuEx(menu, (align | TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON).0, x, y, owner, None).0 as usize;
+        let chosen =
+            TrackPopupMenuEx(menu, (align | TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON).0, x, y, owner, None).0
+                as usize;
         let _ = DestroyMenu(menu);
         actions.into_iter().nth(chosen.checked_sub(1)?)
     }
@@ -63,7 +69,12 @@ unsafe fn fill<T>(entries: Vec<Entry<T>>, actions: &mut Vec<T>) -> Option<HMENU>
             Entry::Line => AppendMenuW(menu, MF_SEPARATOR, 0, None),
             Entry::Do { text, checked, action } => {
                 actions.push(action);
-                AppendMenuW(menu, MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED }, actions.len(), &shown(text))
+                AppendMenuW(
+                    menu,
+                    MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED },
+                    actions.len(),
+                    &shown(text),
+                )
             }
             Entry::More(text, entries) => {
                 let Some(more) = fill(entries, actions) else { continue };
@@ -84,7 +95,11 @@ pub fn pick<T>(entries: Vec<Entry<T>>, mut index: usize) -> Option<T> {
             match entry {
                 Entry::Do { action, .. } if found => return Some(Some(action)),
                 _ if found => return Some(None),
-                Entry::More(_, entries) => if let Some(chosen) = walk(entries, index) { return Some(chosen) },
+                Entry::More(_, entries) => {
+                    if let Some(chosen) = walk(entries, index) {
+                        return Some(chosen);
+                    }
+                }
                 _ => (),
             }
         }
@@ -99,7 +114,9 @@ mod tests {
 
     #[test]
     fn picks_from_submenus() {
-        let entries = || vec![Entry::new("a", 1), Entry::More("b".into(), vec![Entry::Line, Entry::new("c", 2)]), Entry::new("d", 3)];
+        let entries = || {
+            vec![Entry::new("a", 1), Entry::More("b".into(), vec![Entry::Line, Entry::new("c", 2)]), Entry::new("d", 3)]
+        };
         let picked: Vec<_> = (0..6).map(|i| pick(entries(), i)).collect();
         assert_eq!(picked, [Some(1), None, None, Some(2), Some(3), None]);
     }

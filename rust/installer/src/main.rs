@@ -18,7 +18,15 @@ fn main() -> Result<()> {
     let option = |name: &str| std::env::args().skip_while(|a| a != name).nth(1);
     let pretended = option("--places").map(|folder| Places::pretended(folder.as_ref()));
     let is_test = pretended.is_some();
-    let sides: Vec<i32> = option("--area").unwrap_or_default().split(',').filter_map(|side| side.parse().ok()).collect();
-    let area = <[i32; 4]>::try_from(sides).map_or_else(|_| dock::free_area(), |[left, top, right, bottom]| (left, top, right, bottom));
-    install_window::run(install_window::Job::Install(PROGRAM), pretended.unwrap_or_else(Places::usual), dock::rect(area), dock::scale_at(area), is_test)
+    let sides: Vec<i32> =
+        option("--area").unwrap_or_default().split(',').filter_map(|side| side.parse().ok()).collect();
+    let area = <[i32; 4]>::try_from(sides)
+        .map_or_else(|_| dock::free_area(), |[left, top, right, bottom]| (left, top, right, bottom));
+    install_window::run(
+        install_window::Job::Install(PROGRAM),
+        pretended.unwrap_or_else(Places::usual),
+        dock::rect(area),
+        dock::scale_at(area),
+        is_test,
+    )
 }

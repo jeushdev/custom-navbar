@@ -1,4 +1,6 @@
 //! The dock itself: where it is, when it shows, and what happens when it is clicked or dragged.
+pub use self::status_area::BarChange;
+use self::status_area::StatusArea;
 use crate::apps::{self, DockItem};
 use crate::customize::{self, Customize};
 use crate::devices;
@@ -6,15 +8,15 @@ use crate::flyouts::{Flyout, Flyouts, Home};
 use crate::graphics::{Font, Graphics, Place, Text, LIGHT};
 use crate::hiding::{Hiding, Situation};
 use crate::input::{self, animates, InputWatch};
+use crate::install::Places;
 use crate::keys::{self, Allowed, Messages};
 use crate::languages;
 use crate::layout::{is_upright, Part, GAP_TO_EDGE};
-use crate::install::Places;
 use crate::look::Change;
 use crate::lookup::Pretend;
-use crate::newcomer::{self, FoundApp};
 use crate::menu::{self, Entry};
 use crate::motion::Motion;
+use crate::newcomer::{self, FoundApp};
 use crate::panel::{self, Panel, Wish};
 use crate::popup::{keep_on, Popup, BACK};
 use crate::power::Power;
@@ -34,12 +36,10 @@ use crate::watch::{self, clock, Ask, Watch};
 use crate::widget_state::Kind;
 use crate::widgets;
 use crate::windows_list::{is_covered, Window};
-use self::status_area::StatusArea;
-pub use self::status_area::BarChange;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Receiver;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, OnceLock};
 use std::thread;
@@ -134,7 +134,11 @@ pub enum Action {
     Quit,
 }
 
-struct Press { at: (i32, i32), part: Option<Part>, distance: f64 }
+struct Press {
+    at: (i32, i32),
+    part: Option<Part>,
+    distance: f64,
+}
 
 pub struct Dock {
     settings: Settings,
@@ -145,9 +149,9 @@ pub struct Dock {
     seen: HWND,  // Shows everything. Clicks go through it.
     input: HWND, // Shows nothing, but takes the mouse where the dock is.
     screen: Area,
-    area: Area, // The part of the screen without a visible taskbar.
+    area: Area,         // The part of the screen without a visible taskbar.
     corner: (i32, i32), // The dock's place in the area.
-    scale: f32, // Of the dock, which the person can make smaller or larger.
+    scale: f32,         // Of the dock, which the person can make smaller or larger.
     screen_scale: f32,
     watch: Watch,
     latest: Facts, // Everything that is known.
@@ -186,7 +190,12 @@ pub struct Dock {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Hovered { Part(Part), TrayIcon(usize), Panel(usize), Bar(usize) }
+enum Hovered {
+    Part(Part),
+    TrayIcon(usize),
+    Panel(usize),
+    Bar(usize),
+}
 
 // The list of tray icons.
 const TRAY_CELL: f32 = 36.0;
@@ -194,7 +203,12 @@ const TRAY_ICON: f32 = 18.0;
 const TRAY_PADDING: f32 = 9.0;
 const TRAY_COLUMNS: usize = 5;
 
-pub struct Options { pub settings: Settings, pub settings_file: PathBuf, pub test_area: Option<Area>, pub is_new: bool }
+pub struct Options {
+    pub settings: Settings,
+    pub settings_file: PathBuf,
+    pub test_area: Option<Area>,
+    pub is_new: bool,
+}
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
 thread_local!(static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) });
@@ -210,7 +224,14 @@ pub fn run(options: Options) -> Result<()> {
             edge_message(ABM_NEW, dock.input);
         }
         let mut dock = dock;
-        widgets::open(dock.view.graphics(), dock.area, dock.screen_scale, (dock.settings.scene, !dock.settings.look.no_scenery), dock.settings_file.with_file_name("widgets.json"), dock.test.is_some())?;
+        widgets::open(
+            dock.view.graphics(),
+            dock.area,
+            dock.screen_scale,
+            (dock.settings.scene, !dock.settings.look.no_scenery),
+            dock.settings_file.with_file_name("widgets.json"),
+            dock.test.is_some(),
+        )?;
         if dock.settings.hide_taskbar {
             dock.taskbar.hide(&mut dock.settings);
         }
@@ -234,7 +255,12 @@ pub fn run(options: Options) -> Result<()> {
 
 /// Windows only reports full screen apps to registered screen bars. No space is reserved.
 unsafe fn edge_message(message: u32, window: HWND) {
-    let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: window, uCallbackMessage: EDGE_NEWS, ..Default::default() };
+    let mut data = APPBARDATA {
+        cbSize: size_of::<APPBARDATA>() as u32,
+        hWnd: window,
+        uCallbackMessage: EDGE_NEWS,
+        ..Default::default()
+    };
     SHAppBarMessage(message, &mut data);
 }
 
@@ -258,7 +284,14 @@ fn main_screen() -> Area {
 
 pub fn scale_at(area: Area) -> f32 {
     let (mut dpi, mut dpi_y) = (96, 96);
-    let _ = unsafe { GetDpiForMonitor(MonitorFromPoint(POINT { x: area.0, y: area.1 }, MONITOR_DEFAULTTOPRIMARY), MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y) };
+    let _ = unsafe {
+        GetDpiForMonitor(
+            MonitorFromPoint(POINT { x: area.0, y: area.1 }, MONITOR_DEFAULTTOPRIMARY),
+            MDT_EFFECTIVE_DPI,
+            &mut dpi,
+            &mut dpi_y,
+        )
+    };
     dpi as f32 / 96.0
 }
 
@@ -271,7 +304,11 @@ fn distance(a: (i32, i32), b: (i32, i32)) -> f64 {
 }
 
 /// Sends a message to the window at each screen refresh, for as long as something moves.
-struct Frames { wake: SyncSender<()>, running: Arc<AtomicBool>, waiting: Arc<AtomicBool> }
+struct Frames {
+    wake: SyncSender<()>,
+    running: Arc<AtomicBool>,
+    waiting: Arc<AtomicBool>,
+}
 
 impl Frames {
     fn new(tell: Window) -> Self {
@@ -285,7 +322,9 @@ impl Frames {
                         thread::sleep(Duration::from_millis(16)); // While the screen is off, for example.
                     }
                     // A busy dock gets one message, not a queue of them.
-                    if !waits.swap(true, Ordering::AcqRel) && unsafe { PostMessageW(tell.handle(), FRAME, None, None) }.is_err() {
+                    if !waits.swap(true, Ordering::AcqRel)
+                        && unsafe { PostMessageW(tell.handle(), FRAME, None, None) }.is_err()
+                    {
                         return;
                     }
                 }
@@ -303,7 +342,13 @@ impl Frames {
 }
 
 /// What is left to do once the dock is no longer borrowed, because it lets other messages in.
-struct Menu { place: RECT, edge: DockEdge, owner: HWND, entries: Vec<Entry<Action>>, chosen_by_test: Option<Option<usize>> }
+struct Menu {
+    place: RECT,
+    edge: DockEdge,
+    owner: HWND,
+    entries: Vec<Entry<Action>>,
+    chosen_by_test: Option<Option<usize>>,
+}
 
 impl Dock {
     unsafe fn open(options: Options) -> Result<Dock> {
@@ -313,13 +358,39 @@ impl Dock {
 
         let module = GetModuleHandleW(None)?;
         let class = w!("Dockcraft");
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_message), hInstance: module.into(), lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(on_message),
+            hInstance: module.into(),
+            lpszClassName: class,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            ..Default::default()
+        });
         let quiet = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         let panel_class = panel::CLASS;
-        RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(on_message), hInstance: module.into(), lpszClassName: panel_class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+        RegisterClassW(&WNDCLASSW {
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(on_message),
+            hInstance: module.into(),
+            lpszClassName: panel_class,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            ..Default::default()
+        });
         status_area::register_classes()?;
         let input = CreateWindowExW(quiet, class, w!("Dockcraft"), WS_POPUP, 0, 0, 0, 0, None, None, module, None)?;
-        let seen = CreateWindowExW(quiet | WS_EX_LAYERED | WS_EX_TRANSPARENT, class, w!("Dockcraft picture"), WS_POPUP, area.0, area.1, area.2 - area.0, area.3 - area.1, input, None, module, None)?;
+        let seen = CreateWindowExW(
+            quiet | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+            class,
+            w!("Dockcraft picture"),
+            WS_POPUP,
+            area.0,
+            area.1,
+            area.2 - area.0,
+            area.3 - area.1,
+            input,
+            None,
+            module,
+            None,
+        )?;
         SetLayeredWindowAttributes(seen, COLORREF(0), 255, LWA_ALPHA)?;
         let yes = BOOL(1);
         DwmSetWindowAttribute(seen, DWMWA_USE_HOSTBACKDROPBRUSH, &yes as *const _ as _, 4)?;
@@ -342,26 +413,70 @@ impl Dock {
         let tip = Popup::new(view.graphics(), input, None)?;
         let tray_list = Popup::new(view.graphics(), input, Some(Some(on_message)))?;
         let tray = Tray::start(tell, TRAY_CHANGED, test_area.map(|_| "Dockcraft test tray"));
-        let panel_window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, panel_class, w!("Dockcraft Start"), WS_POPUP, 0, 0, 0, 0, input, None, module, None)?;
+        let panel_window = CreateWindowExW(
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            panel_class,
+            w!("Dockcraft Start"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            input,
+            None,
+            module,
+            None,
+        )?;
         let pretend = test_area.map(|_| Pretend { files: settings_file.with_file_name("files") });
-        let mut panel = Panel::new(view.graphics(), panel_window, (input, PANEL_SCENE_TIMER), (input, PANEL_NEWS), pretend)?;
+        let mut panel =
+            Panel::new(view.graphics(), panel_window, (input, PANEL_SCENE_TIMER), (input, PANEL_NEWS), pretend)?;
         panel.scenery.is_off = settings.look.no_scenery;
         panel.prepare(&settings.start_pinned);
         everything.Children()?.InsertAtBottom(&panel.root)?; // It rises from behind the dock.
-        let switcher = Switcher::new(view.graphics(), input, Some(on_message), (input, REVEAL_TIMER, ALT_TIMER), test_area.is_some())?;
+        let switcher = Switcher::new(
+            view.graphics(),
+            input,
+            Some(on_message),
+            (input, REVEAL_TIMER, ALT_TIMER),
+            test_area.is_some(),
+        )?;
         let customize = Customize::new(view.graphics(), input, Some(on_message))?;
         let keys_allowed = Arc::new(Allowed::default());
         if test_area.is_none() {
-            keys::listen(tell, Messages { start: START_KEY, step: SWITCH_STEP, finish: SWITCH_FINISH }, keys_allowed.clone());
+            keys::listen(
+                tell,
+                Messages { start: START_KEY, step: SWITCH_STEP, finish: SWITCH_FINISH },
+                keys_allowed.clone(),
+            );
         }
         Ok(Dock {
             installed: installed_places(&settings_file, test_area.is_some()),
-            taskbar: Taskbar::new(&settings_file, test_area.is_some()), looks: 0, had_focus: false,
-            looking: is_new.then(|| newcomer::look(tell, NEWCOMER_READY, test_area.is_some())), found_apps: vec![],
-            panel, switcher, customize, keys_allowed, screen_scale: scale,
-            hovered: None, tip, tray, tray_list, tray_icons: vec![],
+            taskbar: Taskbar::new(&settings_file, test_area.is_some()),
+            looks: 0,
+            had_focus: false,
+            looking: is_new.then(|| newcomer::look(tell, NEWCOMER_READY, test_area.is_some())),
+            found_apps: vec![],
+            panel,
+            switcher,
+            customize,
+            keys_allowed,
+            screen_scale: scale,
+            hovered: None,
+            tip,
+            tray,
+            tray_list,
+            tray_icons: vec![],
             test: test_area.map(|_| Test::new(settings_file.with_extension("log"))),
-            settings, settings_file, view, scenery, seen, input, area, scale, watch, motion,
+            settings,
+            settings_file,
+            view,
+            scenery,
+            seen,
+            input,
+            area,
+            scale,
+            watch,
+            motion,
             screen: test_area.unwrap_or_else(main_screen),
             corner: (0, 0),
             latest: Facts::default(),
@@ -440,8 +555,12 @@ impl Dock {
     fn show_facts(&mut self) -> Result<()> {
         let before = self.view.size();
         self.draw_dock()?;
-        if let Some(Hovered::Part(part)) = self.hovered { self.view.hover(Some(part))?; }
-        if self.view.size() != before { self.put_in_place(None)?; }
+        if let Some(Hovered::Part(part)) = self.hovered {
+            self.view.hover(Some(part))?;
+        }
+        if self.view.size() != before {
+            self.put_in_place(None)?;
+        }
         Ok(())
     }
 
@@ -454,7 +573,10 @@ impl Dock {
             self.view.set_scale(self.scale);
             self.view.show(&self.facts, self.settings.edge, &self.settings.look)?;
             let (width, height) = self.view.size();
-            let (long, room) = (if upright { height } else { width } as f32, screen - self.taken_by_bar() as f32 - 2.0 * GAP_TO_EDGE * self.scale);
+            let (long, room) = (
+                if upright { height } else { width } as f32,
+                screen - self.taken_by_bar() as f32 - 2.0 * GAP_TO_EDGE * self.scale,
+            );
             if long <= room {
                 break;
             }
@@ -473,9 +595,16 @@ impl Dock {
         self.corner = self.beside_bar(corner_in(self.area, edge, self.settings.look.along, size, self.scale), size);
         let (left, top) = self.corner;
         self.view.place(left, top)?;
-        self.scenery.surround(RECT { left, top, right: left + size.0, bottom: top + size.1 }, self.settings.scene, edge, self.scale)?;
+        self.scenery.surround(
+            RECT { left, top, right: left + size.0, bottom: top + size.1 },
+            self.settings.scene,
+            edge,
+            self.scale,
+        )?;
         let place = self.place();
-        unsafe { SetWindowPos(self.input, None, place.left, place.top, size.0, size.1, SWP_NOACTIVATE | SWP_NOZORDER)? };
+        unsafe {
+            SetWindowPos(self.input, None, place.left, place.top, size.0, size.1, SWP_NOACTIVATE | SWP_NOZORDER)?
+        };
 
         let scenery = self.scenery_place();
         let away = match edge {
@@ -500,7 +629,17 @@ impl Dock {
         }
         (self.screen, self.area) = (screen, area);
         widgets::set_area(area, scale)?;
-        unsafe { SetWindowPos(self.seen, None, area.0, area.1, area.2 - area.0, area.3 - area.1, SWP_NOACTIVATE | SWP_NOZORDER)? };
+        unsafe {
+            SetWindowPos(
+                self.seen,
+                None,
+                area.0,
+                area.1,
+                area.2 - area.0,
+                area.3 - area.1,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )?
+        };
         self.screen_scale = scale;
         self.arrange_bar()?;
         self.draw_dock()?;
@@ -524,23 +663,52 @@ impl Dock {
                 self.tray_list.hide();
             }
         }
-        self.keys_allowed.update(self.settings.windows_key_opens_panel, self.settings.alt_tab_opens_switcher && !self.full_screen);
+        self.keys_allowed
+            .update(self.settings.windows_key_opens_panel, self.settings.alt_tab_opens_switcher && !self.full_screen);
         if !self.has_content() {
             return Ok(());
         }
         let (mouse, screen, place) = (self.mouse(), rect(self.screen), self.place());
-        let menu_open = self.menu_open || self.is_dragging || self.tray_list.is_open || self.panel.is_open || self.customize.is_open;
-        let common = Situation { edge: self.settings.edge, place, screen, mouse, menu_open, acted: false, app_in_front: None, full_screen: false, covered: false };
+        let menu_open = self.menu_open
+            || self.is_dragging
+            || self.tray_list.is_open
+            || self.panel.is_open
+            || self.customize.is_open;
+        let common = Situation {
+            edge: self.settings.edge,
+            place,
+            screen,
+            mouse,
+            menu_open,
+            acted: false,
+            app_in_front: None,
+            full_screen: false,
+            covered: false,
+        };
         let now = match &mut self.test {
             Some(test) => test.situation(common),
             None => {
                 let front = Window::foreground();
-                let app_in_front = if front.is_desktop() { Some(false) } else if front.is_app() { Some(true) } else { None };
-                Situation { acted: self.input_watch.has_acted(mouse, screen), app_in_front, full_screen: self.full_screen, covered: is_covered(place), ..common }
+                let app_in_front = if front.is_desktop() {
+                    Some(false)
+                } else if front.is_app() {
+                    Some(true)
+                } else {
+                    None
+                };
+                Situation {
+                    acted: self.input_watch.has_acted(mouse, screen),
+                    app_in_front,
+                    full_screen: self.full_screen,
+                    covered: is_covered(place),
+                    ..common
+                }
             }
         };
         let change = self.hiding.update(&now);
-        if self.looks % 3 == 0 || self.hiding.in_full_screen == self.status.bar.as_ref().is_some_and(|bar| bar.card.is_shown) {
+        if self.looks % 3 == 0
+            || self.hiding.in_full_screen == self.status.bar.as_ref().is_some_and(|bar| bar.card.is_shown)
+        {
             self.look_at_bar()?;
         }
         if self.hiding.is_shown {
@@ -644,9 +812,21 @@ impl Dock {
         let is_test_covered = self.test.as_ref().map(|test| test.situation & Test::COVERED != 0);
         let pins = self.settings.start_pinned.as_deref().unwrap_or_default();
         let (dock, area) = (self.place(), rect(self.area));
-        self.panel.open(dock, self.settings.edge, self.settings.scene, area, self.screen_scale, pins, |place| is_test_covered.unwrap_or_else(|| is_covered(place)))?;
+        self.panel.open(dock, self.settings.edge, self.settings.scene, area, self.screen_scale, pins, |place| {
+            is_test_covered.unwrap_or_else(|| is_covered(place))
+        })?;
         let (window, place) = (self.panel.window, self.panel.place());
-        unsafe { SetWindowPos(window, HWND_TOPMOST, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOACTIVATE | SWP_SHOWWINDOW)? };
+        unsafe {
+            SetWindowPos(
+                window,
+                HWND_TOPMOST,
+                place.left,
+                place.top,
+                place.right - place.left,
+                place.bottom - place.top,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )?
+        };
         if self.test.is_none() {
             input::take_focus(window);
             self.had_focus = Window::foreground().process() == std::process::id();
@@ -720,7 +900,9 @@ impl Dock {
                 let mouse = self.mouse();
                 let place = self.panel.place();
                 let is_text = self.panel.is_on_text((mouse.0 - place.left) as f32, (mouse.1 - place.top) as f32);
-                unsafe { SetCursor(LoadCursorW(None, if is_text { IDC_IBEAM } else { IDC_ARROW }).unwrap_or_default()) };
+                unsafe {
+                    SetCursor(LoadCursorW(None, if is_text { IDC_IBEAM } else { IDC_ARROW }).unwrap_or_default())
+                };
                 Ok(None)
             }
             WM_MOUSEWHEEL => self.panel.wheel((w.0 >> 16) as i16 as f32 / WHEEL_DELTA as f32).map(|_| None),
@@ -741,18 +923,33 @@ impl Dock {
                 let entries = self.panel.right_click(x, y, pins, &self.settings.pinned);
                 let mouse = self.mouse();
                 let place = RECT { left: mouse.0, top: mouse.1, right: mouse.0, bottom: mouse.1 };
-                return Some((Ok(()), entries.map(|entries| Menu { edge: DockEdge::Top, owner: self.panel.window, ..self.menu(place, entries) })));
+                return Some((
+                    Ok(()),
+                    entries.map(|entries| Menu {
+                        edge: DockEdge::Top,
+                        owner: self.panel.window,
+                        ..self.menu(place, entries)
+                    }),
+                ));
             }
-            WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => { self.dismiss_panel(false); Ok(None) }
+            WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => {
+                self.dismiss_panel(false);
+                Ok(None)
+            }
             WM_CLOSE => Ok(Some(Wish::Dismiss)),
             _ => return None,
         };
         Some(match wish {
             Err(problem) => (Err(problem), None),
             Ok(None) => (Ok(()), None),
-            Ok(Some(Wish::Dismiss)) => { self.dismiss_panel(true); (Ok(()), None) }
+            Ok(Some(Wish::Dismiss)) => {
+                self.dismiss_panel(true);
+                (Ok(()), None)
+            }
             Ok(Some(Wish::Act(action))) => (self.act(action), None),
-            Ok(Some(Wish::Menu(place, entries))) => (Ok(()), Some(Menu { edge: DockEdge::Bottom, owner: self.panel.window, ..self.menu(place, entries) })),
+            Ok(Some(Wish::Menu(place, entries))) => {
+                (Ok(()), Some(Menu { edge: DockEdge::Bottom, owner: self.panel.window, ..self.menu(place, entries) }))
+            }
         })
     }
 
@@ -762,15 +959,18 @@ impl Dock {
         let (front, apps) = (self.front(), &self.facts.apps);
         let is_test = self.test.is_some();
         self.switcher.go(by, front, |windows| {
-            windows.iter().filter_map(|window| {
-                let title = window.title();
-                if title.is_empty() || (is_test && !Test::is_sample(*window)) {
-                    return None;
-                }
-                let known = apps.iter().find(|app| app.windows.iter().any(|open| open.window == *window));
-                let icon = known.and_then(|app| app.icon.clone()).or_else(|| window.icon().map(Arc::new));
-                Some(Sign::new(*window, title, icon))
-            }).collect()
+            windows
+                .iter()
+                .filter_map(|window| {
+                    let title = window.title();
+                    if title.is_empty() || (is_test && !Test::is_sample(*window)) {
+                        return None;
+                    }
+                    let known = apps.iter().find(|app| app.windows.iter().any(|open| open.window == *window));
+                    let icon = known.and_then(|app| app.icon.clone()).or_else(|| window.icon().map(Arc::new));
+                    Some(Sign::new(*window, title, icon))
+                })
+                .collect()
         });
         if self.switcher.is_moving() {
             self.keep_moving();
@@ -810,7 +1010,8 @@ impl Dock {
         let on_button = part.is_some_and(|part| !matches!(part, Part::Music | Part::Usage));
         self.tip.hide();
         let _ = unsafe { KillTimer(self.input, TIP_TIMER) };
-        self.pressed = Some(Press { at: self.mouse(), part, distance: if on_button { DRAG_FROM_BUTTON } else { DRAG_FROM } });
+        self.pressed =
+            Some(Press { at: self.mouse(), part, distance: if on_button { DRAG_FROM_BUTTON } else { DRAG_FROM } });
         if self.test.is_none() {
             unsafe { SetCapture(self.input) }; // Else a fast mouse would leave the dock unnoticed.
         }
@@ -841,7 +1042,12 @@ impl Dock {
 
     fn watch_for_leaving(&self, window: HWND) {
         if self.test.is_none() {
-            let mut event = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: window, dwHoverTime: 0 };
+            let mut event = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: window,
+                dwHoverTime: 0,
+            };
             let _ = unsafe { TrackMouseEvent(&mut event) };
         }
     }
@@ -854,15 +1060,19 @@ impl Dock {
     fn change_edge_near(&mut self, mouse: (i32, i32)) -> Result<()> {
         let (screen, zone) = (self.screen, SIDE_ZONE * self.scale as f64);
         let sides = [
-            (DockEdge::Bottom, screen.3 - 1 - mouse.1), (DockEdge::Top, mouse.1 - screen.1),
-            (DockEdge::Left, mouse.0 - screen.0), (DockEdge::Right, screen.2 - 1 - mouse.0),
+            (DockEdge::Bottom, screen.3 - 1 - mouse.1),
+            (DockEdge::Top, mouse.1 - screen.1),
+            (DockEdge::Left, mouse.0 - screen.0),
+            (DockEdge::Right, screen.2 - 1 - mouse.0),
         ];
         for (edge, distance) in sides {
             if distance as f64 > zone && !self.reachable.contains(&edge) {
                 self.reachable.push(edge); // Only coming near a side counts, not still being there.
             }
         }
-        let near = sides.into_iter().filter(|(edge, distance)| *distance as f64 <= zone && *edge != self.settings.edge && self.reachable.contains(edge));
+        let near = sides.into_iter().filter(|(edge, distance)| {
+            *distance as f64 <= zone && *edge != self.settings.edge && self.reachable.contains(edge)
+        });
         let Some((edge, _)) = near.min_by_key(|(_, distance)| *distance) else { return Ok(()) };
         self.reachable.retain(|e| *e != self.settings.edge);
         self.move_to_edge(edge)?;
@@ -915,7 +1125,9 @@ impl Dock {
                 let Some(app) = self.facts.apps.get(i) else { return (Ok(()), None) };
                 match app.windows.as_slice() {
                     [] => Action::Open(app.key.clone()),
-                    [only] if only.window == self.front() && !only.window.is_minimized() => Action::Minimize(only.window),
+                    [only] if only.window == self.front() && !only.window.is_minimized() => {
+                        Action::Minimize(only.window)
+                    }
                     [only] => Action::Show(only.window),
                     _ => {
                         let entries = window_entries(app);
@@ -944,7 +1156,11 @@ impl Dock {
         self.hovered = over;
         self.tip.hide();
         unsafe {
-            if over.is_some() { SetTimer(self.input, TIP_TIMER, TIP_DELAY, None); } else { let _ = KillTimer(self.input, TIP_TIMER); }
+            if over.is_some() {
+                SetTimer(self.input, TIP_TIMER, TIP_DELAY, None);
+            } else {
+                let _ = KillTimer(self.input, TIP_TIMER);
+            }
         }
         self.view.hover(if let Some(Hovered::Part(part)) = over { Some(part) } else { None })?;
         if let Some(bar) = &mut self.status.bar {
@@ -970,17 +1186,24 @@ impl Dock {
             Hovered::Part(Part::Next) => "Next".into(),
             Hovered::Part(Part::Music | Part::PlayPause) => track()?,
             Hovered::Part(Part::Usage) => match (&facts.usage, facts.usage_resets_at) {
-                (Some((used, _)), Some(resets_at)) => format!("{used:.0}% of the 5-hour limit used, resets at {}", watch::local_time(resets_at)),
+                (Some((used, _)), Some(resets_at)) => {
+                    format!("{used:.0}% of the 5-hour limit used, resets at {}", watch::local_time(resets_at))
+                }
                 _ => "No current Claude Code usage reading".into(),
             },
             Hovered::Part(Part::Tray) => "Background apps".into(),
             Hovered::Part(Part::Status) => {
                 let charging = facts.battery.as_ref().is_some_and(|battery| battery.plugged_in);
-                format!("{}{}", facts.network.as_ref().map_or("No internet", |network| &network.name), if charging { ", charging" } else { "" })
+                format!(
+                    "{}{}",
+                    facts.network.as_ref().map_or("No internet", |network| &network.name),
+                    if charging { ", charging" } else { "" }
+                )
             }
             Hovered::Part(Part::Clock) => format!("{}\nNotifications and calendar", watch::long_clock()),
             Hovered::Part(Part::Line) => return None,
-        }).filter(|text| !text.trim().is_empty())
+        })
+        .filter(|text| !text.trim().is_empty())
     }
 
     /// Where the thing under the mouse is on the screen.
@@ -1001,16 +1224,26 @@ impl Dock {
 
     fn show_tip(&mut self) -> Result<()> {
         let _ = unsafe { KillTimer(self.input, TIP_TIMER) };
-        let Some(over) = self.hovered.filter(|over| !self.menu_open && (!self.is_away || matches!(over, Hovered::Bar(_)))) else { return Ok(()) };
+        let Some(over) =
+            self.hovered.filter(|over| !self.menu_open && (!self.is_away || matches!(over, Hovered::Bar(_))))
+        else {
+            return Ok(());
+        };
         let (Some(text), Some(place)) = (self.tip_text(over), self.hovered_place(over)) else { return Ok(()) };
         let scale = self.scale;
-        let lines = text.lines().map(|line| self.view.graphics().text(line, Font::Text, 12.0 * scale, 420.0 * scale)).collect::<Result<Vec<Text>>>()?;
+        let lines = text
+            .lines()
+            .map(|line| self.view.graphics().text(line, Font::Text, 12.0 * scale, 420.0 * scale))
+            .collect::<Result<Vec<Text>>>()?;
         let (pad_x, pad_y) = (10.0 * scale, 6.0 * scale);
         let width = (lines.iter().map(|line| line.width).fold(0.0, f32::max) + 2.0 * pad_x).ceil();
         let height = (lines.iter().map(|line| line.height).sum::<f32>() + 2.0 * pad_y).ceil();
         let (clear, edge) = match (over, &self.status.bar) {
             (Hovered::Part(_), _) => (self.place(), self.settings.edge), // It stays off the whole dock.
-            (Hovered::Bar(_), Some(bar)) => (bar.card.place, if place.top < (self.area.1 + self.area.3) / 2 { DockEdge::Top } else { DockEdge::Bottom }),
+            (Hovered::Bar(_), Some(bar)) => (
+                bar.card.place,
+                if place.top < (self.area.1 + self.area.3) / 2 { DockEdge::Top } else { DockEdge::Bottom },
+            ),
             _ => (place, self.settings.edge),
         };
         let place = self.beside(edge, place, clear, (width as i32, height as i32), 8.0);
@@ -1085,7 +1318,12 @@ impl Dock {
                     pen.fill(cell, 8.0 * scale, HOVERED)?;
                 }
                 let side = (TRAY_ICON * scale).round();
-                let at = Place { x: cell.x + ((cell.width - side) / 2.0).round(), y: cell.y + ((cell.height - side) / 2.0).round(), width: side, height: side };
+                let at = Place {
+                    x: cell.x + ((cell.width - side) / 2.0).round(),
+                    y: cell.y + ((cell.height - side) / 2.0).round(),
+                    width: side,
+                    height: side,
+                };
                 if let Some(image) = &icon.image {
                     pen.icon(image, at)?;
                 }
@@ -1105,7 +1343,11 @@ impl Dock {
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONUP => {
                 if let Some((i, place)) = over.and_then(|i| Some((i, self.hovered_place(Hovered::TrayIcon(i))?))) {
                     self.tip.hide();
-                    self.tray_icons[i].click(message == WM_RBUTTONUP, message == WM_LBUTTONDBLCLK, (middle(place).0, place.top));
+                    self.tray_icons[i].click(
+                        message == WM_RBUTTONUP,
+                        message == WM_LBUTTONDBLCLK,
+                        (middle(place).0, place.top),
+                    );
                 }
                 Ok(())
             }
@@ -1126,7 +1368,11 @@ impl Dock {
         }
         if part == Some(Part::Start) {
             let mut entries = system_menu::entries();
-            entries.extend([Entry::Line, Entry::More("USB devices".into(), status_area::device_entries()), Entry::More("Dockcraft".into(), self.dock_entries())]);
+            entries.extend([
+                Entry::Line,
+                Entry::More("USB devices".into(), status_area::device_entries()),
+                Entry::More("Dockcraft".into(), self.dock_entries()),
+            ]);
             return self.menu_at(Part::Start, entries);
         }
         let mouse = self.mouse();
@@ -1142,14 +1388,26 @@ impl Dock {
         }
         let files = recent::files_of(&app.key);
         if !files.is_empty() {
-            entries.push(Entry::More("Recent files".into(), files.into_iter().map(|(name, path)| Entry::new(name, Action::OpenWith(app.key.clone(), path))).collect()));
+            entries.push(Entry::More(
+                "Recent files".into(),
+                files
+                    .into_iter()
+                    .map(|(name, path)| Entry::new(name, Action::OpenWith(app.key.clone(), path)))
+                    .collect(),
+            ));
         }
         entries.push(Entry::new(if is_open { "Open another" } else { "Open" }, Action::Open(app.key.clone())));
         let pinned = self.settings.pinned.iter().any(|key| key.to_lowercase() == app.key.to_lowercase());
-        entries.push(Entry::new(if pinned { "Unpin from dock" } else { "Pin to dock" }, Action::Pin(app.key.clone(), !pinned)));
+        entries.push(Entry::new(
+            if pinned { "Unpin from dock" } else { "Pin to dock" },
+            Action::Pin(app.key.clone(), !pinned),
+        ));
         if is_open {
             let windows: Vec<Window> = app.windows.iter().map(|open| open.window).collect();
-            entries.push(Entry::new(if windows.len() > 1 { "Close all windows" } else { "Close window" }, Action::Close(windows)));
+            entries.push(Entry::new(
+                if windows.len() > 1 { "Close all windows" } else { "Close window" },
+                Action::Close(windows),
+            ));
         }
         entries
     }
@@ -1161,11 +1419,28 @@ impl Dock {
             scene("Grass", SceneKind::Grass),
             scene("Cherry blossom", SceneKind::CherryBlossom),
             Entry::Line,
-            Entry::checked("Windows key opens this Start", self.settings.windows_key_opens_panel, Action::WindowsKeyOpensPanel),
-            Entry::checked("Alt+Tab opens the dock's switcher", self.settings.alt_tab_opens_switcher, Action::AltTabOpensSwitcher),
-            Entry::new(if self.settings.hide_taskbar { "Show Windows taskbar" } else { "Hide Windows taskbar" }, Action::HideTaskbar(!self.settings.hide_taskbar)),
+            Entry::checked(
+                "Windows key opens this Start",
+                self.settings.windows_key_opens_panel,
+                Action::WindowsKeyOpensPanel,
+            ),
+            Entry::checked(
+                "Alt+Tab opens the dock's switcher",
+                self.settings.alt_tab_opens_switcher,
+                Action::AltTabOpensSwitcher,
+            ),
+            Entry::new(
+                if self.settings.hide_taskbar { "Show Windows taskbar" } else { "Hide Windows taskbar" },
+                Action::HideTaskbar(!self.settings.hide_taskbar),
+            ),
             Entry::More("Status bar".into(), self.bar_entries()),
-            Entry::More("Widgets".into(), widgets::choices().into_iter().map(|(kind, shown)| Entry::checked(kind.name(), shown, Action::Widget(kind))).collect()),
+            Entry::More(
+                "Widgets".into(),
+                widgets::choices()
+                    .into_iter()
+                    .map(|(kind, shown)| Entry::checked(kind.name(), shown, Action::Widget(kind)))
+                    .collect(),
+            ),
             Entry::new("Customize…", Action::Customize),
             Entry::new("Close dock", Action::Quit),
         ]
@@ -1185,7 +1460,13 @@ impl Dock {
     fn flyout_home(&self, flyout: Flyout) -> Option<Home> {
         self.bar_home().or_else(|| {
             let part = self.on_screen(if flyout == Flyout::Notifications { Part::Clock } else { Part::Status })?;
-            Some(Home { edge: self.settings.edge, part, clear: self.place(), area: rect(self.area), scale: self.screen_scale })
+            Some(Home {
+                edge: self.settings.edge,
+                part,
+                clear: self.place(),
+                area: rect(self.area),
+                scale: self.screen_scale,
+            })
         })
     }
 
@@ -1193,7 +1474,13 @@ impl Dock {
         self.menu_open = true;
         self.tip.hide();
         self.tray_list.hide();
-        Menu { place, edge: self.settings.edge, owner: self.input, entries, chosen_by_test: self.test.as_mut().map(|test| test.menu_choice.take()) }
+        Menu {
+            place,
+            edge: self.settings.edge,
+            owner: self.input,
+            entries,
+            chosen_by_test: self.test.as_mut().map(|test| test.menu_choice.take()),
+        }
     }
 
     fn act(&mut self, action: Action) -> Result<()> {
@@ -1234,8 +1521,12 @@ impl Dock {
             Action::Customize => self.open_customize(false)?,
             Action::Change(change) => self.change_look(change)?,
             // If it fails, the switch stays as it was.
-            Action::StartWithWindows(on) => { let _ = self.installed.as_ref().map(|places| places.set_starts_with_windows(on)); }
-            Action::ReadClaude(on) => { let _ = self.installed.as_ref().and_then(Places::claude).map(|connection| connection.set(on)); }
+            Action::StartWithWindows(on) => {
+                let _ = self.installed.as_ref().map(|places| places.set_starts_with_windows(on));
+            }
+            Action::ReadClaude(on) => {
+                let _ = self.installed.as_ref().and_then(Places::claude).map(|connection| connection.set(on));
+            }
             Action::Start => self.toggle_panel()?,
             Action::PinInStart(pins) => self.set_start_pins(pins)?,
             Action::Tray => self.toggle_tray_list()?,
@@ -1243,20 +1534,34 @@ impl Dock {
             Action::StatusPanel => self.toggle_status_panel()?,
             Action::Quit => unsafe { PostQuitMessage(0) },
             _ if !is_real => (),
-            Action::Open(key) => { apps::launch(&key, false); self.watch.ask(Ask::LookAgainSoon) }
-            Action::Show(window) => { window.bring_up(); self.watch.ask(Ask::LookAgainSoon) }
-            Action::Minimize(window) => { window.minimize(); self.watch.ask(Ask::LookAgainSoon) }
+            Action::Open(key) => {
+                apps::launch(&key, false);
+                self.watch.ask(Ask::LookAgainSoon)
+            }
+            Action::Show(window) => {
+                window.bring_up();
+                self.watch.ask(Ask::LookAgainSoon)
+            }
+            Action::Minimize(window) => {
+                window.minimize();
+                self.watch.ask(Ask::LookAgainSoon)
+            }
             Action::Close(windows) => windows.into_iter().for_each(Window::close),
             Action::Previous => self.watch.ask(Ask::Previous),
             Action::PlayOrPause => self.watch.ask(Ask::PlayOrPause),
             Action::Next => self.watch.ask(Ask::Next),
-            Action::Run(target) => { target.open(); self.watch.ask(Ask::LookAgainSoon) }
+            Action::Run(target) => {
+                target.open();
+                self.watch.ask(Ask::LookAgainSoon)
+            }
             Action::RunAsAdministrator(key) => apps::launch(&key, true),
             Action::ShowInFolder(path) => search::show_in_folder(&path),
             Action::Power(power) => power.run(),
-            Action::Flyout(flyout) => if let (Some(flyouts), Some(home)) = (&self.flyouts, self.flyout_home(flyout)) {
-                flyouts.toggle(flyout, home);
-            },
+            Action::Flyout(flyout) => {
+                if let (Some(flyouts), Some(home)) = (&self.flyouts, self.flyout_home(flyout)) {
+                    flyouts.toggle(flyout, home);
+                }
+            }
             Action::Eject(number) => devices::eject(number),
             Action::Language(window, number) => languages::switch(window, number),
             Action::OpenWith(app, file) => recent::open(&app, &file),
@@ -1287,7 +1592,11 @@ impl Dock {
             starts_with_windows: self.installed.as_ref().map(Places::starts_with_windows),
             reads_claude: self.installed.as_ref().and_then(Places::claude).map(|connection| connection.is_on()),
         };
-        if is_setup { customize::setup_pages(&self.settings, extras, &self.found_apps) } else { customize::pages(&self.settings, extras) }
+        if is_setup {
+            customize::setup_pages(&self.settings, extras, &self.found_apps)
+        } else {
+            customize::pages(&self.settings, extras)
+        }
     }
 
     fn open_customize(&mut self, is_setup: bool) -> Result<()> {
@@ -1370,28 +1679,63 @@ impl Dock {
 
     fn answer_test(&mut self, w: usize, l: isize) -> Option<isize> {
         match w {
-            Test::SWITCH_STEP => { self.switch_step(l).ok()?; return Some(0) }
-            Test::SWITCH_FINISH => { self.switch_finish(l != 0).ok()?; return Some(0) }
-            Test::SWITCHER => return Some(self.switcher.is_shown() as isize | (self.switcher.is_moving() as isize) << 1 | (self.switcher.chosen() as isize) << 8),
+            Test::SWITCH_STEP => {
+                self.switch_step(l).ok()?;
+                return Some(0);
+            }
+            Test::SWITCH_FINISH => {
+                self.switch_finish(l != 0).ok()?;
+                return Some(0);
+            }
+            Test::SWITCHER => {
+                return Some(
+                    self.switcher.is_shown() as isize
+                        | (self.switcher.is_moving() as isize) << 1
+                        | (self.switcher.chosen() as isize) << 8,
+                )
+            }
             _ => (),
         }
         let count = self.view.layout.places.len();
         let pair = |x: i32, y: i32| (x as isize) << 32 | (y as u32) as isize;
         let test = self.test.as_mut()?;
         Some(match w {
-            Test::SET_MOUSE => { test.mouse = ((l >> 32) as i32, l as i32); 0 }
-            Test::SET_SITUATION => { test.situation = l as u32; 0 }
-            Test::SET_MENU_CHOICE => { test.menu_choice = Some(l as usize); 0 }
+            Test::SET_MOUSE => {
+                test.mouse = ((l >> 32) as i32, l as i32);
+                0
+            }
+            Test::SET_SITUATION => {
+                test.situation = l as u32;
+                0
+            }
+            Test::SET_MENU_CHOICE => {
+                test.menu_choice = Some(l as usize);
+                0
+            }
             Test::OFFSET => self.view.root.Offset().map(|offset| pair(offset.X as i32, offset.Y as i32)).ok()?,
             Test::STATE => {
-                let flags = [self.is_away, self.hiding.is_shown, self.motion.is_moving(), self.scenery_away, self.scenery.is_calm, self.is_dragging];
-                let edge = [DockEdge::Bottom, DockEdge::Top, DockEdge::Left, DockEdge::Right].iter().position(|edge| *edge == self.settings.edge)?;
-                flags.iter().enumerate().map(|(i, on)| (*on as isize) << i).sum::<isize>() | (edge as isize) << 8 | (count as isize) << 16
+                let flags = [
+                    self.is_away,
+                    self.hiding.is_shown,
+                    self.motion.is_moving(),
+                    self.scenery_away,
+                    self.scenery.is_calm,
+                    self.is_dragging,
+                ];
+                let edge = [DockEdge::Bottom, DockEdge::Top, DockEdge::Left, DockEdge::Right]
+                    .iter()
+                    .position(|edge| *edge == self.settings.edge)?;
+                flags.iter().enumerate().map(|(i, on)| (*on as isize) << i).sum::<isize>()
+                    | (edge as isize) << 8
+                    | (count as isize) << 16
             }
             Test::GROWTH => (self.scenery.growth() * 1000.0) as isize,
             Test::PANEL => {
                 let (results, tiles) = self.panel.counts();
-                self.panel.is_open as isize | (self.panel.motion.is_moving() as isize) << 1 | (results as isize) << 8 | (tiles as isize) << 16
+                self.panel.is_open as isize
+                    | (self.panel.motion.is_moving() as isize) << 1
+                    | (results as isize) << 8
+                    | (tiles as isize) << 16
             }
             Test::BAR => self.bar_state(),
             Test::STATUS_PANEL_PART.. => {
@@ -1454,15 +1798,30 @@ impl Dock {
                 self.keep_moving();
                 shown
             }
-            WM_TIMER if w.0 == ALT_TIMER => if self.test.is_none() && !switcher::is_alt_down() { self.switch_finish(true) } else { Ok(()) },
+            WM_TIMER if w.0 == ALT_TIMER => {
+                if self.test.is_none() && !switcher::is_alt_down() {
+                    self.switch_finish(true)
+                } else {
+                    Ok(())
+                }
+            }
             PANEL_NEWS => self.read_panel_news(),
             RADIO_NEWS => self.read_radios(),
             WM_TIMER if w.0 == STATUS_TIMER => self.step_bar(),
             NEWCOMER_READY => self.welcome(),
             WM_TIMER if w.0 == PANEL_SCENE_TIMER => self.panel.scenery.step(),
-            TRAY_CHANGED => if self.tray_list.is_open { self.show_tray_list() } else { Ok(()) },
+            TRAY_CHANGED => {
+                if self.tray_list.is_open {
+                    self.show_tray_list()
+                } else {
+                    Ok(())
+                }
+            }
             WM_TIMER if w.0 == TIP_TIMER => self.show_tip(),
-            WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => { self.tray_list.hide(); Ok(()) }
+            WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => {
+                self.tray_list.hide();
+                Ok(())
+            }
             FACTS_READY => self.update_facts(),
             FRAME => self.step_motion(),
             SCREEN_CHANGED => self.screen_changed(),
@@ -1476,17 +1835,25 @@ impl Dock {
                 return Some(part.map_or((Ok(()), None), |part| self.click(part)));
             }
             WM_RBUTTONUP => return Some((Ok(()), self.right_click(x, y))),
-            WM_CAPTURECHANGED => { self.end_drag(); Ok(()) }
+            WM_CAPTURECHANGED => {
+                self.end_drag();
+                Ok(())
+            }
             EDGE_NEWS => {
                 match w.0 as u32 {
                     ABN_FULLSCREENAPP => self.full_screen = l.0 != 0,
-                    ABN_POSCHANGED => { let _ = unsafe { PostMessageW(self.input, SCREEN_CHANGED, None, None) }; }
+                    ABN_POSCHANGED => {
+                        let _ = unsafe { PostMessageW(self.input, SCREEN_CHANGED, None, None) };
+                    }
                     _ => (),
                 }
                 Ok(())
             }
             // Windows is shutting down or the person signs out, and will not wait for long.
-            WM_ENDSESSION if w.0 != 0 => { self.taskbar.show(&mut self.settings, true); Ok(()) }
+            WM_ENDSESSION if w.0 != 0 => {
+                self.taskbar.show(&mut self.settings, true);
+                Ok(())
+            }
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
                 let _ = unsafe { PostMessageW(self.input, SCREEN_CHANGED, None, None) };
                 Ok(())
@@ -1502,7 +1869,13 @@ fn middle(place: RECT) -> (i32, i32) {
 }
 
 fn window_entries(app: &DockItem) -> Vec<Entry<Action>> {
-    let short = |title: &str| if title.chars().count() > 60 { title.chars().take(60).chain(['…']).collect() } else { title.to_string() };
+    let short = |title: &str| {
+        if title.chars().count() > 60 {
+            title.chars().take(60).chain(['…']).collect()
+        } else {
+            title.to_string()
+        }
+    };
     app.windows.iter().map(|open| Entry::new(short(&open.title), Action::Show(open.window))).collect()
 }
 

@@ -16,7 +16,11 @@ pub fn read(installed: &[(String, String)]) -> Vec<String> {
 
 fn export(file: &Path) -> Option<Vec<u8>> {
     let command = format!("Export-StartLayout -Path '{}'", file.to_string_lossy().replace('\'', "''"));
-    let mut export = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &command]).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+    let mut export = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &command])
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+        .ok()?;
     let start = Instant::now();
     while export.try_wait().ok()?.is_none() {
         if start.elapsed() > Duration::from_secs(15) {
@@ -36,7 +40,8 @@ fn parse(text: &[u8], installed: &[(String, String)]) -> Option<Vec<String>> {
         let id = id.to_lowercase();
         // Desktop apps are listed by their shortcut.
         let shortcut = id.strip_suffix(".lnk").map(|path| path.rsplit('\\').next().unwrap_or(path));
-        let app = installed.iter().find(|(key, name)| key.to_lowercase() == id || shortcut == Some(&name.to_lowercase()));
+        let app =
+            installed.iter().find(|(key, name)| key.to_lowercase() == id || shortcut == Some(&name.to_lowercase()));
         if let Some((key, _)) = app.filter(|(key, _)| !pins.contains(key)) {
             pins.push(key.clone());
         }
@@ -50,7 +55,8 @@ mod tests {
 
     #[test]
     fn knows_apps_by_id_or_by_shortcut() {
-        let installed = [("Brave", "Brave"), ("App!Id", "Photos"), ("X", "Other")].map(|(key, name)| (key.to_string(), name.to_string()));
+        let installed = [("Brave", "Brave"), ("App!Id", "Photos"), ("X", "Other")]
+            .map(|(key, name)| (key.to_string(), name.to_string()));
         let text = br#"{"pinnedList":[{"desktopAppLink":"%ALLUSERSPROFILE%\\Start Menu\\Brave.lnk"},{"packagedAppId":"app!id"},{"packagedAppId":"Advert!App"},{"packagedAppId":"App!Id"}]}"#;
         assert_eq!(parse(text, &installed).unwrap(), ["Brave", "App!Id"]);
         assert_eq!(parse(b"nonsense", &installed), None);

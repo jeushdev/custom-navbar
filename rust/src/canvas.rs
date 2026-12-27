@@ -5,7 +5,11 @@ pub type Rows = [&'static str];
 
 /// Pixels as plain 0xAARRGGBB.
 #[derive(Clone, PartialEq)]
-pub struct Canvas { pub width: i32, pub height: i32, pub pixels: Vec<u32> }
+pub struct Canvas {
+    pub width: i32,
+    pub height: i32,
+    pub pixels: Vec<u32>,
+}
 
 impl Canvas {
     pub fn new(width: i32, height: i32) -> Self {
@@ -47,10 +51,13 @@ impl Canvas {
 
     /// The pixels with their colors multiplied by their opacity, as Windows wants them.
     pub fn premultiplied(&self) -> Vec<u32> {
-        self.pixels.iter().map(|pixel| {
-            let [alpha, r, g, b] = pixel.to_be_bytes().map(u32::from);
-            u32::from_be_bytes([alpha, times(r, alpha), times(g, alpha), times(b, alpha)].map(|part| part as u8))
-        }).collect()
+        self.pixels
+            .iter()
+            .map(|pixel| {
+                let [alpha, r, g, b] = pixel.to_be_bytes().map(u32::from);
+                u32::from_be_bytes([alpha, times(r, alpha), times(g, alpha), times(b, alpha)].map(|part| part as u8))
+            })
+            .collect()
     }
 
     pub fn erase(&mut self, x: i32, y: i32) {
@@ -82,7 +89,15 @@ impl Canvas {
                     continue;
                 }
                 let shade = (x as f64 * 0.5 + y as f64) / radius + (noise % 5) as f64 * 0.12 - 0.24;
-                let ink = if shade < -0.6 { b'l' } else if shade < 0.1 { b'p' } else if shade < 0.65 { b'q' } else { b'Q' };
+                let ink = if shade < -0.6 {
+                    b'l'
+                } else if shade < 0.1 {
+                    b'p'
+                } else if shade < 0.65 {
+                    b'q'
+                } else {
+                    b'Q'
+                };
                 self.dot(center_x + x as f64, center_y + y as f64, ink);
             }
         }
@@ -94,7 +109,8 @@ fn times(part: u32, by: u32) -> u32 {
 }
 
 fn mix(over: u32, under: u32) -> u32 {
-    let ([alpha, over @ ..], [beta, under @ ..]) = (over.to_be_bytes().map(u32::from), under.to_be_bytes().map(u32::from));
+    let ([alpha, over @ ..], [beta, under @ ..]) =
+        (over.to_be_bytes().map(u32::from), under.to_be_bytes().map(u32::from));
     let behind = times(beta, 255 - alpha);
     let all = alpha + behind;
     if all == 0 {
@@ -107,11 +123,31 @@ fn mix(over: u32, under: u32) -> u32 {
 pub fn color(ink: u8) -> u32 {
     match ink {
         b'x' => 0x38ffffff,
-        b'w' => 0xfff6f8fc, b's' => 0xffc3d0e2, b'i' => 0xffa9cdec, b'k' => 0xff2b2f38, b'o' => 0xffe8804a,
-        b'r' => 0xffd9573f, b'g' => 0xff6cc24a, b'G' => 0xff3f8f35, b'd' => 0xff8a5a3a, b'D' => 0xff6b432a,
-        b'y' => 0xfff4c542, b'p' => 0xfff7b6cc, b'q' => 0xffe58bae, b'l' => 0xffffe3ec, b'b' => 0xff6e4536,
-        b'B' => 0xff523126, b't' => 0xff9aa3ad, b'T' => 0xff6f7882, b'e' => 0xff2f6b4a, b'c' => 0xffefe2cc,
-        b'a' => 0xff93654a, b'Q' => 0xffc4648f, b'R' => 0xffa83a2c, b'u' => 0xff4f93c4, b'U' => 0xff35709c,
+        b'w' => 0xfff6f8fc,
+        b's' => 0xffc3d0e2,
+        b'i' => 0xffa9cdec,
+        b'k' => 0xff2b2f38,
+        b'o' => 0xffe8804a,
+        b'r' => 0xffd9573f,
+        b'g' => 0xff6cc24a,
+        b'G' => 0xff3f8f35,
+        b'd' => 0xff8a5a3a,
+        b'D' => 0xff6b432a,
+        b'y' => 0xfff4c542,
+        b'p' => 0xfff7b6cc,
+        b'q' => 0xffe58bae,
+        b'l' => 0xffffe3ec,
+        b'b' => 0xff6e4536,
+        b'B' => 0xff523126,
+        b't' => 0xff9aa3ad,
+        b'T' => 0xff6f7882,
+        b'e' => 0xff2f6b4a,
+        b'c' => 0xffefe2cc,
+        b'a' => 0xff93654a,
+        b'Q' => 0xffc4648f,
+        b'R' => 0xffa83a2c,
+        b'u' => 0xff4f93c4,
+        b'U' => 0xff35709c,
         _ => unreachable!("no color {}", ink as char),
     }
 }

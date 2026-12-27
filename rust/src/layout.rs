@@ -11,11 +11,30 @@ pub const BORDER: f32 = 1.5;
 pub const CELL: (f32, f32) = (36.0, 38.0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Part { Start, Search, App(usize), Line, Music, Previous, PlayPause, Next, Usage, Tray, Status, Clock }
+pub enum Part {
+    Start,
+    Search,
+    App(usize),
+    Line,
+    Music,
+    Previous,
+    PlayPause,
+    Next,
+    Usage,
+    Tray,
+    Status,
+    Clock,
+}
 
 /// A part with its size, and the free space before and after it.
 #[derive(Clone, Copy, Debug)]
-pub struct Item { pub part: Part, pub width: f32, pub height: f32, pub before: f32, pub after: f32 }
+pub struct Item {
+    pub part: Part,
+    pub width: f32,
+    pub height: f32,
+    pub before: f32,
+    pub after: f32,
+}
 
 impl Item {
     pub fn new(part: Part, width: f32, height: f32) -> Self {
@@ -27,7 +46,11 @@ impl Item {
     }
 }
 
-pub struct Layout { pub width: f32, pub height: f32, pub places: Vec<(Part, Place)> }
+pub struct Layout {
+    pub width: f32,
+    pub height: f32,
+    pub places: Vec<(Part, Place)>,
+}
 
 pub fn is_upright(edge: DockEdge) -> bool {
     matches!(edge, DockEdge::Left | DockEdge::Right)
@@ -50,11 +73,21 @@ pub fn arrange(upright: bool, items: &[Item]) -> Layout {
         at += item.after + if upright { item.height } else { item.width };
     }
     let length = (at + padding).ceil();
-    if upright { Layout { width: THICKNESS, height: length, places } } else { Layout { width: length, height: THICKNESS, places } }
+    if upright {
+        Layout { width: THICKNESS, height: length, places }
+    } else {
+        Layout { width: length, height: THICKNESS, places }
+    }
 }
 
 /// The top left corner of a dock of this size, in pixels, somewhere along its edge of the area.
-pub fn corner(edge: DockEdge, along: Along, (left, top, right, bottom): (i32, i32, i32, i32), (width, height): (i32, i32), gap: i32) -> (i32, i32) {
+pub fn corner(
+    edge: DockEdge,
+    along: Along,
+    (left, top, right, bottom): (i32, i32, i32, i32),
+    (width, height): (i32, i32),
+    gap: i32,
+) -> (i32, i32) {
     let place = |from: i32, to: i32, long: i32| match along {
         Along::Start => from + gap,
         Along::Middle => from + (to - from - long) / 2,
@@ -73,7 +106,10 @@ pub fn corner(edge: DockEdge, along: Along, (left, top, right, bottom): (i32, i3
 mod tests {
     use super::*;
 
-    const ITEMS: [Item; 2] = [Item { part: Part::Start, width: 36.0, height: 38.0, before: 0.0, after: 0.0 }, Item { part: Part::Line, width: 1.5, height: 22.0, before: 8.0, after: 8.0 }];
+    const ITEMS: [Item; 2] = [
+        Item { part: Part::Start, width: 36.0, height: 38.0, before: 0.0, after: 0.0 },
+        Item { part: Part::Line, width: 1.5, height: 22.0, before: 8.0, after: 8.0 },
+    ];
 
     #[test]
     fn goes_along_the_dock() {

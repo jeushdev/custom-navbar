@@ -12,27 +12,38 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Globalization::*;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMessageW};
 
 /// Every how many seconds it asks again for what costs a lot to ask.
 const CLOSE_LOOK: u64 = 5;
 
 /// What the dock asks of the thread.
-pub enum Ask { Pinned(Vec<String>), Previous, PlayOrPause, Next, LookAgainSoon }
+pub enum Ask {
+    Pinned(Vec<String>),
+    Previous,
+    PlayOrPause,
+    Next,
+    LookAgainSoon,
+}
 
-pub struct Watch { ask: Sender<Ask>, facts: Receiver<Facts> }
+pub struct Watch {
+    ask: Sender<Ask>,
+    facts: Receiver<Facts>,
+}
 
 impl Watch {
     /// Sends the message to the window whenever there are new facts.
     pub fn start(pinned: Vec<String>, tell: Window, message: u32) -> Self {
         let (send, facts) = channel();
         let (ask, asked) = channel();
-        thread::spawn(move || run(pinned, asked, |facts| {
-            send.send(facts).is_ok() && unsafe { PostMessageW(tell.handle(), message, None, None) }.is_ok()
-        }));
+        thread::spawn(move || {
+            run(pinned, asked, |facts| {
+                send.send(facts).is_ok() && unsafe { PostMessageW(tell.handle(), message, None, None) }.is_ok()
+            })
+        });
         Watch { ask, facts }
     }
 
@@ -90,11 +101,17 @@ fn run(mut pinned: Vec<String>, asked: Receiver<Ask>, tell: impl Fn(Facts) -> bo
         match asked.recv_timeout(Duration::from_secs(1)) {
             Ok(ask) => {
                 let _ = match (ask, &media) {
-                    (Ask::Pinned(keys), _) => { pinned = keys; Ok(true) }
+                    (Ask::Pinned(keys), _) => {
+                        pinned = keys;
+                        Ok(true)
+                    }
                     (Ask::Previous, Some(media)) => media.previous(),
                     (Ask::PlayOrPause, Some(media)) => media.play_or_pause(),
                     (Ask::Next, Some(media)) => media.next(),
-                    (Ask::LookAgainSoon, _) => { thread::sleep(Duration::from_millis(250)); Ok(true) }
+                    (Ask::LookAgainSoon, _) => {
+                        thread::sleep(Duration::from_millis(250));
+                        Ok(true)
+                    }
                     (_, None) => Ok(false),
                 };
             }
@@ -106,7 +123,11 @@ fn run(mut pinned: Vec<String>, asked: Receiver<Ask>, tell: impl Fn(Facts) -> bo
 
 fn time_left(seconds: i64) -> String {
     let minutes = seconds / 60;
-    if minutes >= 60 { format!("{}h {}m", minutes / 60, minutes % 60) } else { format!("{minutes}m") }
+    if minutes >= 60 {
+        format!("{}h {}m", minutes / 60, minutes % 60)
+    } else {
+        format!("{minutes}m")
+    }
 }
 
 fn is_own(window: Window) -> bool {
@@ -117,7 +138,11 @@ fn is_own(window: Window) -> bool {
 
 /// The time and date now, the way the person's own Windows writes them, or shorter for an upright dock.
 pub fn clock(upright: bool) -> (String, String) {
-    if upright { (time(None, w!("h:mm")), date(None, w!("d MMM"))) } else { (time(None, PCWSTR::null()), date(None, w!("ddd d MMM"))) }
+    if upright {
+        (time(None, w!("h:mm")), date(None, w!("d MMM")))
+    } else {
+        (time(None, PCWSTR::null()), date(None, w!("ddd d MMM")))
+    }
 }
 
 /// The hour of the day, with the minutes as a part of it.
@@ -134,7 +159,9 @@ fn time(at: Option<&SYSTEMTIME>, format: PCWSTR) -> String {
 
 fn date(at: Option<&SYSTEMTIME>, format: PCWSTR) -> String {
     let mut text = [0u16; 64];
-    let length = unsafe { GetDateFormatEx(None, ENUM_DATE_FORMATS_FLAGS(0), at.map(|at| at as *const _), format, Some(&mut text), None) };
+    let length = unsafe {
+        GetDateFormatEx(None, ENUM_DATE_FORMATS_FLAGS(0), at.map(|at| at as *const _), format, Some(&mut text), None)
+    };
     String::from_utf16_lossy(&text[..(length as usize).saturating_sub(1)])
 }
 

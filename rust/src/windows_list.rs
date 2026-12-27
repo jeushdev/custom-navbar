@@ -37,7 +37,9 @@ impl Window {
             }
             let style = WINDOW_EX_STYLE(GetWindowLongPtrW(self.handle(), GWL_EXSTYLE) as u32);
             let is_owned = GetWindow(self.handle(), GW_OWNER).is_ok_and(|owner| !owner.is_invalid());
-            if !style.contains(WS_EX_APPWINDOW) && (style.contains(WS_EX_TOOLWINDOW) || style.contains(WS_EX_NOACTIVATE) || is_owned) {
+            if !style.contains(WS_EX_APPWINDOW)
+                && (style.contains(WS_EX_TOOLWINDOW) || style.contains(WS_EX_NOACTIVATE) || is_owned)
+            {
                 return false;
             }
             // Suspended Store apps and windows on other desktops stay "visible" but are cloaked.
@@ -64,7 +66,8 @@ impl Window {
 
     pub fn attribute<T: Default>(self, which: DWMWINDOWATTRIBUTE) -> Option<T> {
         let mut value = T::default();
-        unsafe { DwmGetWindowAttribute(self.handle(), which, &mut value as *mut T as _, size_of::<T>() as u32) }.ok()?;
+        unsafe { DwmGetWindowAttribute(self.handle(), which, &mut value as *mut T as _, size_of::<T>() as u32) }
+            .ok()?;
         Some(value)
     }
 
@@ -80,7 +83,8 @@ impl Window {
     /// The ID Windows groups this window by: set on the window itself, or by the app's Store package.
     pub fn app_id(self) -> Option<String> {
         let own = unsafe {
-            SHGetPropertyStoreForWindow::<_, IPropertyStore>(self.handle()).and_then(|store| store.GetValue(&PKEY_AppUserModel_ID))
+            SHGetPropertyStoreForWindow::<_, IPropertyStore>(self.handle())
+                .and_then(|store| store.GetValue(&PKEY_AppUserModel_ID))
         };
         if let Some(id) = own.ok().map(|value| value.to_string()).filter(|id| !id.is_empty()) {
             return Some(id);
@@ -132,10 +136,21 @@ impl Window {
         const SMALL_FROM_CLASS: usize = 2;
         let asked = [ICON_BIG as usize, SMALL_FROM_CLASS, ICON_SMALL as usize].into_iter().map(|size| {
             let mut answer = 0;
-            unsafe { SendMessageTimeoutW(self.handle(), WM_GETICON, WPARAM(size), LPARAM(0), SMTO_ABORTIFHUNG, 100, Some(&mut answer)) };
+            unsafe {
+                SendMessageTimeoutW(
+                    self.handle(),
+                    WM_GETICON,
+                    WPARAM(size),
+                    LPARAM(0),
+                    SMTO_ABORTIFHUNG,
+                    100,
+                    Some(&mut answer),
+                )
+            };
             answer
         });
-        let of_class = [GCLP_HICON, GCLP_HICONSM].into_iter().map(|which| unsafe { GetClassLongPtrW(self.handle(), which) });
+        let of_class =
+            [GCLP_HICON, GCLP_HICONSM].into_iter().map(|which| unsafe { GetClassLongPtrW(self.handle(), which) });
         let found = asked.chain(of_class).find(|icon| *icon != 0)?;
         icon::copy(HICON(found as *mut c_void))
     }
@@ -148,7 +163,8 @@ fn each(mut visit: impl FnMut(Window) -> bool) {
         visit(Window(window.0 as isize)).into()
     }
     let mut visit: &mut dyn FnMut(Window) -> bool = &mut visit;
-    let _ = unsafe { EnumWindows(Some(next), LPARAM(&mut visit as *mut _ as isize)) }; // Stopping early counts as an error.
+    let _ = unsafe { EnumWindows(Some(next), LPARAM(&mut visit as *mut _ as isize)) };
+    // Stopping early counts as an error.
 }
 
 pub fn windows_of_class(class: &str) -> Vec<Window> {

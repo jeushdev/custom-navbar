@@ -7,13 +7,23 @@ use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Power { Lock, Sleep, SignOut, Restart, ShutDown }
+pub enum Power {
+    Lock,
+    Sleep,
+    SignOut,
+    Restart,
+    ShutDown,
+}
 
 impl Power {
     pub fn run(self) {
         match self {
-            Power::Lock => { let _ = unsafe { LockWorkStation() }; }
-            Power::Sleep => { thread::spawn(|| unsafe { SetSuspendState(false, false, false) }); }
+            Power::Lock => {
+                let _ = unsafe { LockWorkStation() };
+            }
+            Power::Sleep => {
+                thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
+            }
             Power::SignOut => shutdown(&["/l"]),
             Power::Restart => shutdown(&["/r", "/t", "0"]),
             Power::ShutDown => shutdown(&["/s", "/hybrid", "/t", "0"]),

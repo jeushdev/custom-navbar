@@ -10,13 +10,13 @@ const FREE: (f64, f64) = (260.0, 15.0);
 type Point = (f64, f64);
 
 pub struct Motion {
-    away: Point,          // How far it goes to hide.
-    hidden: f64,          // 0 is in place, 1 is off the screen.
-    from: f64,            // Where the current slide started.
-    slide: Option<f64>,   // Seconds since then.
+    away: Point,        // How far it goes to hide.
+    hidden: f64,        // 0 is in place, 1 is off the screen.
+    from: f64,          // Where the current slide started.
+    slide: Option<f64>, // Seconds since then.
     shows: bool,
     anchor: Option<Point>, // Where the mouse took hold of it.
-    reach: f64,           // Pulls less and less, the further the mouse goes compared to this.
+    reach: f64,            // Pulls less and less, the further the mouse goes compared to this.
     x: Axis,
     y: Axis,
 }
@@ -35,7 +35,17 @@ struct Axis {
 impl Motion {
     /// Starts hidden.
     pub fn new(scale: f64) -> Self {
-        Motion { away: (0.0, 0.0), hidden: 1.0, from: 1.0, slide: None, shows: false, anchor: None, reach: 1100.0 * scale, x: Axis::default(), y: Axis::default() }
+        Motion {
+            away: (0.0, 0.0),
+            hidden: 1.0,
+            from: 1.0,
+            slide: None,
+            shows: false,
+            anchor: None,
+            reach: 1100.0 * scale,
+            x: Axis::default(),
+            y: Axis::default(),
+        }
     }
 
     pub fn is_moving(&self) -> bool {
@@ -77,7 +87,11 @@ impl Motion {
         if let Some(time) = &mut self.slide {
             *time += seconds;
             let done = (*time / if self.shows { SHOW_TIME } else { HIDE_TIME }).min(1.0);
-            self.hidden = if self.shows { self.from * (1.0 - pop_up(done)) } else { self.from + (1.0 - self.from) * done.powi(3) };
+            self.hidden = if self.shows {
+                self.from * (1.0 - pop_up(done))
+            } else {
+                self.from + (1.0 - self.from) * done.powi(3)
+            };
             if done >= 1.0 {
                 self.slide = None;
             }
@@ -103,7 +117,10 @@ impl Motion {
     }
 
     fn position(&self) -> (i32, i32) {
-        ((self.hidden * self.away.0 + self.x.pull).round() as i32, (self.hidden * self.away.1 + self.y.pull).round() as i32)
+        (
+            (self.hidden * self.away.0 + self.x.pull).round() as i32,
+            (self.hidden * self.away.1 + self.y.pull).round() as i32,
+        )
     }
 }
 

@@ -6,8 +6,19 @@ use std::f64::consts::PI;
 
 type Sprite = &'static [&'static str];
 const SNOWMAN: Sprite = &[
-    "...kkkk...", "...kkkk...", "..kkkkkk..", "...wwww...", "..wkwwkw..", "..wwoooo..", "..rrrrrr..",
-    ".wwwwrrws.", ".wwkwrrws.", "wwwwwwwwws", "wwwkwwwwss", "wwwwwwwwss", ".wwwwwwss.",
+    "...kkkk...",
+    "...kkkk...",
+    "..kkkkkk..",
+    "...wwww...",
+    "..wkwwkw..",
+    "..wwoooo..",
+    "..rrrrrr..",
+    ".wwwwrrws.",
+    ".wwkwrrws.",
+    "wwwwwwwwws",
+    "wwwkwwwwss",
+    "wwwwwwwwss",
+    ".wwwwwwss.",
 ];
 const BOLT: Sprite = &["..y", ".y.", "yyy", ".y.", "y.."];
 const BELL: Sprite = &["...y...", "..yyy..", ".ywyyy.", ".yyyyy.", ".yyyyy.", "yyyyyyy", "...o..."];
@@ -74,12 +85,26 @@ fn cherry_tree(on: &mut Canvas, x: i32, y: i32, charge: f64) {
     on.fill(x + 2, y - 6, b'b', 2, 1);
     on.fill(x + 6, y - 7, b'b', 2, 1);
     on.fill(x + 3, y, b'b', 4, 1);
-    let mut blossoms: Vec<(i32, i32, i32)> = (0..7).flat_map(|row| (0..10).map(move |column| (column, row, (column * 7 + row * 13) % 17)))
-        .filter(|(column, row, _)| (*column as f64 - 4.5).powi(2) / 24.0 + (*row as f64 - 3.0).powi(2) / 11.0 <= 1.0).collect();
+    let mut blossoms: Vec<(i32, i32, i32)> = (0..7)
+        .flat_map(|row| (0..10).map(move |column| (column, row, (column * 7 + row * 13) % 17)))
+        .filter(|(column, row, _)| (*column as f64 - 4.5).powi(2) / 24.0 + (*row as f64 - 3.0).powi(2) / 11.0 <= 1.0)
+        .collect();
     blossoms.sort_by_key(|(_, _, order)| *order);
     let left = round(blossoms.len() as f64 * charge) as usize;
     for (column, row, order) in blossoms.into_iter().take(left) {
-        on.fill(x + column, y - 12 + row, if order % 4 == 0 { b'q' } else if row < 2 { b'l' } else { b'p' }, 1, 1);
+        on.fill(
+            x + column,
+            y - 12 + row,
+            if order % 4 == 0 {
+                b'q'
+            } else if row < 2 {
+                b'l'
+            } else {
+                b'p'
+            },
+            1,
+            1,
+        );
     }
     if charge < 0.95 {
         for fallen in [1, 8, 3].into_iter().take(((1.0 - charge) * 3.0).ceil() as usize) {
@@ -102,7 +127,13 @@ pub fn glow(on: &mut Canvas, scene: SceneKind, x: i32, bottom: i32, left: f64, t
                 let sway = (tick as f64 * 0.7 + j as f64 * 0.8).sin() * up * 1.3;
                 let mut i = (-half).ceil();
                 while i <= half {
-                    let ink = if i.abs() < half * 0.45 && up < 0.55 { b'w' } else if i.abs() < half * 0.75 && up < 0.75 { b'y' } else { b'o' };
+                    let ink = if i.abs() < half * 0.45 && up < 0.55 {
+                        b'w'
+                    } else if i.abs() < half * 0.75 && up < 0.75 {
+                        b'y'
+                    } else {
+                        b'o'
+                    };
                     on.fill(x as f64 + 4.5 + i + sway, y - 2 - j, ink, 1, 1);
                     i += 1.0;
                 }
@@ -175,9 +206,18 @@ pub fn signal(on: &mut Canvas, scene: SceneKind, bottom: i32, bars: i32) {
 /// A bell, a singing bird or a wind chime, with up to three waves of sound. It is 14 wide.
 pub fn volume(on: &mut Canvas, scene: SceneKind, bottom: i32, percent: i32, tick: i32) {
     let sways = percent > 0 && scene != Grass;
-    let sprite = match scene { Snow => BELL, Grass => BIRD, CherryBlossom => CHIME };
+    let sprite = match scene {
+        Snow => BELL,
+        Grass => BIRD,
+        CherryBlossom => CHIME,
+    };
     on.sprite(sprite, if sways { round((tick as f64 / 3.0).sin() * 0.6) } else { 0 }, bottom);
-    let waves = match percent { 0 => 0, 1..34 => 1, 34..67 => 2, _ => 3 };
+    let waves = match percent {
+        0 => 0,
+        1..34 => 1,
+        34..67 => 2,
+        _ => 3,
+    };
     for i in 0..3 {
         on.fill(8 + i * 2, bottom - 3 - i, if i < waves { b'w' } else { b'x' }, 1, 1 + i * 2);
     }
@@ -204,14 +244,20 @@ pub fn sky(on: &mut Canvas, hour: f64, size: i32) {
     }
 
     let is_day = (SUNRISE..SUNSET).contains(&hour);
-    let across = if is_day { (hour - SUNRISE) / (SUNSET - SUNRISE) } else { (hour + 24.0 - SUNSET) % 24.0 / (24.0 - SUNSET + SUNRISE) };
-    let (left, top) = (1.0 + across * (width - size - 2) as f64, height as f64 * 0.62 - (across * PI).sin() * height as f64 * 0.5);
+    let across = if is_day {
+        (hour - SUNRISE) / (SUNSET - SUNRISE)
+    } else {
+        (hour + 24.0 - SUNSET) % 24.0 / (24.0 - SUNSET + SUNRISE)
+    };
+    let (left, top) =
+        (1.0 + across * (width - size - 2) as f64, height as f64 * 0.62 - (across * PI).sin() * height as f64 * 0.5);
     let (middle, size_f) = ((size - 1) as f64 / 2.0, size as f64);
     for y in 0..size {
         for x in 0..size {
             let (dx, dy) = (x as f64 - middle, y as f64 - middle);
             let inside = dx.powi(2) + dy.powi(2) <= size_f * size_f / 4.0;
-            let shadow = !is_day && (dx - size_f * 0.35).powi(2) + (dy + size_f * 0.15).powi(2) <= (size_f * 0.42).powi(2);
+            let shadow =
+                !is_day && (dx - size_f * 0.35).powi(2) + (dy + size_f * 0.15).powi(2) <= (size_f * 0.42).powi(2);
             if inside && !shadow {
                 on.fill(round(left) + x, round(top) + y, if is_day { b'y' } else { b'c' }, 1, 1);
             }
@@ -224,7 +270,11 @@ pub fn battery_scene(on: &mut Canvas, scene: SceneKind, charge: f64, plugged_in:
     const GROUND: i32 = 24;
     sky(on, hour, 7);
     let (width, height) = (on.width, on.height);
-    let layers = match scene { Snow => b"wss", Grass => b"gGd", CherryBlossom => b"pqG" };
+    let layers = match scene {
+        Snow => b"wss",
+        Grass => b"gGd",
+        CherryBlossom => b"pqG",
+    };
     for x in 0..width {
         let top = GROUND + round(0.7 * (x as f64 / 7.0).sin());
         for (down, ink) in (0..).zip(layers) {
@@ -238,13 +288,25 @@ pub fn battery_scene(on: &mut Canvas, scene: SceneKind, charge: f64, plugged_in:
 }
 
 fn standing_thing(scene: SceneKind) -> Sprite {
-    match scene { Snow => PINE, Grass => FLOWER, CherryBlossom => SMALL_CHERRY }
+    match scene {
+        Snow => PINE,
+        Grass => FLOWER,
+        CherryBlossom => SMALL_CHERRY,
+    }
 }
 
 /// A switch of 14 by 7, with a snowball, a ladybug or a blossom as its knob.
 pub fn switch(on: &mut Canvas, scene: SceneKind, is_on: bool, accent: u32) {
     on.fill_color(1, 2, if is_on { 0x99000000 | accent & 0xffffff } else { 0x38ffffff }, 12, 3);
-    on.sprite(match scene { Snow => SNOWBALL, Grass => LADYBUG, CherryBlossom => BLOSSOM }, if is_on { 9 } else { 0 }, 5);
+    on.sprite(
+        match scene {
+            Snow => SNOWBALL,
+            Grass => LADYBUG,
+            CherryBlossom => BLOSSOM,
+        },
+        if is_on { 9 } else { 0 },
+        5,
+    );
 }
 
 /// The volume as a snowball that grows as it rolls, a caterpillar that gets longer or a branch that blossoms.
@@ -259,7 +321,13 @@ pub fn volume_slider(on: &mut Canvas, scene: SceneKind, value: f64) {
             for y in -4..=4 {
                 for x in -4..=4 {
                     if (x * x + y * y) as f64 <= radius * radius + 0.4 {
-                        on.fill(end + x, 8.0 - radius + y as f64, if (x + y) as f64 > radius * 0.8 { b's' } else { b'w' }, 1, 1);
+                        on.fill(
+                            end + x,
+                            8.0 - radius + y as f64,
+                            if (x + y) as f64 > radius * 0.8 { b's' } else { b'w' },
+                            1,
+                            1,
+                        );
                     }
                 }
             }
@@ -345,11 +413,29 @@ pub fn standing_edge(on: &mut Canvas, scene: SceneKind, with_things: bool) {
         let wave = |long: f64, start: f64| (x as f64 / long + start).sin();
         match scene {
             Snow => {
-                let rounding = match from_end { 0 => 4, 1 => 2, 2 => 1, _ => 0 };
-                let top = (EDGE - 1).min(round(EDGE as f64 - 2.0 - 1.2 * wave(9.0, 0.0) - 0.8 * wave(4.0, 2.0))) + rounding;
+                let rounding = match from_end {
+                    0 => 4,
+                    1 => 2,
+                    2 => 1,
+                    _ => 0,
+                };
+                let top =
+                    (EDGE - 1).min(round(EDGE as f64 - 2.0 - 1.2 * wave(9.0, 0.0) - 0.8 * wave(4.0, 2.0))) + rounding;
                 surface[x as usize] = top;
                 for y in top..=EDGE + if from_end < 3 { 0 } else { ICICLES[x as usize % ICICLES.len()] } {
-                    on.fill(x, y, if y > EDGE { b'i' } else if y == EDGE { b's' } else { b'w' }, 1, 1);
+                    on.fill(
+                        x,
+                        y,
+                        if y > EDGE {
+                            b'i'
+                        } else if y == EDGE {
+                            b's'
+                        } else {
+                            b'w'
+                        },
+                        1,
+                        1,
+                    );
                 }
             }
             Grass => {
@@ -359,7 +445,21 @@ pub fn standing_edge(on: &mut Canvas, scene: SceneKind, with_things: bool) {
                 let top = EDGE + 1 - STEPS[x as usize / 8 % STEPS.len()];
                 surface[x as usize] = top;
                 for y in top..=EDGE + 1 {
-                    on.fill(x, y, if y == top { b'g' } else if y == top + 1 { b'G' } else if (x * 5 + y * 3) % 7 == 0 { b'D' } else { b'd' }, 1, 1);
+                    on.fill(
+                        x,
+                        y,
+                        if y == top {
+                            b'g'
+                        } else if y == top + 1 {
+                            b'G'
+                        } else if (x * 5 + y * 3) % 7 == 0 {
+                            b'D'
+                        } else {
+                            b'd'
+                        },
+                        1,
+                        1,
+                    );
                 }
                 if x * 13 % 7 == 0 {
                     on.fill(x, top - 1 - x % 2, b'g', 1, 1 + x % 2);
@@ -369,7 +469,21 @@ pub fn standing_edge(on: &mut Canvas, scene: SceneKind, with_things: bool) {
                 let top = EDGE - (from_end / 2).min(round(3.0 * (0.6 + 0.4 * wave(11.0, 0.0))));
                 surface[x as usize] = top;
                 for y in top..=EDGE {
-                    on.fill(x, y, if y > top + 1 { b'G' } else if noise(x, y) % 5 == 0 { b'l' } else if y == top { b'p' } else { b'q' }, 1, 1);
+                    on.fill(
+                        x,
+                        y,
+                        if y > top + 1 {
+                            b'G'
+                        } else if noise(x, y) % 5 == 0 {
+                            b'l'
+                        } else if y == top {
+                            b'p'
+                        } else {
+                            b'q'
+                        },
+                        1,
+                        1,
+                    );
                 }
                 if noise(x, 5) % 9 == 0 {
                     on.fill(x, EDGE + 1 + noise(x, 6) % 2, b'p', 1, 1);
@@ -395,7 +509,19 @@ pub fn hanging_edge(on: &mut Canvas, scene: SceneKind) {
             Snow => {
                 let length = round(ICICLES[x as usize % ICICLES.len()] as f64 * 0.7);
                 for y in 0..=length {
-                    on.fill(x, y, if y == 0 { b's' } else if y == length && length > 3 { b'w' } else { b'i' }, 1, 1);
+                    on.fill(
+                        x,
+                        y,
+                        if y == 0 {
+                            b's'
+                        } else if y == length && length > 3 {
+                            b'w'
+                        } else {
+                            b'i'
+                        },
+                        1,
+                        1,
+                    );
                 }
             }
             Grass => {
@@ -403,7 +529,13 @@ pub fn hanging_edge(on: &mut Canvas, scene: SceneKind) {
                 on.fill(x, 1, if x % 3 == 0 { b'g' } else { b'G' }, 1, 1);
                 if noise(x, 1) % 5 == 0 {
                     for y in 0..3 + noise(x, 2) % 5 {
-                        on.fill(x + round(0.8 * (y as f64 / 2.0 + x as f64).sin()), 2 + y, if y % 3 == 1 { b'g' } else { b'G' }, 1, 1);
+                        on.fill(
+                            x + round(0.8 * (y as f64 / 2.0 + x as f64).sin()),
+                            2 + y,
+                            if y % 3 == 1 { b'g' } else { b'G' },
+                            1,
+                            1,
+                        );
                     }
                 }
                 if x % 17 == 9 {

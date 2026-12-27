@@ -15,11 +15,24 @@ pub const PROGRAM: &str = "dockcraft.exe";
 const RUN: &str = r"Microsoft\Windows\CurrentVersion\Run";
 const APPS: &str = r"Microsoft\Windows\CurrentVersion\Uninstall\Dockcraft";
 /// All that the dock writes beside its settings.
-const OWN_FILES: [&str; 6] = ["settings.json", "settings.unreadable.json", "widgets.json", "widgets.unreadable.json", "claude-usage.json", claude_code::KEPT];
+const OWN_FILES: [&str; 6] = [
+    "settings.json",
+    "settings.unreadable.json",
+    "widgets.json",
+    "widgets.unreadable.json",
+    "claude-usage.json",
+    claude_code::KEPT,
+];
 
 /// Where everything goes. Tests have places of their own.
 #[derive(Clone, Debug)]
-pub struct Places { pub folder: PathBuf, shortcut: PathBuf, settings: PathBuf, claude: PathBuf, registry: String }
+pub struct Places {
+    pub folder: PathBuf,
+    shortcut: PathBuf,
+    settings: PathBuf,
+    claude: PathBuf,
+    registry: String,
+}
 
 impl Places {
     pub fn usual() -> Self {
@@ -36,7 +49,13 @@ impl Places {
     /// Everything in this folder, with a part of the registry that nothing else reads.
     pub fn pretended(folder: &Path) -> Self {
         let name = folder.file_name().unwrap_or_default().to_string_lossy();
-        Places { folder: folder.join("program"), shortcut: folder.join("Dockcraft.lnk"), settings: folder.into(), claude: folder.join("claude"), registry: format!(r"Software\Dockcraft tests\{name}") }
+        Places {
+            folder: folder.join("program"),
+            shortcut: folder.join("Dockcraft.lnk"),
+            settings: folder.into(),
+            claude: folder.join("claude"),
+            registry: format!(r"Software\Dockcraft tests\{name}"),
+        }
     }
 
     /// Takes a test's part of the registry away.
@@ -64,7 +83,10 @@ impl Places {
         self.make_shortcut()?;
         let (key, path) = (self.key(APPS), self.program().to_string_lossy().into_owned());
         for (name, text) in [
-            ("DisplayName", NAME), ("DisplayVersion", env!("CARGO_PKG_VERSION")), ("DisplayIcon", &path), ("InstallLocation", &self.folder.to_string_lossy()),
+            ("DisplayName", NAME),
+            ("DisplayVersion", env!("CARGO_PKG_VERSION")),
+            ("DisplayIcon", &path),
+            ("InstallLocation", &self.folder.to_string_lossy()),
             ("UninstallString", &format!("\"{path}\" --uninstall")),
         ] {
             registry::write(&key, name, text)?;
@@ -99,9 +121,12 @@ impl Places {
     fn move_program_away(&self) {
         let program = self.program();
         if program.exists() && std::fs::remove_file(&program).is_err() {
-            let old = std::env::temp_dir().join(format!("dockcraft-old-{}-{}.tmp", std::process::id(), crate::usage::now()));
+            let old =
+                std::env::temp_dir().join(format!("dockcraft-old-{}-{}.tmp", std::process::id(), crate::usage::now()));
             if std::fs::rename(&program, old).is_err() {
-                let _ = std::fs::rename(&program, self.folder.join(format!("dockcraft-old-{}.tmp", crate::usage::now()))); // On another drive.
+                let _ =
+                    std::fs::rename(&program, self.folder.join(format!("dockcraft-old-{}.tmp", crate::usage::now())));
+                // On another drive.
             }
         }
     }
@@ -110,7 +135,8 @@ impl Places {
     fn close_running(&self) {
         let program = self.program().to_string_lossy().to_lowercase();
         for window in windows_of_class("Dockcraft") {
-            if window.title() != "Dockcraft" || window.process_path().is_none_or(|path| path.to_lowercase() != program) {
+            if window.title() != "Dockcraft" || window.process_path().is_none_or(|path| path.to_lowercase() != program)
+            {
                 continue;
             }
             unsafe {
@@ -172,15 +198,25 @@ mod tests {
         assert_eq!(std::fs::read(places.program()).unwrap(), b"new");
         assert_eq!(PathBuf::from(crate::files::target_of(&places.shortcut).unwrap()), places.program());
         assert!(places.starts_with_windows() && places.claude().unwrap().is_on(), "an update keeps the choices");
-        assert_eq!(registry::read(&places.key(APPS), "UninstallString").unwrap(), format!("\"{}\" --uninstall", places.program().display()));
+        assert_eq!(
+            registry::read(&places.key(APPS), "UninstallString").unwrap(),
+            format!("\"{}\" --uninstall", places.program().display())
+        );
 
         std::fs::write(folder.join("settings.json"), "{}").unwrap();
         std::fs::write(folder.join("mine.txt"), "").unwrap();
         places.remove(false).unwrap();
         assert!(folder.join("settings.json").exists() && !places.folder.exists() && !places.shortcut.exists());
-        assert!(!places.starts_with_windows() && !places.claude().unwrap().is_on() && registry::read(&places.key(APPS), "DisplayName").is_none());
+        assert!(
+            !places.starts_with_windows()
+                && !places.claude().unwrap().is_on()
+                && registry::read(&places.key(APPS), "DisplayName").is_none()
+        );
         places.remove(true).unwrap();
-        assert!(!folder.join("settings.json").exists() && folder.join("mine.txt").exists(), "only what is the dock's own goes");
+        assert!(
+            !folder.join("settings.json").exists() && folder.join("mine.txt").exists(),
+            "only what is the dock's own goes"
+        );
         Places::forget_pretended(&folder);
         std::fs::remove_dir_all(folder).unwrap();
     }

@@ -54,20 +54,52 @@ impl Card {
         unsafe {
             let module = GetModuleHandleW(None)?;
             let picture_class = w!("Dockcraft card picture");
-            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(usual), hInstance: module.into(), lpszClassName: picture_class, ..Default::default() });
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(usual),
+                hInstance: module.into(),
+                lpszClassName: picture_class,
+                ..Default::default()
+            });
             let style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
             let quiet = if takes_focus { WINDOW_EX_STYLE(0) } else { WS_EX_NOACTIVATE };
             let window = CreateWindowExW(style | quiet, class, class, WS_POPUP, 0, 0, 0, 0, None, None, module, None)?;
-            let seen = CreateWindowExW(style | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT, picture_class, picture_class, WS_POPUP, 0, 0, 0, 0, window, None, module, None)?;
+            let seen = CreateWindowExW(
+                style | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                picture_class,
+                picture_class,
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                window,
+                None,
+                module,
+                None,
+            )?;
             SetLayeredWindowAttributes(seen, COLORREF(0), 255, LWA_ALPHA)?;
             let yes = BOOL(1);
             DwmSetWindowAttribute(seen, DWMWA_USE_HOSTBACKDROPBRUSH, &yes as *const _ as _, 4)?;
-            let target = graphics.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(seen, false)?;
+            let target =
+                graphics.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(seen, false)?;
             let root = graphics.compositor.CreateContainerVisual()?;
             let all = graphics.compositor.CreateContainerVisual()?;
             root.Children()?.InsertAtTop(&all)?;
             target.SetRoot(&root)?;
-            Ok(Card { graphics: graphics.clone(), seen, window, all, surface: None, body: None, glass: None, built: None, was_shown: false, place: RECT::default(), is_shown: false, _target: target })
+            Ok(Card {
+                graphics: graphics.clone(),
+                seen,
+                window,
+                all,
+                surface: None,
+                body: None,
+                glass: None,
+                built: None,
+                was_shown: false,
+                place: RECT::default(),
+                is_shown: false,
+                _target: target,
+            })
         }
     }
 
@@ -86,7 +118,8 @@ impl Card {
             self.build(frame, width, height)?;
         }
         if moved || changed {
-            let (above, below) = if frame.hangs { (0, (ROOM_BELOW - 1) * frame.cell) } else { (ROOM_ABOVE * frame.cell, 0) };
+            let (above, below) =
+                if frame.hangs { (0, (ROOM_BELOW - 1) * frame.cell) } else { (ROOM_ABOVE * frame.cell, 0) };
             let quietly = SWP_NOACTIVATE | SWP_NOZORDER;
             unsafe {
                 SetWindowPos(self.window, None, place.left, place.top, width, height, quietly)?;
@@ -106,24 +139,41 @@ impl Card {
         (self.glass, self.body) = (None, Some(body.clone()));
         self.put_glass()?;
         let surface = self.graphics.surface(width as f32, height as f32)?;
-        self.graphics.sprite(&body, &compositor.CreateSurfaceBrushWithSurface(&surface)?.cast()?, Place { x: 0.0, y: 0.0, width: width as f32, height: height as f32 })?;
+        self.graphics.sprite(
+            &body,
+            &compositor.CreateSurfaceBrushWithSurface(&surface)?.cast()?,
+            Place { x: 0.0, y: 0.0, width: width as f32, height: height as f32 },
+        )?;
         self.surface = Some(surface);
 
         let Some(scene) = frame.scene else { return Ok(()) };
         let mut edge = Canvas::new(width / frame.cell, if frame.hangs { ROOM_BELOW } else { ROOM_ABOVE + OVERHANG });
-        if frame.hangs { hanging_edge(&mut edge, scene) } else { standing_edge(&mut edge, scene, frame.with_things) }
+        if frame.hangs {
+            hanging_edge(&mut edge, scene)
+        } else {
+            standing_edge(&mut edge, scene, frame.with_things)
+        }
         let (edge_width, edge_height) = ((edge.width * frame.cell) as f32, (edge.height * frame.cell) as f32);
         let picture = self.graphics.surface(edge_width, edge_height)?;
         let whole = Place { x: 0.0, y: 0.0, width: edge_width, height: edge_height };
         paint(&picture, |pen| pen.picture(&edge.premultiplied(), edge.width, edge.height, whole, true))?;
-        let at = Place { x: ((width as f32 - edge_width) / 2.0).round(), y: if frame.hangs { (height - frame.cell) as f32 } else { -above as f32 }, ..whole };
+        let at = Place {
+            x: ((width as f32 - edge_width) / 2.0).round(),
+            y: if frame.hangs { (height - frame.cell) as f32 } else { -above as f32 },
+            ..whole
+        };
         self.graphics.sprite(&body, &compositor.CreateSurfaceBrushWithSurface(&picture)?.cast()?, at)?;
         Ok(())
     }
 
     fn put_glass(&mut self) -> Result<()> {
         let (Some(body), Some((frame, style, (width, height)))) = (&self.body, self.built) else { return Ok(()) };
-        let glass = self.graphics.glass_with_corners(width as f32, height as f32, frame.scale, style.radius * frame.rounding)?;
+        let glass = self.graphics.glass_with_corners(
+            width as f32,
+            height as f32,
+            frame.scale,
+            style.radius * frame.rounding,
+        )?;
         if let Some(old) = self.glass.replace(glass.clone()) {
             body.Children()?.Remove(&old)?;
         }
@@ -137,7 +187,12 @@ impl Card {
 
     /// Draws only this place again. All that is there has to be drawn, but nothing outside of it changes.
     pub fn draw_part(&self, place: Place, draw: impl FnOnce(&Pen) -> Result<()>) -> Result<()> {
-        let part = RECT { left: place.x as i32, top: place.y as i32, right: (place.x + place.width).ceil() as i32, bottom: (place.y + place.height).ceil() as i32 };
+        let part = RECT {
+            left: place.x as i32,
+            top: place.y as i32,
+            right: (place.x + place.width).ceil() as i32,
+            bottom: (place.y + place.height).ceil() as i32,
+        };
         self.surface.as_ref().map_or(Ok(()), |surface| paint_part(surface, Some(part), draw))
     }
 
@@ -146,7 +201,11 @@ impl Card {
             return Ok(());
         }
         self.show_windows(SW_SHOWNOACTIVATE);
-        if std::mem::replace(&mut self.was_shown, true) { Ok(()) } else { self.put_glass() } // Glass that is made before the window shows stays dull.
+        if std::mem::replace(&mut self.was_shown, true) {
+            Ok(())
+        } else {
+            self.put_glass()
+        } // Glass that is made before the window shows stays dull.
     }
 
     pub fn hide(&mut self) {
@@ -164,7 +223,8 @@ impl Card {
     /// Lets it fade in while it slides this many pixels to its place.
     pub fn come_in(&self, from_below: f32) -> Result<()> {
         let compositor = &self.graphics.compositor;
-        let gently = compositor.CreateCubicBezierEasingFunction(Vector2 { X: 0.1, Y: 0.9 }, Vector2 { X: 0.2, Y: 1.0 })?;
+        let gently =
+            compositor.CreateCubicBezierEasingFunction(Vector2 { X: 0.1, Y: 0.9 }, Vector2 { X: 0.2, Y: 1.0 })?;
         for (what, from, to) in [(h!("Opacity"), 0.0, 1.0), (h!("Offset.Y"), from_below, 0.0)] {
             let change = compositor.CreateScalarKeyFrameAnimation()?;
             change.InsertKeyFrame(0.0, from)?;

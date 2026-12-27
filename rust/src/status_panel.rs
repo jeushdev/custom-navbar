@@ -45,19 +45,46 @@ fn links(has_languages: bool) -> Vec<(&'static str, Deed)> {
 
 /// What opens as a menu from the bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum List { Devices, Languages }
+pub enum List {
+    Devices,
+    Languages,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Control { WiFi, Bluetooth, Volume, Brightness, Link(usize) }
+pub enum Control {
+    WiFi,
+    Bluetooth,
+    Volume,
+    Brightness,
+    Link(usize),
+}
 
 /// What the dock should do after a click or a key.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Deed { Ask(Ask), Open(Flyout), Choose(List), OpenPage(&'static str), Dismiss }
+pub enum Deed {
+    Ask(Ask),
+    Open(Flyout),
+    Choose(List),
+    OpenPage(&'static str),
+    Dismiss,
+}
 
-struct Label { text: Text, x: f32, y: f32, color: u32 }
+struct Label {
+    text: Text,
+    x: f32,
+    y: f32,
+    color: u32,
+}
 
 #[derive(Clone, Copy)]
-struct Sizes { scene: SceneKind, big: bool, scale: f32, cell: i32, columns: i32, font: f32 }
+struct Sizes {
+    scene: SceneKind,
+    big: bool,
+    scale: f32,
+    cell: i32,
+    columns: i32,
+    font: f32,
+}
 
 pub struct StatusPanel {
     graphics: Graphics,
@@ -81,8 +108,22 @@ pub struct StatusPanel {
 impl StatusPanel {
     pub fn new(graphics: &Graphics) -> Result<Self> {
         Ok(StatusPanel {
-            graphics: graphics.clone(), card: Card::new(graphics, CLASS, true)?, sizes: None, picture: None, labels: vec![], controls: vec![], links: links(languages::has_several()),
-            facts: Facts::default(), radios: Radios::default(), waits: false, volume: 0.0, brightness: None, hovered: None, held: None, focused: None, tick: 0,
+            graphics: graphics.clone(),
+            card: Card::new(graphics, CLASS, true)?,
+            sizes: None,
+            picture: None,
+            labels: vec![],
+            controls: vec![],
+            links: links(languages::has_several()),
+            facts: Facts::default(),
+            radios: Radios::default(),
+            waits: false,
+            volume: 0.0,
+            brightness: None,
+            hovered: None,
+            held: None,
+            focused: None,
+            tick: 0,
         })
     }
 
@@ -92,10 +133,27 @@ impl StatusPanel {
 
     /// Opens next to the status bar, with the parts this PC has.
     #[allow(clippy::too_many_arguments)]
-    pub fn open(&mut self, facts: &Facts, brightness: Option<f64>, settings: &Settings, spot: BarSpot, bar: RECT, area: RECT, scale: f32) -> Result<()> {
+    pub fn open(
+        &mut self,
+        facts: &Facts,
+        brightness: Option<f64>,
+        settings: &Settings,
+        spot: BarSpot,
+        bar: RECT,
+        area: RECT,
+        scale: f32,
+    ) -> Result<()> {
         let big = settings.big_status_bar;
-        let sizes = Sizes { scene: settings.scene, big, scale, cell: (3.0 * scale).round() as i32, columns: if big { 81 } else { 63 }, font: if big { 14.0 } else { 12.0 } };
-        (self.sizes, self.facts, self.brightness, self.volume) = (Some(sizes), facts.clone(), brightness, facts.volume.unwrap_or(0.0));
+        let sizes = Sizes {
+            scene: settings.scene,
+            big,
+            scale,
+            cell: (3.0 * scale).round() as i32,
+            columns: if big { 81 } else { 63 },
+            font: if big { 14.0 } else { 12.0 },
+        };
+        (self.sizes, self.facts, self.brightness, self.volume) =
+            (Some(sizes), facts.clone(), brightness, facts.volume.unwrap_or(0.0));
         (self.hovered, self.held, self.focused, self.waits) = (None, None, None, false);
         let (width, height) = self.arrange(sizes)?;
 
@@ -105,7 +163,14 @@ impl StatusPanel {
         let left = left.min(area.right - to_edge - width).max(area.left + to_edge);
         let opens_up = spot == BarSpot::BottomRight;
         let top = if opens_up { bar.top - gap - height } else { bar.bottom + (art::ROOM_ABOVE + 1) * sizes.cell };
-        let frame = Frame { scene: (!settings.look.no_scenery).then_some(sizes.scene), scale, rounding: 1.0, cell: sizes.cell, hangs: false, with_things: true };
+        let frame = Frame {
+            scene: (!settings.look.no_scenery).then_some(sizes.scene),
+            scale,
+            rounding: 1.0,
+            cell: sizes.cell,
+            hangs: false,
+            with_things: true,
+        };
         self.card.arrange(RECT { left, top, right: left + width, bottom: top + height }, frame)?;
         self.draw()?;
         self.card.come_in(if opens_up { 12.0 } else { -12.0 } * scale)?;
@@ -170,22 +235,37 @@ impl StatusPanel {
             let percent = text(&format!("{}%", battery.percent), Font::Bold, if big { 21.0 } else { 18.0 })?;
             let mood = text(mood(battery, scene), Font::Text, font - 1.0)?;
             let line = percent.height;
-            labels.push(Label { x: left + width - mood.width, y: y + ((line - mood.height) / 2.0).round(), text: mood, color: MUTED });
+            labels.push(Label {
+                x: left + width - mood.width,
+                y: y + ((line - mood.height) / 2.0).round(),
+                text: mood,
+                color: MUTED,
+            });
             labels.push(Label { x: left, y, text: percent, color: LIGHT });
             y += line.round() + (4.0 * scale).round();
         }
 
         let row = (if big { 36.0 } else { 28.0 } * scale).round();
-        for (i, (control, name, state)) in (0..).zip([(Control::WiFi, "Wi-Fi", self.radios.wifi), (Control::Bluetooth, "Bluetooth", self.radios.bluetooth)]) {
+        for (i, (control, name, state)) in (0..)
+            .zip([(Control::WiFi, "Wi-Fi", self.radios.wifi), (Control::Bluetooth, "Bluetooth", self.radios.bluetooth)])
+        {
             let half = (width / 2.0).round();
             let place = Place { x: left + i as f32 * half, y, width: half - (6.0 * scale).round(), height: row };
             let name = text(name, Font::Text, font)?;
-            labels.push(Label { x: place.x + (4.0 * scale).round(), y: y + ((row - name.height) / 2.0).round(), text: name, color: if state.is_some() { LIGHT } else { OFF } });
+            labels.push(Label {
+                x: place.x + (4.0 * scale).round(),
+                y: y + ((row - name.height) / 2.0).round(),
+                text: name,
+                color: if state.is_some() { LIGHT } else { OFF },
+            });
             controls.push((control, place));
         }
         y += row + (2.0 * scale).round();
 
-        for (control, name, exists) in [(Control::Volume, "Volume", self.facts.volume.is_some()), (Control::Brightness, "Brightness", self.brightness.is_some())] {
+        for (control, name, exists) in [
+            (Control::Volume, "Volume", self.facts.volume.is_some()),
+            (Control::Brightness, "Brightness", self.brightness.is_some()),
+        ] {
             if exists {
                 let name = text(name, Font::Text, font - 1.0)?;
                 let height = name.height.round();
@@ -205,7 +285,9 @@ impl StatusPanel {
         };
         if self.facts.uses_claude {
             line("Claude", font - 1.0, MUTED, &mut y)?;
-            let left = self.facts.usage_resets_at.map(|resets_at| format!("{:.0}% left, resets at {}", self.facts.claude_left() * 100.0, watch::local_time(resets_at)));
+            let left = self.facts.usage_resets_at.map(|resets_at| {
+                format!("{:.0}% left, resets at {}", self.facts.claude_left() * 100.0, watch::local_time(resets_at))
+            });
             line(left.as_deref().unwrap_or("No current reading"), font, LIGHT, &mut y)?;
             y += (4.0 * scale).round();
         }
@@ -233,7 +315,14 @@ impl StatusPanel {
         self.card.draw(|pen| {
             if let (Some(place), Some(battery)) = (self.picture, &self.facts.battery) {
                 let mut on = Canvas::new(sizes.columns, PICTURE_ROWS);
-                art::battery_scene(&mut on, scene, battery.percent as f64 / 100.0, battery.plugged_in, watch::hour(), self.tick);
+                art::battery_scene(
+                    &mut on,
+                    scene,
+                    battery.percent as f64 / 100.0,
+                    battery.plugged_in,
+                    watch::hour(),
+                    self.tick,
+                );
                 round_corners(&mut on);
                 pen.picture(&on.premultiplied(), on.width, on.height, place, true)?;
             }
@@ -247,11 +336,19 @@ impl StatusPanel {
                     pen.outline(*place, 7.0 * scale, scale.round().max(1.0), FOCUS)?;
                 }
             }
-            self.labels.iter().try_for_each(|label| pen.text(&label.text, label.x.round(), label.y.round(), label.color))
+            self.labels
+                .iter()
+                .try_for_each(|label| pen.text(&label.text, label.x.round(), label.y.round(), label.color))
         })
     }
 
-    fn draw_control(&self, pen: &Pen, control: Control, place: Place, Sizes { scene, big, scale, columns, .. }: Sizes) -> Result<()> {
+    fn draw_control(
+        &self,
+        pen: &Pen,
+        control: Control,
+        place: Place,
+        Sizes { scene, big, scale, columns, .. }: Sizes,
+    ) -> Result<()> {
         let mut slider = Canvas::new(columns, SLIDER_ROWS);
         match control {
             Control::WiFi | Control::Bluetooth => {
@@ -260,7 +357,12 @@ impl StatusPanel {
                 art::switch(&mut on, scene, is_on == Some(true), self.graphics.style().accent);
                 let cell = ((if big { 2.5 } else { 2.0 } * scale) as i32).max(1) as f32;
                 let (width, height) = (14.0 * cell, 7.0 * cell);
-                let at = Place { x: place.x + place.width - width - (4.0 * scale).round(), y: place.y + ((place.height - height) / 2.0).round(), width, height };
+                let at = Place {
+                    x: place.x + place.width - width - (4.0 * scale).round(),
+                    y: place.y + ((place.height - height) / 2.0).round(),
+                    width,
+                    height,
+                };
                 return pen.picture(&on.premultiplied(), on.width, on.height, at, true);
             }
             Control::Volume => art::volume_slider(&mut slider, scene, self.volume),
@@ -278,7 +380,9 @@ impl StatusPanel {
 
     /// The middle of a control, in pixels from the corner.
     pub fn middle_of(&self, i: usize) -> Option<(i32, i32)> {
-        self.controls.get(i).map(|(_, place)| ((place.x + place.width / 2.0) as i32, (place.y + place.height / 2.0) as i32))
+        self.controls
+            .get(i)
+            .map(|(_, place)| ((place.x + place.width / 2.0) as i32, (place.y + place.height / 2.0) as i32))
     }
 
     pub fn mouse_moved(&mut self, x: i32, y: i32) -> Result<Option<Deed>> {
@@ -306,7 +410,11 @@ impl StatusPanel {
 
     pub fn release(&mut self, x: i32, y: i32) -> Option<Deed> {
         let held = self.held.take()?;
-        if self.control_at(x, y) == Some(held) { self.use_control(held) } else { None }
+        if self.control_at(x, y) == Some(held) {
+            self.use_control(held)
+        } else {
+            None
+        }
     }
 
     /// The mouse was taken away in the middle of a press.
@@ -319,7 +427,11 @@ impl StatusPanel {
     }
 
     fn slide_to(&mut self, slider: Control, x: i32) -> Result<Option<Deed>> {
-        let (Some((_, place)), Some(sizes)) = (self.controls.iter().find(|(control, _)| *control == slider), self.sizes) else { return Ok(None) };
+        let (Some((_, place)), Some(sizes)) =
+            (self.controls.iter().find(|(control, _)| *control == slider), self.sizes)
+        else {
+            return Ok(None);
+        };
         let value = art::slider_value(sizes.columns, (x as f32 - place.x) as f64 / sizes.cell as f64 - 0.5);
         self.set(slider, value)
     }
@@ -334,7 +446,11 @@ impl StatusPanel {
 
     fn set(&mut self, slider: Control, value: f64) -> Result<Option<Deed>> {
         let value = (value * 100.0).round().clamp(0.0, 100.0) / 100.0;
-        let before = if slider == Control::Volume { std::mem::replace(&mut self.volume, value) } else { self.brightness.replace(value).unwrap_or(0.0) };
+        let before = if slider == Control::Volume {
+            std::mem::replace(&mut self.volume, value)
+        } else {
+            self.brightness.replace(value).unwrap_or(0.0)
+        };
         if value == before {
             return Ok(None);
         }
@@ -359,14 +475,22 @@ impl StatusPanel {
         let back = match key {
             VK_ESCAPE => return Ok(Some(Deed::Dismiss)),
             VK_RETURN | VK_SPACE => return Ok(focused.and_then(|control| self.use_control(control))),
-            VK_LEFT | VK_RIGHT if is_slider => return focused.map_or(Ok(None), |slider| self.nudge(slider, if key == VK_LEFT { -0.02 } else { 0.02 })),
+            VK_LEFT | VK_RIGHT if is_slider => {
+                return focused.map_or(Ok(None), |slider| self.nudge(slider, if key == VK_LEFT { -0.02 } else { 0.02 }))
+            }
             VK_TAB => shift,
             VK_UP | VK_LEFT => true,
             VK_DOWN | VK_RIGHT => false,
             _ => return Ok(None),
         };
         self.focused = Some(match self.focused {
-            None => if back { count - 1 } else { 0 },
+            None => {
+                if back {
+                    count - 1
+                } else {
+                    0
+                }
+            }
             Some(i) => (i + if back { count - 1 } else { 1 }) % count,
         });
         self.draw().map(|_| None)
@@ -386,10 +510,16 @@ fn round_corners(on: &mut Canvas) {
 fn mood(battery: &Battery, scene: SceneKind) -> &'static str {
     let [snow, grass, cherry] = match battery {
         Battery { saver_on: true, .. } => ["Battery saver is on"; 3],
-        Battery { plugged_in: true, percent: ..100, .. } => ["Freezing solid again", "Growing back", "Blossoming again"],
+        Battery { plugged_in: true, percent: ..100, .. } => {
+            ["Freezing solid again", "Growing back", "Blossoming again"]
+        }
         Battery { percent: 61.., .. } => ["Frosty and solid", "In full bloom", "Full of blossoms"],
         Battery { percent: 30.., .. } => ["Starting to melt", "Getting thirsty", "Petals falling"],
         _ => ["Melting, plug in", "Wilting, plug in", "Almost bare, plug in"],
     };
-    match scene { SceneKind::Snow => snow, SceneKind::Grass => grass, SceneKind::CherryBlossom => cherry }
+    match scene {
+        SceneKind::Snow => snow,
+        SceneKind::Grass => grass,
+        SceneKind::CherryBlossom => cherry,
+    }
 }

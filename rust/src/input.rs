@@ -4,7 +4,9 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, SetForegroundWindow, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetForegroundWindow, SetForegroundWindow, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION,
+};
 
 /// Pressing this does nothing.
 pub const UNUSED_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
@@ -20,7 +22,9 @@ pub fn mouse() -> (i32, i32) {
 /// Whether Windows is set to show animations.
 pub fn animates() -> bool {
     let mut animates = BOOL(1);
-    let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut animates as *mut _ as _), Default::default()) };
+    let _ = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut animates as *mut _ as _), Default::default())
+    };
     animates.as_bool()
 }
 
@@ -28,9 +32,18 @@ pub fn animates() -> bool {
 pub fn press(keys: &[VIRTUAL_KEY]) {
     let key = |key: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, time: 0, dwExtraInfo: OWN_INPUT } },
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                time: 0,
+                dwExtraInfo: OWN_INPUT,
+            },
+        },
     };
-    let inputs: Vec<INPUT> = keys.iter().map(|k| key(*k, false)).chain(keys.iter().rev().map(|k| key(*k, true))).collect();
+    let inputs: Vec<INPUT> =
+        keys.iter().map(|k| key(*k, false)).chain(keys.iter().rev().map(|k| key(*k, true))).collect();
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
 }
 
@@ -78,7 +91,8 @@ pub fn set_clipboard_text(window: HWND, text: &str) {
             if !start.is_null() {
                 std::ptr::copy_nonoverlapping(letters.as_ptr(), start, letters.len());
                 let _ = GlobalUnlock(memory);
-                let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, HANDLE(memory.0)); // Windows owns the memory from here on.
+                let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, HANDLE(memory.0));
+                // Windows owns the memory from here on.
             }
         }
         let _ = CloseClipboard();
@@ -88,17 +102,25 @@ pub fn set_clipboard_text(window: HWND, text: &str) {
 /// Notices a click, a scroll or typing, without ever learning which key was pressed: Windows only says when the last
 /// input was. Input that leaves the mouse where it is wasn't a mouse move.
 #[derive(Default)]
-pub struct InputWatch { last_input: u32, last_position: (i32, i32) }
+pub struct InputWatch {
+    last_input: u32,
+    last_position: (i32, i32),
+}
 
 impl InputWatch {
     /// Whether the person clicked, scrolled or typed since the previous call.
     pub fn has_acted(&mut self, mouse: (i32, i32), screen: RECT) -> bool {
         // Held now, or pressed since the last call. Asks about all of them, because asking resets each one.
-        let clicked = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(|button| unsafe { GetAsyncKeyState(button.0 as i32) } != 0).contains(&true);
+        let clicked = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+            .map(|button| unsafe { GetAsyncKeyState(button.0 as i32) } != 0)
+            .contains(&true);
         let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
         let _ = unsafe { GetLastInputInfo(&mut info) };
         // Pushing the mouse against the side of the screen is input too, but doesn't move it.
-        let at_side = mouse.0 <= screen.left || mouse.1 <= screen.top || mouse.0 >= screen.right - 1 || mouse.1 >= screen.bottom - 1;
+        let at_side = mouse.0 <= screen.left
+            || mouse.1 <= screen.top
+            || mouse.0 >= screen.right - 1
+            || mouse.1 >= screen.bottom - 1;
         let without_moving = info.dwTime != self.last_input && mouse == self.last_position && !at_side;
         (self.last_input, self.last_position) = (info.dwTime, mouse);
         clicked || without_moving

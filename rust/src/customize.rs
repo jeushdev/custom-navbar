@@ -13,14 +13,14 @@ use crate::widgets;
 use std::borrow::Cow;
 use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Foundation::Numerics::Vector2;
-use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{ContainerVisual, SpriteVisual};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::UI::Composition::Desktop::DesktopWindowTarget;
+use windows::UI::Composition::{ContainerVisual, SpriteVisual};
 
 pub const CLASS: PCWSTR = w!("Dockcraft Customize");
 
@@ -41,7 +41,11 @@ const CARD_EDGE: u32 = 0x26FFFFFF;
 const SHADE: u32 = 0x26000000;
 const FOCUS: u32 = 0xFFFFFFFF;
 
-pub struct Page { pub name: &'static str, pub symbol: &'static str, pub rows: Vec<Row> }
+pub struct Page {
+    pub name: &'static str,
+    pub symbol: &'static str,
+    pub rows: Vec<Row>,
+}
 
 pub enum Row {
     /// One of these.
@@ -50,7 +54,12 @@ pub enum Row {
     Switch { name: Cow<'static, str>, about: &'static str, is_on: bool, action: Action },
 }
 
-pub struct Choice { pub name: &'static str, pub face: Face, pub is_chosen: bool, pub action: Action }
+pub struct Choice {
+    pub name: &'static str,
+    pub face: Face,
+    pub is_chosen: bool,
+    pub action: Action,
+}
 
 /// How an option looks.
 #[derive(Clone, Copy)]
@@ -72,63 +81,207 @@ fn choice(name: &'static str, face: Face, is_chosen: bool, change: Change) -> Ch
 
 /// What only an installed dock can do. None if it can't.
 #[derive(Clone, Copy, Default)]
-pub struct Extras { pub starts_with_windows: Option<bool>, pub reads_claude: Option<bool> }
+pub struct Extras {
+    pub starts_with_windows: Option<bool>,
+    pub reads_claude: Option<bool>,
+}
 
 pub fn pages(settings: &Settings, extras: Extras) -> Vec<Page> {
     let (look, edge) = (&settings.look, settings.edge);
-    let sides = [("Bottom", DockEdge::Bottom), ("Top", DockEdge::Top), ("Left", DockEdge::Left), ("Right", DockEdge::Right)];
-    let scenes = [("Snow", Some(SceneKind::Snow)), ("Grass", Some(SceneKind::Grass)), ("Cherry blossom", Some(SceneKind::CherryBlossom)), ("None", None)];
+    let sides =
+        [("Bottom", DockEdge::Bottom), ("Top", DockEdge::Top), ("Left", DockEdge::Left), ("Right", DockEdge::Right)];
+    let scenes = [
+        ("Snow", Some(SceneKind::Snow)),
+        ("Grass", Some(SceneKind::Grass)),
+        ("Cherry blossom", Some(SceneKind::CherryBlossom)),
+        ("None", None),
+    ];
     let scene = if look.no_scenery { None } else { Some(settings.scene) };
-    let show = |name: &'static str, about, piece| Row::Switch { name: name.into(), about, is_on: look.shows(piece), action: Action::Change(Change::Show(piece, !look.shows(piece))) };
+    let show = |name: &'static str, about, piece| Row::Switch {
+        name: name.into(),
+        about,
+        is_on: look.shows(piece),
+        action: Action::Change(Change::Show(piece, !look.shows(piece))),
+    };
     let sizes = Size::ALL.map(|size| (["Small", "Normal", "Large"][size as usize], size));
     let corners = Corners::ALL.map(|corners| (["Round", "Soft", "Square"][corners as usize], corners));
     let tints = Tint::ALL.map(|tint| (["Charcoal", "Night", "Forest", "Plum", "Cocoa", "Black"][tint as usize], tint));
     let glasses = Glass::ALL.map(|glass| (["Clear", "Frosted", "Solid"][glass as usize], glass));
     let accents = Accent::ALL.map(|accent| (["Grass", "Sky", "Blossom", "Sun", "Fox"][accent as usize], accent));
-    let bar = |name, is_chosen, change| Choice { name, face: Face::Words, is_chosen, action: Action::StatusBar(change) };
-    let spots = [("Bottom right", BarSpot::BottomRight), ("Top right", BarSpot::TopRight), ("Top middle", BarSpot::TopMiddle)];
+    let bar =
+        |name, is_chosen, change| Choice { name, face: Face::Words, is_chosen, action: Action::StatusBar(change) };
+    let spots =
+        [("Bottom right", BarSpot::BottomRight), ("Top right", BarSpot::TopRight), ("Top middle", BarSpot::TopMiddle)];
     let mut pieces = vec![
         show("Search", "Start opens the same search", Piece::Search),
         show("Music", "What plays now, with its buttons", Piece::Music),
         show("Background apps", "The icons of apps that run unseen", Piece::Tray),
     ];
-    if !settings.show_status_bar { // Else that shows these.
+    if !settings.show_status_bar {
+        // Else that shows these.
         pieces.insert(2, show("Claude usage", "How much of the 5-hour limit is used", Piece::Usage));
         pieces.push(show("Network and battery", "Opens the quick settings", Piece::Status));
         pieces.push(show("Clock", "Opens notifications and the calendar", Piece::Clock));
     }
-    let start = extras.starts_with_windows.map(|is_on| Row::Switch { name: "Start with Windows".into(), about: "Opens the dock when you sign in", is_on, action: Action::StartWithWindows(!is_on) });
-    let claude = extras.reads_claude.map(|is_on| Row::Switch { name: "Read the usage of Claude Code".into(), about: "Adds the dock to its status line. What you have there stays", is_on, action: Action::ReadClaude(!is_on) });
+    let start = extras.starts_with_windows.map(|is_on| Row::Switch {
+        name: "Start with Windows".into(),
+        about: "Opens the dock when you sign in",
+        is_on,
+        action: Action::StartWithWindows(!is_on),
+    });
+    let claude = extras.reads_claude.map(|is_on| Row::Switch {
+        name: "Read the usage of Claude Code".into(),
+        about: "Adds the dock to its status line. What you have there stays",
+        is_on,
+        action: Action::ReadClaude(!is_on),
+    });
     let mut all = vec![
-        Page { name: "Place and size", symbol: "\u{E7F4}", rows: vec![
-            Row::Choice { name: "Side of the screen", options: sides.map(|(name, side)| choice(name, Face::Screen(side, look.along), side == edge, Change::Edge(side))).into() },
-            Row::Choice { name: "Where along it", options: Along::ALL.map(|along| choice(along.name(edge), Face::Words, along == look.along, Change::Along(along))).into() },
-            Row::Choice { name: "Size", options: sizes.map(|(name, size)| choice(name, Face::Words, size == look.size, Change::Size(size))).into() },
-            Row::Choice { name: "Corners", options: corners.map(|(name, corners)| choice(name, Face::Corners(corners), corners == look.corners, Change::Corners(corners))).into() },
-        ] },
-        Page { name: "Colors", symbol: "\u{E790}", rows: vec![
-            Row::Choice { name: "Glass color", options: tints.map(|(name, tint)| choice(name, Face::Spot(0xFF000000 | tint.rgb()), tint == look.tint, Change::Tint(tint))).into() },
-            Row::Choice { name: "Glass", options: glasses.map(|(name, glass)| choice(name, Face::Words, glass == look.glass, Change::Glass(glass))).into() },
-            Row::Choice { name: "Highlights", options: accents.map(|(name, accent)| choice(name, Face::Spot(accent.argb()), accent == look.accent, Change::Accent(accent))).into() },
-        ] },
-        Page { name: "Scenery", symbol: "\u{E8BA}", rows: vec![
-            Row::Choice { name: "Around the dock", options: scenes.map(|(name, kind)| choice(name, Face::Scenery(kind), kind == scene, Change::Scenery(kind))).into() },
-        ] },
+        Page {
+            name: "Place and size",
+            symbol: "\u{E7F4}",
+            rows: vec![
+                Row::Choice {
+                    name: "Side of the screen",
+                    options: sides
+                        .map(|(name, side)| {
+                            choice(name, Face::Screen(side, look.along), side == edge, Change::Edge(side))
+                        })
+                        .into(),
+                },
+                Row::Choice {
+                    name: "Where along it",
+                    options: Along::ALL
+                        .map(|along| choice(along.name(edge), Face::Words, along == look.along, Change::Along(along)))
+                        .into(),
+                },
+                Row::Choice {
+                    name: "Size",
+                    options: sizes
+                        .map(|(name, size)| choice(name, Face::Words, size == look.size, Change::Size(size)))
+                        .into(),
+                },
+                Row::Choice {
+                    name: "Corners",
+                    options: corners
+                        .map(|(name, corners)| {
+                            choice(name, Face::Corners(corners), corners == look.corners, Change::Corners(corners))
+                        })
+                        .into(),
+                },
+            ],
+        },
+        Page {
+            name: "Colors",
+            symbol: "\u{E790}",
+            rows: vec![
+                Row::Choice {
+                    name: "Glass color",
+                    options: tints
+                        .map(|(name, tint)| {
+                            choice(name, Face::Spot(0xFF000000 | tint.rgb()), tint == look.tint, Change::Tint(tint))
+                        })
+                        .into(),
+                },
+                Row::Choice {
+                    name: "Glass",
+                    options: glasses
+                        .map(|(name, glass)| choice(name, Face::Words, glass == look.glass, Change::Glass(glass)))
+                        .into(),
+                },
+                Row::Choice {
+                    name: "Highlights",
+                    options: accents
+                        .map(|(name, accent)| {
+                            choice(name, Face::Spot(accent.argb()), accent == look.accent, Change::Accent(accent))
+                        })
+                        .into(),
+                },
+            ],
+        },
+        Page {
+            name: "Scenery",
+            symbol: "\u{E8BA}",
+            rows: vec![Row::Choice {
+                name: "Around the dock",
+                options: scenes
+                    .map(|(name, kind)| choice(name, Face::Scenery(kind), kind == scene, Change::Scenery(kind)))
+                    .into(),
+            }],
+        },
         Page { name: "What to show", symbol: "\u{E7B3}", rows: pieces },
-        Page { name: "Keys and taskbar", symbol: "\u{E765}", rows: vec![
-            Row::Switch { name: "Windows key opens this Start".into(), about: "Else it opens the one of Windows", is_on: settings.windows_key_opens_panel, action: Action::WindowsKeyOpensPanel },
-            Row::Switch { name: "Alt+Tab opens the dock's switcher".into(), about: "With the scenery you chose", is_on: settings.alt_tab_opens_switcher, action: Action::AltTabOpensSwitcher },
-            Row::Switch { name: "Hide the Windows taskbar".into(), about: "Ctrl+Alt+B always brings it back", is_on: settings.hide_taskbar, action: Action::HideTaskbar(!settings.hide_taskbar) },
-        ] },
-        Page { name: "Status bar", symbol: "\u{E823}", rows: vec![
-            Row::Switch { name: "Show the status bar".into(), about: "Always there, with the readings and the time of the dock", is_on: settings.show_status_bar, action: Action::StatusBar(BarChange::Show(!settings.show_status_bar)) },
-            Row::Choice { name: "Size of the status bar", options: vec![bar("Small", !settings.big_status_bar, BarChange::Big(false)), bar("Big", settings.big_status_bar, BarChange::Big(true))] },
-            Row::Choice { name: "Place of the status bar", options: spots.map(|(name, spot)| bar(name, settings.status_bar_spot == spot, BarChange::Spot(spot))).into() },
-        ] },
-        Page { name: "Widgets", symbol: "\u{E8A9}", rows: vec![
-            Row::Choice { name: "On the desktop. Drag one anywhere, right-click it for more", options: widgets::choices().into_iter().map(|(kind, is_chosen)| Choice { name: kind.name(), face: Face::Words, is_chosen, action: Action::Widget(kind) }).collect() },
-            Row::Switch { name: "Widgets may move".into(), about: "They keep still behind apps in any case", is_on: widgets::may_move(), action: Action::MoveWidgets },
-        ] },
+        Page {
+            name: "Keys and taskbar",
+            symbol: "\u{E765}",
+            rows: vec![
+                Row::Switch {
+                    name: "Windows key opens this Start".into(),
+                    about: "Else it opens the one of Windows",
+                    is_on: settings.windows_key_opens_panel,
+                    action: Action::WindowsKeyOpensPanel,
+                },
+                Row::Switch {
+                    name: "Alt+Tab opens the dock's switcher".into(),
+                    about: "With the scenery you chose",
+                    is_on: settings.alt_tab_opens_switcher,
+                    action: Action::AltTabOpensSwitcher,
+                },
+                Row::Switch {
+                    name: "Hide the Windows taskbar".into(),
+                    about: "Ctrl+Alt+B always brings it back",
+                    is_on: settings.hide_taskbar,
+                    action: Action::HideTaskbar(!settings.hide_taskbar),
+                },
+            ],
+        },
+        Page {
+            name: "Status bar",
+            symbol: "\u{E823}",
+            rows: vec![
+                Row::Switch {
+                    name: "Show the status bar".into(),
+                    about: "Always there, with the readings and the time of the dock",
+                    is_on: settings.show_status_bar,
+                    action: Action::StatusBar(BarChange::Show(!settings.show_status_bar)),
+                },
+                Row::Choice {
+                    name: "Size of the status bar",
+                    options: vec![
+                        bar("Small", !settings.big_status_bar, BarChange::Big(false)),
+                        bar("Big", settings.big_status_bar, BarChange::Big(true)),
+                    ],
+                },
+                Row::Choice {
+                    name: "Place of the status bar",
+                    options: spots
+                        .map(|(name, spot)| bar(name, settings.status_bar_spot == spot, BarChange::Spot(spot)))
+                        .into(),
+                },
+            ],
+        },
+        Page {
+            name: "Widgets",
+            symbol: "\u{E8A9}",
+            rows: vec![
+                Row::Choice {
+                    name: "On the desktop. Drag one anywhere, right-click it for more",
+                    options: widgets::choices()
+                        .into_iter()
+                        .map(|(kind, is_chosen)| Choice {
+                            name: kind.name(),
+                            face: Face::Words,
+                            is_chosen,
+                            action: Action::Widget(kind),
+                        })
+                        .collect(),
+                },
+                Row::Switch {
+                    name: "Widgets may move".into(),
+                    about: "They keep still behind apps in any case",
+                    is_on: widgets::may_move(),
+                    action: Action::MoveWidgets,
+                },
+            ],
+        },
     ];
     for (name, row) in [("Keys and taskbar", start), ("Status bar", claude)] {
         if let Some(page) = all.iter_mut().find(|page| page.name == name) {
@@ -140,10 +293,18 @@ pub fn pages(settings: &Settings, extras: Extras) -> Vec<Page> {
 
 /// The pages for someone new, with the apps that were found.
 pub fn setup_pages(settings: &Settings, extras: Extras, found: &[FoundApp]) -> Vec<Page> {
-    let rows = found.iter().map(|app| {
-        let is_on = settings.pinned.iter().any(|key| key.to_lowercase() == app.key.to_lowercase());
-        Row::Switch { name: app.name.clone().into(), about: app.about, is_on, action: Action::Pin(app.key.clone(), !is_on) }
-    }).collect();
+    let rows = found
+        .iter()
+        .map(|app| {
+            let is_on = settings.pinned.iter().any(|key| key.to_lowercase() == app.key.to_lowercase());
+            Row::Switch {
+                name: app.name.clone().into(),
+                about: app.about,
+                is_on,
+                action: Action::Pin(app.key.clone(), !is_on),
+            }
+        })
+        .collect();
     let mut all = vec![Page { name: "Your apps", symbol: "\u{E71D}", rows }];
     all.extend(pages(settings, extras).into_iter().filter(|page| page.name != "Colors")); // The setup stays short.
     all
@@ -151,12 +312,24 @@ pub fn setup_pages(settings: &Settings, extras: Extras, found: &[FoundApp]) -> V
 
 /// What can be clicked, or reached with the keyboard.
 #[derive(Clone, Debug, PartialEq)]
-enum What { Page(usize), Next, Original, Close, Do(Action) }
+enum What {
+    Page(usize),
+    Next,
+    Original,
+    Close,
+    Do(Action),
+}
 
-struct Spot { place: Place, what: What }
+struct Spot {
+    place: Place,
+    what: What,
+}
 
 /// What the window wants the dock to do.
-pub enum Wish { Act(Action), Close }
+pub enum Wish {
+    Act(Action),
+    Close,
+}
 
 pub struct Customize {
     pub window: HWND,
@@ -179,9 +352,28 @@ impl Customize {
     pub fn new(graphics: &Graphics, owner: HWND, procedure: WNDPROC) -> Result<Self> {
         unsafe {
             let module = GetModuleHandleW(None)?;
-            RegisterClassW(&WNDCLASSW { lpfnWndProc: procedure, hInstance: module.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: procedure,
+                hInstance: module.into(),
+                lpszClassName: CLASS,
+                hCursor: LoadCursorW(None, IDC_ARROW)?,
+                ..Default::default()
+            });
             // It stays on top, so that it doesn't get lost while the dock is tried out.
-            let window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, CLASS, w!("Customize Dockcraft"), WS_POPUP, 0, 0, 0, 0, owner, None, module, None)?;
+            let window = CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                CLASS,
+                w!("Customize Dockcraft"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                owner,
+                None,
+                module,
+                None,
+            )?;
             let yes = BOOL(1);
             DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, &yes as *const _ as _, 4)?;
             let compositor = &graphics.compositor;
@@ -189,8 +381,19 @@ impl Customize {
             let (root, content) = (compositor.CreateContainerVisual()?, compositor.CreateSpriteVisual()?);
             target.SetRoot(&root)?;
             Ok(Customize {
-                window, is_open: false, is_setup: false, graphics: graphics.clone(), root, content, _target: target, scale: 1.0,
-                pages: vec![], page: 0, spots: vec![], hovered: None, focused: None,
+                window,
+                is_open: false,
+                is_setup: false,
+                graphics: graphics.clone(),
+                root,
+                content,
+                _target: target,
+                scale: 1.0,
+                pages: vec![],
+                page: 0,
+                spots: vec![],
+                hovered: None,
+                focused: None,
             })
         }
     }
@@ -205,7 +408,17 @@ impl Customize {
         self.refresh(pages)?;
         let (width, height) = ((WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32);
         let (left, top) = ((area.left + area.right - width) / 2, (area.top + area.bottom - height) / 2);
-        unsafe { SetWindowPos(self.window, HWND_TOPMOST, left, top.max(area.top), width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW)? };
+        unsafe {
+            SetWindowPos(
+                self.window,
+                HWND_TOPMOST,
+                left,
+                top.max(area.top),
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )?
+        };
         self.is_open = true;
         // Glass that is made before the window shows stays dull.
         self.refresh_glass()
@@ -291,7 +504,13 @@ impl Customize {
     pub fn key(&mut self, key: VIRTUAL_KEY, shift: bool) -> Result<Option<Wish>> {
         let count = self.spots.len();
         let go = |from: Option<usize>, back: bool| match from {
-            None => if back { count - 1 } else { 0 },
+            None => {
+                if back {
+                    count - 1
+                } else {
+                    0
+                }
+            }
             Some(i) => (i + if back { count - 1 } else { 1 }) % count,
         };
         match key {
@@ -310,19 +529,28 @@ impl Customize {
 
     fn place_spots(&mut self) {
         let page = |i: usize| Place { x: 12.0, y: HEADER + 6.0 + i as f32 * 38.0, width: SIDE - 24.0, height: 34.0 };
-        let mut spots: Vec<Spot> = (0..self.pages.len()).map(|i| Spot { place: page(i), what: What::Page(i) }).collect();
+        let mut spots: Vec<Spot> =
+            (0..self.pages.len()).map(|i| Spot { place: page(i), what: What::Page(i) }).collect();
         spots.push(if self.is_setup {
-            Spot { place: Place { x: WIDTH - 24.0 - 96.0, y: HEIGHT - 50.0, width: 96.0, height: 34.0 }, what: What::Next }
+            Spot {
+                place: Place { x: WIDTH - 24.0 - 96.0, y: HEIGHT - 50.0, width: 96.0, height: 34.0 },
+                what: What::Next,
+            }
         } else {
             Spot { place: Place { y: HEIGHT - 46.0, ..page(0) }, what: What::Original }
         });
         spots.push(Spot { place: CLOSE, what: What::Close });
         for (row, y) in self.rows() {
             match row {
-                Row::Choice { options, .. } => for (option, place) in options.iter().zip(option_places(options, y + 24.0)) {
-                    spots.push(Spot { place, what: What::Do(option.action.clone()) });
-                },
-                Row::Switch { action, .. } => spots.push(Spot { place: Place { x: LEFT, y, width: ROOM, height: 48.0 }, what: What::Do(action.clone()) }),
+                Row::Choice { options, .. } => {
+                    for (option, place) in options.iter().zip(option_places(options, y + 24.0)) {
+                        spots.push(Spot { place, what: What::Do(option.action.clone()) });
+                    }
+                }
+                Row::Switch { action, .. } => spots.push(Spot {
+                    place: Place { x: LEFT, y, width: ROOM, height: 48.0 },
+                    what: What::Do(action.clone()),
+                }),
             }
         }
         self.spots = spots;
@@ -331,14 +559,20 @@ impl Customize {
     /// The open page's rows with how far down each one starts.
     fn rows(&self) -> Vec<(&Row, f32)> {
         let mut y = HEADER + 8.0;
-        self.pages[self.page].rows.iter().map(|row| {
-            let at = y;
-            y += match row {
-                Row::Choice { options, .. } => option_places(options, 0.0).last().map_or(0.0, |place| place.y + place.height) + 24.0 + 20.0,
-                Row::Switch { .. } => 48.0 + GAP,
-            };
-            (row, at)
-        }).collect()
+        self.pages[self.page]
+            .rows
+            .iter()
+            .map(|row| {
+                let at = y;
+                y += match row {
+                    Row::Choice { options, .. } => {
+                        option_places(options, 0.0).last().map_or(0.0, |place| place.y + place.height) + 24.0 + 20.0
+                    }
+                    Row::Switch { .. } => 48.0 + GAP,
+                };
+                (row, at)
+            })
+            .collect()
     }
 
     fn write(&self, text: &str, font: Font, size: f32, widest: f32) -> Result<Text> {
@@ -348,7 +582,12 @@ impl Customize {
     /// A place in whole pixels, so that nothing looks blurred.
     fn px(&self, place: Place) -> Place {
         let at = |v: f32| (v * self.scale).round();
-        Place { x: at(place.x), y: at(place.y), width: at(place.x + place.width) - at(place.x), height: at(place.y + place.height) - at(place.y) }
+        Place {
+            x: at(place.x),
+            y: at(place.y),
+            width: at(place.x + place.width) - at(place.x),
+            height: at(place.y + place.height) - at(place.y),
+        }
     }
 
     fn put(&self, pen: &Pen, text: &Text, x: f32, middle: f32, argb: u32) -> Result<()> {
@@ -367,7 +606,13 @@ impl Customize {
             // The side with the pages is a little darker, inside the glass's edge.
             let inner = (style.radius - 1.5) * scale;
             pen.fill_left(self.px(Place { x: 1.5, y: 1.5, width: SIDE - 1.5, height: HEIGHT - 3.0 }), inner, SHADE)?;
-            self.put(pen, &self.write(if self.is_setup { "Welcome" } else { "Customize" }, Font::Bold, 16.0, SIDE)?, 22.0, 31.0, LIGHT)?;
+            self.put(
+                pen,
+                &self.write(if self.is_setup { "Welcome" } else { "Customize" }, Font::Bold, 16.0, SIDE)?,
+                22.0,
+                31.0,
+                LIGHT,
+            )?;
             self.put(pen, &self.write(self.pages[self.page].name, Font::Bold, 16.0, ROOM)?, LEFT, 31.0, LIGHT)?;
             for (i, spot) in self.spots.iter().enumerate() {
                 let is_hovered = self.hovered == Some(i);
@@ -375,7 +620,11 @@ impl Customize {
                     What::Page(page) => {
                         if page == self.page {
                             pen.fill(self.px(spot.place), 8.0 * scale, CARD_HOVERED)?;
-                            pen.fill(self.px(Place { y: spot.place.y + 9.0, width: 3.0, height: 16.0, ..spot.place }), 1.5 * scale, style.accent)?;
+                            pen.fill(
+                                self.px(Place { y: spot.place.y + 9.0, width: 3.0, height: 16.0, ..spot.place }),
+                                1.5 * scale,
+                                style.accent,
+                            )?;
                         }
                         (self.pages[page].symbol, self.pages[page].name)
                     }
@@ -383,7 +632,12 @@ impl Customize {
                         pen.fill(self.px(spot.place), 8.0 * scale, if is_hovered { LIGHT } else { style.accent })?;
                         let name = if self.page + 1 < self.pages.len() { "Next" } else { "Done" };
                         self.center(pen, &self.write(name, Font::Bold, 13.0, spot.place.width)?, spot.place, DARK)?;
-                        let tip = self.write("Change this later: right-click the dock, then Customize", Font::Text, 11.0, ROOM - 110.0)?;
+                        let tip = self.write(
+                            "Change this later: right-click the dock, then Customize",
+                            Font::Text,
+                            11.0,
+                            ROOM - 110.0,
+                        )?;
                         self.put(pen, &tip, LEFT, spot.place.y + spot.place.height / 2.0, FAINT_TEXT)?;
                         continue;
                     }
@@ -400,14 +654,21 @@ impl Customize {
                     self.center(pen, &symbol, spot.place, LIGHT)?;
                 } else {
                     self.put(pen, &symbol, spot.place.x + 12.0, middle, LIGHT)?;
-                    self.put(pen, &self.write(name, Font::Text, 13.0, spot.place.width - 40.0)?, spot.place.x + 36.0, middle, LIGHT)?;
+                    self.put(
+                        pen,
+                        &self.write(name, Font::Text, 13.0, spot.place.width - 40.0)?,
+                        spot.place.x + 36.0,
+                        middle,
+                        LIGHT,
+                    )?;
                 }
             }
             let mut spot = self.pages.len() + 2;
             for (row, y) in self.rows() {
                 match row {
                     Row::Choice { name, options } => {
-                        let chosen = options.iter().find(|option| option.is_chosen && matches!(option.face, Face::Spot(_)));
+                        let chosen =
+                            options.iter().find(|option| option.is_chosen && matches!(option.face, Face::Spot(_)));
                         let name = chosen.map_or(name.to_string(), |option| format!("{name}: {}", option.name));
                         self.put(pen, &self.write(&name, Font::Text, 12.0, ROOM)?, LEFT, y + 9.0, FAINT_TEXT)?;
                         for option in options {
@@ -417,16 +678,37 @@ impl Customize {
                     }
                     Row::Switch { name, about, is_on, .. } => {
                         let place = self.spots[spot].place;
-                        pen.fill(self.px(place), 8.0 * scale, if self.hovered == Some(spot) { CARD_HOVERED } else { CARD })?;
-                        self.put(pen, &self.write(name, Font::Text, 13.0, ROOM - 90.0)?, LEFT + 14.0, place.y + 16.0, LIGHT)?;
-                        self.put(pen, &self.write(about, Font::Text, 11.0, ROOM - 90.0)?, LEFT + 14.0, place.y + 33.0, FAINT_TEXT)?;
+                        pen.fill(
+                            self.px(place),
+                            8.0 * scale,
+                            if self.hovered == Some(spot) { CARD_HOVERED } else { CARD },
+                        )?;
+                        self.put(
+                            pen,
+                            &self.write(name, Font::Text, 13.0, ROOM - 90.0)?,
+                            LEFT + 14.0,
+                            place.y + 16.0,
+                            LIGHT,
+                        )?;
+                        self.put(
+                            pen,
+                            &self.write(about, Font::Text, 11.0, ROOM - 90.0)?,
+                            LEFT + 14.0,
+                            place.y + 33.0,
+                            FAINT_TEXT,
+                        )?;
                         draw_switch(pen, place, scale, *is_on, self.graphics.style().accent)?;
                         spot += 1;
                     }
                 }
             }
             if let Some(spot) = self.focused.and_then(|i| self.spots.get(i)) {
-                let place = Place { x: spot.place.x - 2.5, y: spot.place.y - 2.5, width: spot.place.width + 5.0, height: spot.place.height + 5.0 };
+                let place = Place {
+                    x: spot.place.x - 2.5,
+                    y: spot.place.y - 2.5,
+                    width: spot.place.width + 5.0,
+                    height: spot.place.height + 5.0,
+                };
                 pen.outline(self.px(place), 10.0 * scale, (1.5 * scale).round(), FOCUS)?;
             }
             Ok(())
@@ -447,8 +729,10 @@ impl Customize {
         }
         let radius = 8.0 * scale;
         pen.fill(self.px(place), radius, if is_hovered { CARD_HOVERED } else { CARD })?;
-        let (thick, edge) = if option.is_chosen { ((2.0 * scale).round(), accent) } else { (scale.round().max(1.0), CARD_EDGE) };
-        let name = self.write(option.name, if option.is_chosen { Font::Bold } else { Font::Text }, 12.0, place.width - 8.0)?;
+        let (thick, edge) =
+            if option.is_chosen { ((2.0 * scale).round(), accent) } else { (scale.round().max(1.0), CARD_EDGE) };
+        let name =
+            self.write(option.name, if option.is_chosen { Font::Bold } else { Font::Text }, 12.0, place.width - 8.0)?;
         let label = Place { y: place.y + place.height - 25.0, height: 22.0, ..place };
         match option.face {
             Face::Words => self.center(pen, &name, place, LIGHT)?,
@@ -456,11 +740,17 @@ impl Customize {
                 let (size, width) = (18.0, name.width / scale);
                 let x = place.x + (place.width - size - 8.0 - width) / 2.0;
                 let y = place.y + (place.height - size) / 2.0;
-                pen.corner(self.px(Place { x, y, width: size, height: size }), (corners.radius() * scale).max(1.0), 2.0 * scale, LIGHT)?;
+                pen.corner(
+                    self.px(Place { x, y, width: size, height: size }),
+                    (corners.radius() * scale).max(1.0),
+                    2.0 * scale,
+                    LIGHT,
+                )?;
                 self.put(pen, &name, x + size + 8.0, place.y + place.height / 2.0, LIGHT)?;
             }
             Face::Screen(side, along) => {
-                let screen = Place { x: place.x + (place.width - 64.0) / 2.0, y: place.y + 10.0, width: 64.0, height: 40.0 };
+                let screen =
+                    Place { x: place.x + (place.width - 64.0) / 2.0, y: place.y + 10.0, width: 64.0, height: 40.0 };
                 draw_screen(pen, |place| self.px(place), screen, side, along, accent)?;
                 self.center(pen, &name, label, LIGHT)?;
             }
@@ -483,7 +773,12 @@ impl Customize {
         let mut scene = Scene::new(kind.unwrap_or(SceneKind::Snow), DockEdge::Bottom, dock_width, DOCK);
         let (width, height) = (scene.width(), scene.height());
         let y = place.y + place.height - (scene.dock_y + DOCK) as f32 * cell;
-        let dock = Place { x: place.x + scene.dock_x as f32 * cell, y: y + scene.dock_y as f32 * cell, width: dock_width as f32 * cell, height: DOCK as f32 * cell };
+        let dock = Place {
+            x: place.x + scene.dock_x as f32 * cell,
+            y: y + scene.dock_y as f32 * cell,
+            width: dock_width as f32 * cell,
+            height: DOCK as f32 * cell,
+        };
         pen.fill(dock, 4.0 * cell, 0xC0101012)?;
         pen.outline(dock, 4.0 * cell, cell, 0x5CFFFFFF)?;
         if kind.is_some() {
@@ -497,17 +792,35 @@ impl Customize {
 /// Where a row's options go: as many beside each other as fit well.
 fn option_places(options: &[Choice], top: f32) -> Vec<Place> {
     let (columns, height) = match options.first().map(|option| option.face) {
-        Some(Face::Spot(_)) => return (0..options.len()).map(|i| Place { x: LEFT + i as f32 * 44.0, y: top, width: 36.0, height: 36.0 }).collect(),
+        Some(Face::Spot(_)) => {
+            return (0..options.len())
+                .map(|i| Place { x: LEFT + i as f32 * 44.0, y: top, width: 36.0, height: 36.0 })
+                .collect()
+        }
         Some(Face::Screen(..)) => (4, 80.0),
         Some(Face::Scenery(_)) => (2, 116.0),
         _ => (options.len().clamp(1, 4), 34.0),
     };
     let width = (ROOM - (columns - 1) as f32 * GAP) / columns as f32;
-    (0..options.len()).map(|i| Place { x: LEFT + (i % columns) as f32 * (width + GAP), y: top + (i / columns) as f32 * (height + GAP), width, height }).collect()
+    (0..options.len())
+        .map(|i| Place {
+            x: LEFT + (i % columns) as f32 * (width + GAP),
+            y: top + (i / columns) as f32 * (height + GAP),
+            width,
+            height,
+        })
+        .collect()
 }
 
 /// A small screen in blocks, with the dock as a bright bar.
-fn draw_screen(pen: &Pen, px: impl Fn(Place) -> Place, screen: Place, side: DockEdge, along: Along, accent: u32) -> Result<()> {
+fn draw_screen(
+    pen: &Pen,
+    px: impl Fn(Place) -> Place,
+    screen: Place,
+    side: DockEdge,
+    along: Along,
+    accent: u32,
+) -> Result<()> {
     const BLOCK: f32 = 4.0;
     pen.fill(px(screen), 0.0, 0xFF3B4A63)?;
     pen.fill(px(Place { y: screen.y + screen.height - 12.0, height: 12.0, ..screen }), 0.0, 0xFF33405A)?;
@@ -518,10 +831,22 @@ fn draw_screen(pen: &Pen, px: impl Fn(Place) -> Place, screen: Place, side: Dock
         Along::End => from + room - long - BLOCK / 2.0,
     };
     let bar = match side {
-        DockEdge::Bottom => Place { x: at(screen.x, screen.width), y: screen.y + screen.height - 1.5 * BLOCK, width: long, height: BLOCK },
+        DockEdge::Bottom => Place {
+            x: at(screen.x, screen.width),
+            y: screen.y + screen.height - 1.5 * BLOCK,
+            width: long,
+            height: BLOCK,
+        },
         DockEdge::Top => Place { x: at(screen.x, screen.width), y: screen.y + BLOCK / 2.0, width: long, height: BLOCK },
-        DockEdge::Left => Place { x: screen.x + BLOCK / 2.0, y: at(screen.y, screen.height), width: BLOCK, height: long },
-        DockEdge::Right => Place { x: screen.x + screen.width - 1.5 * BLOCK, y: at(screen.y, screen.height), width: BLOCK, height: long },
+        DockEdge::Left => {
+            Place { x: screen.x + BLOCK / 2.0, y: at(screen.y, screen.height), width: BLOCK, height: long }
+        }
+        DockEdge::Right => Place {
+            x: screen.x + screen.width - 1.5 * BLOCK,
+            y: at(screen.y, screen.height),
+            width: BLOCK,
+            height: long,
+        },
     };
     pen.fill(px(bar), 0.0, accent)
 }
@@ -530,7 +855,12 @@ fn draw_screen(pen: &Pen, px: impl Fn(Place) -> Place, screen: Place, side: Dock
 pub fn draw_switch(pen: &Pen, row: Place, scale: f32, is_on: bool, accent: u32) -> Result<()> {
     const WIDTH: f32 = 28.0;
     const HEIGHT: f32 = 14.0;
-    let px = |x: f32, y: f32, width: f32, height: f32| Place { x: (x * scale).round(), y: (y * scale).round(), width: (width * scale).round(), height: (height * scale).round() };
+    let px = |x: f32, y: f32, width: f32, height: f32| Place {
+        x: (x * scale).round(),
+        y: (y * scale).round(),
+        width: (width * scale).round(),
+        height: (height * scale).round(),
+    };
     let (x, y) = (row.x + row.width - 14.0 - WIDTH, row.y + (row.height - HEIGHT) / 2.0);
     pen.fill(px(x, y, WIDTH, HEIGHT), 0.0, if is_on { accent } else { 0x40FFFFFF })?;
     let block = if is_on { x + WIDTH - 13.0 } else { x + 2.0 };
@@ -547,12 +877,19 @@ mod tests {
         let app = |i: i32| FoundApp { key: i.to_string(), name: i.to_string(), about: "" };
         let extras = Extras { starts_with_windows: Some(false), reads_claude: Some(true) };
         let setup = setup_pages(&Settings::default(), extras, &(0..6).map(app).collect::<Vec<_>>());
-        for (page, most) in pages(&Settings::default(), extras).into_iter().map(|page| (page, HEIGHT)).chain(setup.into_iter().map(|page| (page, HEIGHT - 50.0))) {
+        for (page, most) in pages(&Settings::default(), extras)
+            .into_iter()
+            .map(|page| (page, HEIGHT))
+            .chain(setup.into_iter().map(|page| (page, HEIGHT - 50.0)))
+        {
             let mut y = HEADER + 8.0;
             for row in &page.rows {
                 y += match row {
                     Row::Choice { name, options } => {
-                        assert!(page.name == "Widgets" || options.iter().filter(|option| option.is_chosen).count() == 1, "{name}");
+                        assert!(
+                            page.name == "Widgets" || options.iter().filter(|option| option.is_chosen).count() == 1,
+                            "{name}"
+                        );
                         let places = option_places(options, y + 24.0);
                         assert!(places.iter().all(|place| place.x + place.width <= WIDTH - 20.0), "{name}");
                         places.last().unwrap().y + places[0].height + 20.0 - y

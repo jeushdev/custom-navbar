@@ -16,7 +16,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// What the dock allows right now. It has to say so again and again, else it has stopped answering.
 #[derive(Default)]
-pub struct Allowed { pub start: AtomicBool, pub switcher: AtomicBool, last_word: AtomicU32 }
+pub struct Allowed {
+    pub start: AtomicBool,
+    pub switcher: AtomicBool,
+    last_word: AtomicU32,
+}
 
 impl Allowed {
     pub fn update(&self, start: bool, switcher: bool) {
@@ -41,13 +45,29 @@ pub struct Messages {
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
-enum Told { Start, Open, Step(isize), Finish(bool) }
+enum Told {
+    Start,
+    Open,
+    Step(isize),
+    Finish(bool),
+}
 
 /// Knows which of the needed keys are down.
 #[derive(Default)]
-struct Keys { kept: Vec<VIRTUAL_KEY>, switching: bool, windows_down: bool, alone: bool }
+struct Keys {
+    kept: Vec<VIRTUAL_KEY>,
+    switching: bool,
+    windows_down: bool,
+    alone: bool,
+}
 
-struct Key { key: VIRTUAL_KEY, released: bool, alt: bool, shift: bool, control: bool }
+struct Key {
+    key: VIRTUAL_KEY,
+    released: bool,
+    alt: bool,
+    shift: bool,
+    control: bool,
+}
 
 impl Keys {
     /// Returns whether to keep the key from Windows and the apps, and what to tell the dock.
@@ -88,7 +108,13 @@ impl Keys {
             return false;
         }
         let by = match key.key {
-            VK_TAB if !key.control => if key.shift { -1 } else { 1 },
+            VK_TAB if !key.control => {
+                if key.shift {
+                    -1
+                } else {
+                    1
+                }
+            }
             VK_LEFT | VK_UP if self.switching => -1,
             VK_RIGHT | VK_DOWN if self.switching => 1,
             _ => 0,
@@ -112,7 +138,12 @@ impl Keys {
     }
 }
 
-struct Listener { keys: Keys, dock: Window, messages: Messages, allowed: Arc<Allowed> }
+struct Listener {
+    keys: Keys,
+    dock: Window,
+    messages: Messages,
+    allowed: Arc<Allowed>,
+}
 
 thread_local!(static LISTENER: RefCell<Option<Listener>> = const { RefCell::new(None) });
 
@@ -132,8 +163,11 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && info.dwExtraInfo != OWN_INPUT {
         let is_down = |key: VIRTUAL_KEY| GetAsyncKeyState(key.0 as i32) < 0;
         let key = Key {
-            key: VIRTUAL_KEY(info.vkCode as u16), released: info.flags.contains(LLKHF_UP), alt: info.flags.contains(LLKHF_ALTDOWN),
-            shift: is_down(VK_SHIFT), control: is_down(VK_CONTROL),
+            key: VIRTUAL_KEY(info.vkCode as u16),
+            released: info.flags.contains(LLKHF_UP),
+            alt: info.flags.contains(LLKHF_ALTDOWN),
+            shift: is_down(VK_SHIFT),
+            control: is_down(VK_CONTROL),
         };
         // It isn't borrowed twice: pressing the unused key below calls this again, but only after this is done with it.
         let kept = LISTENER.with(|listener| {
@@ -145,10 +179,15 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         });
         if let Some((kept, told, dock, messages)) = kept {
             for told in told {
-                let tell = |message, w| { let _ = PostMessageW(dock.handle(), message, WPARAM(w), None); };
+                let tell = |message, w| {
+                    let _ = PostMessageW(dock.handle(), message, WPARAM(w), None);
+                };
                 match told {
                     // Windows then takes it for a shortcut, and leaves its own Start menu closed.
-                    Told::Start => { input::press(&[UNUSED_KEY]); tell(messages.start, 0) }
+                    Told::Start => {
+                        input::press(&[UNUSED_KEY]);
+                        tell(messages.start, 0)
+                    }
                     // Else the app takes Alt for a press on its own, and opens its menu.
                     Told::Open => input::press(&[UNUSED_KEY]),
                     Told::Step(by) => tell(messages.step, by as usize),
@@ -197,7 +236,11 @@ mod tests {
     fn alt_tab_goes_through_the_windows() {
         let mut keys = Keys::default();
         assert_eq!(keys.press(&down(VK_LMENU, true), true, true), (false, vec![]));
-        assert_eq!(keys.press(&down(VK_LEFT, true), true, true), (false, vec![]), "Alt+Left belongs to the app until then");
+        assert_eq!(
+            keys.press(&down(VK_LEFT, true), true, true),
+            (false, vec![]),
+            "Alt+Left belongs to the app until then"
+        );
         assert_eq!(keys.press(&down(VK_TAB, true), true, true), (true, vec![Told::Open, Told::Step(1)]));
         assert_eq!(keys.press(&up(VK_TAB, true), true, true), (true, vec![]));
         assert_eq!(keys.press(&Key { shift: true, ..down(VK_TAB, true) }, true, false), (true, vec![Told::Step(-1)]));

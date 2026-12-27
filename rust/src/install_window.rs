@@ -26,15 +26,37 @@ const LEAVE: Place = Place { x: WIDTH - LEFT - 112.0 - 8.0 - 96.0, y: HEIGHT - 5
 const SWITCH: Place = Place { x: LEFT, y: 118.0, width: ROOM, height: 42.0 };
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Job { Install(&'static [u8]), Remove }
+pub enum Job {
+    Install(&'static [u8]),
+    Remove,
+}
 
 #[derive(Clone, PartialEq)]
-enum Step { Ask, Done, Failed(String) }
+enum Step {
+    Ask,
+    Done,
+    Failed(String),
+}
 
 #[derive(Clone, Copy, PartialEq)]
-enum What { Go, Leave, Switch }
+enum What {
+    Go,
+    Leave,
+    Switch,
+}
 
-struct Installer { card: Card, graphics: Graphics, scale: f32, job: Job, places: Places, is_test: bool, step: Step, with_settings: bool, hovered: Option<What>, focused: Option<What> }
+struct Installer {
+    card: Card,
+    graphics: Graphics,
+    scale: f32,
+    job: Job,
+    places: Places,
+    is_test: bool,
+    step: Step,
+    with_settings: bool,
+    hovered: Option<What>,
+    focused: Option<What>,
+}
 
 thread_local!(static INSTALLER: RefCell<Option<Installer>> = const { RefCell::new(None) });
 
@@ -42,20 +64,45 @@ thread_local!(static INSTALLER: RefCell<Option<Installer>> = const { RefCell::ne
 pub fn run(job: Job, places: Places, area: RECT, scale: f32, is_test: bool) -> Result<()> {
     unsafe {
         let module = GetModuleHandleW(None)?;
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_message), hInstance: module.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(on_message),
+            hInstance: module.into(),
+            lpszClassName: CLASS,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            ..Default::default()
+        });
         let graphics = Graphics::new(Look::default().style())?;
         let mut card = Card::new(&graphics, CLASS, true)?;
         let (width, height) = ((WIDTH * scale).round() as i32, (HEIGHT * scale).round() as i32);
         let (left, top) = ((area.left + area.right - width) / 2, (area.top + area.bottom - height) / 2);
-        let frame = Frame { scene: Some(SceneKind::Snow), scale, rounding: 1.0, cell: (3.0 * scale).round() as i32, hangs: false, with_things: true };
+        let frame = Frame {
+            scene: Some(SceneKind::Snow),
+            scale,
+            rounding: 1.0,
+            cell: (3.0 * scale).round() as i32,
+            hangs: false,
+            with_things: true,
+        };
         card.arrange(RECT { left, top, right: left + width, bottom: top + height }, frame)?;
         card.show()?;
         let window = card.window;
-        let installer = Installer { card, graphics, scale, job, places, is_test, step: Step::Ask, with_settings: false, hovered: None, focused: None };
+        let installer = Installer {
+            card,
+            graphics,
+            scale,
+            job,
+            places,
+            is_test,
+            step: Step::Ask,
+            with_settings: false,
+            hovered: None,
+            focused: None,
+        };
         installer.draw()?;
         INSTALLER.with(|cell| *cell.borrow_mut() = Some(installer));
         // Only now, because tests take it as the sign that the window listens.
-        let _ = SetWindowTextW(window, if job == Job::Remove { w!("Remove Dockcraft") } else { w!("Install Dockcraft") });
+        let _ =
+            SetWindowTextW(window, if job == Job::Remove { w!("Remove Dockcraft") } else { w!("Install Dockcraft") });
         if !is_test {
             input::take_focus(window);
         }
@@ -78,7 +125,10 @@ impl Installer {
     }
 
     fn part_at(&self, x: i32, y: i32) -> Option<What> {
-        self.parts().into_iter().find(|(_, place)| place.contains(x as f32 / self.scale, y as f32 / self.scale)).map(|(what, _)| what)
+        self.parts()
+            .into_iter()
+            .find(|(_, place)| place.contains(x as f32 / self.scale, y as f32 / self.scale))
+            .map(|(what, _)| what)
     }
 
     /// Returns whether the window is done.
@@ -89,7 +139,8 @@ impl Installer {
             (What::Go, Job::Install(program)) => match self.places.install(program) {
                 Ok(()) => {
                     if !self.is_test {
-                        let _ = Command::new(self.places.program()).current_dir(&self.places.folder).spawn(); // It opens the setup for someone new.
+                        let _ = Command::new(self.places.program()).current_dir(&self.places.folder).spawn();
+                        // It opens the setup for someone new.
                     }
                     return true;
                 }
@@ -97,7 +148,10 @@ impl Installer {
             },
             (What::Go, Job::Remove) => {
                 self.focused = None;
-                self.step = self.places.remove(self.with_settings).map_or_else(|problem| Step::Failed(problem.message()), |_| Step::Done);
+                self.step = self
+                    .places
+                    .remove(self.with_settings)
+                    .map_or_else(|problem| Step::Failed(problem.message()), |_| Step::Done);
             }
         }
         false
@@ -109,12 +163,18 @@ impl Installer {
             VK_ESCAPE => return true,
             VK_TAB => {
                 let at = self.focused.and_then(|what| parts.iter().position(|(part, _)| *part == what));
-                let next = at.map_or(if shift { parts.len() - 1 } else { 0 }, |i| (i + if shift { parts.len() - 1 } else { 1 }) % parts.len());
+                let next = at.map_or(if shift { parts.len() - 1 } else { 0 }, |i| {
+                    (i + if shift { parts.len() - 1 } else { 1 }) % parts.len()
+                });
                 self.focused = Some(parts[next].0);
             }
             VK_RETURN | VK_SPACE => {
                 // Removing needs a choice, so Enter alone doesn't do it.
-                let usual = if self.job == Job::Remove && self.step == Step::Ask { None } else { parts.last().map(|(what, _)| *what) };
+                let usual = if self.job == Job::Remove && self.step == Step::Ask {
+                    None
+                } else {
+                    parts.last().map(|(what, _)| *what)
+                };
                 return self.focused.or(usual).is_some_and(|what| self.choose(what));
             }
             _ => (),
@@ -140,14 +200,29 @@ impl Installer {
         };
         self.card.draw(|pen: &Pen| {
             let (title, about) = self.words();
-            pen.text(&self.graphics.text(title, Font::Bold, 20.0 * scale, ROOM * scale)?, (LEFT * scale).round(), (26.0 * scale).round(), LIGHT)?;
-            pen.text(&self.graphics.wrapped(&about, Font::Text, 13.0 * scale, ROOM * scale)?, (LEFT * scale).round(), (62.0 * scale).round(), FAINT)?;
+            pen.text(
+                &self.graphics.text(title, Font::Bold, 20.0 * scale, ROOM * scale)?,
+                (LEFT * scale).round(),
+                (26.0 * scale).round(),
+                LIGHT,
+            )?;
+            pen.text(
+                &self.graphics.wrapped(&about, Font::Text, 13.0 * scale, ROOM * scale)?,
+                (LEFT * scale).round(),
+                (62.0 * scale).round(),
+                FAINT,
+            )?;
             for (what, place) in self.parts() {
                 let (whole, is_hovered) = (px(place), self.hovered == Some(what));
                 let middle = |height: f32| (whole.y + (whole.height - height) / 2.0).round();
                 if what == What::Switch {
                     pen.fill(whole, 8.0 * scale, if is_hovered { 0x2EFFFFFF } else { 0x1AFFFFFF })?;
-                    let name = self.graphics.text("Also delete my settings and notes", Font::Text, 13.0 * scale, ROOM * scale)?;
+                    let name = self.graphics.text(
+                        "Also delete my settings and notes",
+                        Font::Text,
+                        13.0 * scale,
+                        ROOM * scale,
+                    )?;
                     pen.text(&name, whole.x + (14.0 * scale).round(), middle(name.height), LIGHT)?;
                     draw_switch(pen, place, scale, self.with_settings, accent)?;
                 } else {
@@ -158,12 +233,36 @@ impl Installer {
                         _ => "Close",
                     };
                     let is_main = place == GO;
-                    pen.fill(whole, 8.0 * scale, match (is_main, is_hovered) { (true, true) => LIGHT, (true, false) => accent, (false, true) => 0x3CFFFFFF, _ => 0x24FFFFFF })?;
+                    pen.fill(
+                        whole,
+                        8.0 * scale,
+                        match (is_main, is_hovered) {
+                            (true, true) => LIGHT,
+                            (true, false) => accent,
+                            (false, true) => 0x3CFFFFFF,
+                            _ => 0x24FFFFFF,
+                        },
+                    )?;
                     let name = self.graphics.text(name, Font::Bold, 13.0 * scale, whole.width)?;
-                    pen.text(&name, (whole.x + (whole.width - name.width) / 2.0).round(), middle(name.height), if is_main { DARK } else { LIGHT })?;
+                    pen.text(
+                        &name,
+                        (whole.x + (whole.width - name.width) / 2.0).round(),
+                        middle(name.height),
+                        if is_main { DARK } else { LIGHT },
+                    )?;
                 }
                 if self.focused == Some(what) {
-                    pen.outline(px(Place { x: place.x - 3.0, y: place.y - 3.0, width: place.width + 6.0, height: place.height + 6.0 }), 10.0 * scale, (1.5 * scale).round(), LIGHT)?;
+                    pen.outline(
+                        px(Place {
+                            x: place.x - 3.0,
+                            y: place.y - 3.0,
+                            width: place.width + 6.0,
+                            height: place.height + 6.0,
+                        }),
+                        10.0 * scale,
+                        (1.5 * scale).round(),
+                        LIGHT,
+                    )?;
                 }
             }
             Ok(())
@@ -183,7 +282,12 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
                     return Some(false);
                 }
                 installer.hovered = over;
-                let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: window, dwHoverTime: 0 };
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: window,
+                    dwHoverTime: 0,
+                };
                 let _ = unsafe { TrackMouseEvent(&mut track) };
                 false
             }

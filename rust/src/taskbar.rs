@@ -14,10 +14,16 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Tests hide windows of their own, and only write down what the real taskbar would be told.
 const TEST_CLASS: &str = "Dockcraft test taskbar";
 
-pub struct Taskbar { bars: Bars, settings_file: PathBuf, guard: Option<Child> }
+pub struct Taskbar {
+    bars: Bars,
+    settings_file: PathBuf,
+    guard: Option<Child>,
+}
 
 /// The taskbars of all screens.
-struct Bars { test_log: Option<PathBuf> }
+struct Bars {
+    test_log: Option<PathBuf>,
+}
 
 impl Bars {
     fn new(settings_file: &Path, is_test: bool) -> Self {
@@ -26,8 +32,13 @@ impl Bars {
 
     fn windows(&self) -> Vec<Window> {
         // The dock has a window of the first class too.
-        let classes: &[&str] = if self.test_log.is_some() { &[TEST_CLASS] } else { &["Shell_TrayWnd", "Shell_SecondaryTrayWnd"] };
-        classes.iter().flat_map(|class| windows_of_class(class)).filter(|window| window.process() != std::process::id()).collect()
+        let classes: &[&str] =
+            if self.test_log.is_some() { &[TEST_CLASS] } else { &["Shell_TrayWnd", "Shell_SecondaryTrayWnd"] };
+        classes
+            .iter()
+            .flat_map(|class| windows_of_class(class))
+            .filter(|window| window.process() != std::process::id())
+            .collect()
     }
 
     fn tell(&self, message: u32, state: isize) -> i32 {
@@ -39,7 +50,12 @@ impl Bars {
             return 2;
         }
         let window = self.windows().first().map_or(HWND::default(), |window| window.handle());
-        let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: window, lParam: LPARAM(state), ..Default::default() };
+        let mut data = APPBARDATA {
+            cbSize: size_of::<APPBARDATA>() as u32,
+            hWnd: window,
+            lParam: LPARAM(state),
+            ..Default::default()
+        };
         unsafe { SHAppBarMessage(message, &mut data) as i32 }
     }
 

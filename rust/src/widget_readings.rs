@@ -23,12 +23,23 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Only what a shown widget needs is read.
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
-pub struct Wants { pub song: bool, pub load: bool, pub usage: bool }
+pub struct Wants {
+    pub song: bool,
+    pub load: bool,
+    pub usage: bool,
+}
 
 #[derive(Clone, Copy, Debug)]
-pub enum Press { Previous, PlayOrPause, Next }
+pub enum Press {
+    Previous,
+    PlayOrPause,
+    Next,
+}
 
-enum Ask { Wants(Wants), Press(Press) }
+enum Ask {
+    Wants(Wants),
+    Press(Press),
+}
 
 #[derive(Debug)]
 pub enum News {
@@ -42,7 +53,14 @@ pub enum News {
     Found(String, Result<Option<Town>>),
 }
 
-pub struct Readings { ask: Sender<Ask>, send: Sender<News>, news: Receiver<News>, tell: Window, message: u32, is_test: bool }
+pub struct Readings {
+    ask: Sender<Ask>,
+    send: Sender<News>,
+    news: Receiver<News>,
+    tell: Window,
+    message: u32,
+    is_test: bool,
+}
 
 impl Readings {
     /// Sends the message to the window whenever there is news. A test only gets samples.
@@ -69,7 +87,12 @@ impl Readings {
         let _ = self.ask.send(Ask::Wants(wants)); // It only fails for a test.
         if self.is_test {
             let report = self.reporter();
-            report(News::Song(Some(Song { title: "Snowfall waltz".into(), artist: "Sample artist".into(), playing: true, at: 0.4 })));
+            report(News::Song(Some(Song {
+                title: "Snowfall waltz".into(),
+                artist: "Sample artist".into(),
+                playing: true,
+                at: 0.4,
+            })));
             report(News::Load(0.35, 0.6));
             report(News::Usage(Some((38.0, usage::now() + 7800))));
         }
@@ -82,7 +105,11 @@ impl Readings {
     pub fn look_outside(&self, town: Town) {
         let (report, is_test) = (self.reporter(), self.is_test);
         thread::spawn(move || {
-            let weather = if is_test { Ok(Weather { sky: Sky::Rain, name: "Rain", now: 24.0, high: 27.0, low: 21.0 }) } else { weather(&town) };
+            let weather = if is_test {
+                Ok(Weather { sky: Sky::Rain, name: "Rain", now: 24.0, high: 27.0, low: 21.0 })
+            } else {
+                weather(&town)
+            };
             report(News::Weather(town, weather.map_or(Report::Offline, Report::Known)));
         });
     }
@@ -105,26 +132,47 @@ fn run(asked: Receiver<Ask>, report: impl Fn(News) -> bool) {
     loop {
         if wants.song {
             media = media.or_else(|| Media::new().ok());
-            let song = media.as_ref().and_then(Media::song).map(|(title, artist, playing, at)| Song { title, artist, playing, at });
-            if !report(News::Song(song)) { return; }
+            let song = media.as_ref().and_then(Media::song).map(|(title, artist, playing, at)| Song {
+                title,
+                artist,
+                playing,
+                at,
+            });
+            if !report(News::Song(song)) {
+                return;
+            }
         }
         if wants.load {
             let now = processor_times();
             let (idle, all) = (now.0 - before.0, now.1 - before.1);
             before = now;
             let busy = if all == 0 { 0.0 } else { 1.0 - idle as f64 / all as f64 };
-            if !report(News::Load(busy.clamp(0.0, 1.0), memory())) { return; }
+            if !report(News::Load(busy.clamp(0.0, 1.0), memory())) {
+                return;
+            }
         }
-        if wants.usage && !report(News::Usage(usage::read(&settings::usage_file()).map(|usage| (usage.used_percent, usage.resets_at)))) {
+        if wants.usage
+            && !report(News::Usage(
+                usage::read(&settings::usage_file()).map(|usage| (usage.used_percent, usage.resets_at)),
+            ))
+        {
             return;
         }
         // Without anything to read it sleeps until something is asked.
-        let ask = if wants == Wants::default() { asked.recv().map_err(|_| RecvTimeoutError::Disconnected) } else { asked.recv_timeout(Duration::from_secs(1)) };
+        let ask = if wants == Wants::default() {
+            asked.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        } else {
+            asked.recv_timeout(Duration::from_secs(1))
+        };
         match ask {
             Ok(Ask::Wants(new)) => wants = new,
             Ok(Ask::Press(press)) => {
                 if let Some(media) = &media {
-                    let _ = match press { Press::Previous => media.previous(), Press::PlayOrPause => media.play_or_pause(), Press::Next => media.next() };
+                    let _ = match press {
+                        Press::Previous => media.previous(),
+                        Press::PlayOrPause => media.play_or_pause(),
+                        Press::Next => media.next(),
+                    };
                     thread::sleep(Duration::from_millis(250)); // The player needs a moment.
                 }
             }
@@ -153,7 +201,11 @@ struct Handle(*mut std::ffi::c_void);
 
 impl Handle {
     fn new(handle: *mut std::ffi::c_void) -> Result<Self> {
-        if handle.is_null() { Err(Error::from_win32()) } else { Ok(Handle(handle)) }
+        if handle.is_null() {
+            Err(Error::from_win32())
+        } else {
+            Ok(Handle(handle))
+        }
     }
 }
 
@@ -169,20 +221,42 @@ fn get(server: &str, path: &str) -> Result<Value> {
     unsafe {
         let session = Handle::new(WinHttpOpen(w!("Dockcraft"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         WinHttpSetTimeouts(session.0, LONGEST_WAIT, LONGEST_WAIT, LONGEST_WAIT, LONGEST_WAIT)?;
-        let connection = Handle::new(WinHttpConnect(session.0, &HSTRING::from(server), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
-        let request = Handle::new(WinHttpOpenRequest(connection.0, w!("GET"), &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        let connection =
+            Handle::new(WinHttpConnect(session.0, &HSTRING::from(server), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
+        let request = Handle::new(WinHttpOpenRequest(
+            connection.0,
+            w!("GET"),
+            &HSTRING::from(path),
+            None,
+            None,
+            std::ptr::null(),
+            WINHTTP_FLAG_SECURE,
+        ))?;
         WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(request.0, std::ptr::null_mut())?;
         let (mut status, mut size) = (0u32, size_of::<u32>() as u32);
-        WinHttpQueryHeaders(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut status as *mut _ as _), &mut size, std::ptr::null_mut())?;
+        WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            PCWSTR::null(),
+            Some(&mut status as *mut _ as _),
+            &mut size,
+            std::ptr::null_mut(),
+        )?;
         let (mut text, mut part) = (vec![], [0u8; 4096]);
         loop {
             let mut read = 0;
             WinHttpReadData(request.0, part.as_mut_ptr() as _, part.len() as u32, &mut read)?;
-            if read == 0 { break; }
+            if read == 0 {
+                break;
+            }
             text.extend(&part[..read as usize]);
         }
-        if status == 200 { serde_json::from_slice(&text).map_err(|_| E_FAIL.into()) } else { Err(E_FAIL.into()) }
+        if status == 200 {
+            serde_json::from_slice(&text).map_err(|_| E_FAIL.into())
+        } else {
+            Err(E_FAIL.into())
+        }
     }
 }
 
@@ -193,7 +267,11 @@ fn find(name: &str) -> Result<Option<Town>> {
 
 fn first_town(answer: &Value) -> Option<Town> {
     let town = answer.get("results")?.get(0)?;
-    Some(Town { name: town.get("name")?.as_str()?.into(), latitude: town.get("latitude")?.as_f64()?, longitude: town.get("longitude")?.as_f64()? })
+    Some(Town {
+        name: town.get("name")?.as_str()?.into(),
+        latitude: town.get("latitude")?.as_f64()?,
+        longitude: town.get("longitude")?.as_f64()?,
+    })
 }
 
 fn weather(town: &Town) -> Result<Weather> {
@@ -209,7 +287,13 @@ fn read_weather(answer: &Value) -> Option<Weather> {
     let (current, daily) = (answer.get("current")?, answer.get("daily")?);
     let (sky, name) = sky(current.get("weather_code")?.as_i64()?);
     let today = |what: &str| daily.get(what)?.get(0)?.as_f64();
-    Some(Weather { sky, name, now: current.get("temperature_2m")?.as_f64()?, high: today("temperature_2m_max")?, low: today("temperature_2m_min")? })
+    Some(Weather {
+        sky,
+        name,
+        now: current.get("temperature_2m")?.as_f64()?,
+        high: today("temperature_2m_max")?,
+        low: today("temperature_2m_min")?,
+    })
 }
 
 /// The weather codes of the World Meteorological Organization, as Open-Meteo uses them.
@@ -235,8 +319,14 @@ mod tests {
     #[test]
     fn reads_what_open_meteo_answers() {
         let answer = serde_json::from_str(r#"{"current":{"time":"2026-12-26T14:00","temperature_2m":-2.4,"weather_code":73},"daily":{"temperature_2m_max":[1.2],"temperature_2m_min":[-6.0]}}"#).unwrap();
-        assert_eq!(read_weather(&answer), Some(Weather { sky: Sky::Snow, name: "Snow", now: -2.4, high: 1.2, low: -6.0 }));
-        let towns = serde_json::from_str(r#"{"results":[{"name":"Sampleville","latitude":1.5,"longitude":-2.5,"country":"X"}]}"#).unwrap();
+        assert_eq!(
+            read_weather(&answer),
+            Some(Weather { sky: Sky::Snow, name: "Snow", now: -2.4, high: 1.2, low: -6.0 })
+        );
+        let towns = serde_json::from_str(
+            r#"{"results":[{"name":"Sampleville","latitude":1.5,"longitude":-2.5,"country":"X"}]}"#,
+        )
+        .unwrap();
         assert_eq!(first_town(&towns), Some(Town { name: "Sampleville".into(), latitude: 1.5, longitude: -2.5 }));
         assert_eq!((first_town(&Value::Null), read_weather(&Value::Null)), (None, None));
     }

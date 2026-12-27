@@ -9,7 +9,11 @@ use std::path::{Path, PathBuf};
 /// Every Windows has it.
 pub const EXPLORER: &str = "Microsoft.Windows.Explorer";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum BarSpot { BottomRight, TopRight, TopMiddle }
+pub enum BarSpot {
+    BottomRight,
+    TopRight,
+    TopMiddle,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -96,14 +100,23 @@ pub fn usage_file() -> PathBuf {
 
 fn newer(own: PathBuf, other: PathBuf) -> PathBuf {
     let written = |file: &Path| std::fs::metadata(file).and_then(|data| data.modified()).ok();
-    if written(&other) > written(&own) { other } else { own }
+    if written(&other) > written(&own) {
+        other
+    } else {
+        own
+    }
 }
 
 impl Settings {
     /// Takes no keys from Windows until the person asks for it.
     pub fn for_new_person(uses_claude: bool) -> Self {
         let hidden = if uses_claude { vec![] } else { vec![Piece::Usage] };
-        Settings { windows_key_opens_panel: false, alt_tab_opens_switcher: false, look: Look { hidden, ..Look::default() }, ..Settings::default() }
+        Settings {
+            windows_key_opens_panel: false,
+            alt_tab_opens_switcher: false,
+            look: Look { hidden, ..Look::default() },
+            ..Settings::default()
+        }
     }
 
     /// The person's settings, or the usual ones if there is no readable file.
@@ -170,7 +183,10 @@ mod tests {
     fn keeps_a_file_of_the_csharp_dock_as_it_is() {
         let text = r#"{"Edge":3,"Scene":2,"Pinned":["Brave"],"StartPinned":null,"WindowsKeyOpensPanel":false,"AltTabOpensSwitcher":true,"HideTaskbar":true,"TaskbarStateBefore":2,"ShowStatusBar":false,"BigStatusBar":true,"StatusBarSpot":2,"Unknown":1}"#;
         let settings: Settings = serde_json::from_str(text).unwrap();
-        assert_eq!((settings.edge, settings.scene, settings.taskbar_state_before), (DockEdge::Right, SceneKind::CherryBlossom, Some(2)));
+        assert_eq!(
+            (settings.edge, settings.scene, settings.taskbar_state_before),
+            (DockEdge::Right, SceneKind::CherryBlossom, Some(2))
+        );
         let value = |text: &str| serde_json::from_str::<Value>(text).unwrap();
         let mut saved = value(&serde_json::to_string(&settings).unwrap());
         saved.as_object_mut().unwrap().remove("Look");

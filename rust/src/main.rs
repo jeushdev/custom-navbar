@@ -5,19 +5,22 @@
 //! With an area, the dock stays there and leaves the mouse, the taskbar and other programs alone.
 #![windows_subsystem = "windows"]
 use dockcraft::dock::{self, Options};
-use dockcraft::settings::{self, Settings};
 use dockcraft::install::Places;
 use dockcraft::install_window::{self, Job};
+use dockcraft::settings::{self, Settings};
 use dockcraft::{taskbar, usage};
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
-use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
 use windows::Win32::UI::HiDpi::*;
 
 fn main() -> Result<()> {
     if has("--claude-statusline") {
-        usage::save_from_status_line(option("--claude-statusline").as_deref(), &settings::folder().join("claude-usage.json"));
+        usage::save_from_status_line(
+            option("--claude-statusline").as_deref(),
+            &settings::folder().join("claude-usage.json"),
+        );
         return Ok(());
     }
     unsafe {
@@ -32,7 +35,13 @@ fn main() -> Result<()> {
         // A test gives the folder that it installed to.
         let places = option("--places").map_or_else(Places::usual, |folder| Places::pretended(folder.as_ref()));
         let area = dock::rect(test_area.unwrap_or_else(dock::free_area));
-        return install_window::run(Job::Remove, places, area, dock::scale_at((area.left, area.top, area.right, area.bottom)), test_area.is_some());
+        return install_window::run(
+            Job::Remove,
+            places,
+            area,
+            dock::scale_at((area.left, area.top, area.right, area.bottom)),
+            test_area.is_some(),
+        );
     }
     let usual = if test_area.is_some() { std::env::temp_dir().join("dockcraft-test") } else { settings::folder() };
     let settings_file = option("--settings").map_or_else(|| usual.join("settings.json"), Into::into);
@@ -56,7 +65,11 @@ fn main() -> Result<()> {
         settings::take_over();
     }
     let is_new = !settings_file.exists();
-    let mut settings = if is_new { Settings::for_new_person(settings_file.with_file_name("claude-usage.json").exists()) } else { Settings::load(&settings_file) };
+    let mut settings = if is_new {
+        Settings::for_new_person(settings_file.with_file_name("claude-usage.json").exists())
+    } else {
+        Settings::load(&settings_file)
+    };
     settings.edge = choice("--edge").unwrap_or(settings.edge);
     settings.scene = choice("--scene").unwrap_or(settings.scene);
     dock::run(Options { settings, settings_file, test_area, is_new })

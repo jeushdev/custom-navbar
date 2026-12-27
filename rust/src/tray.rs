@@ -62,17 +62,37 @@ pub struct TrayMessage {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct PackedEdgeData { size: u32, window: u32, callback: u32, edge: u32, bounds: RECT, param: i64 }
+struct PackedEdgeData {
+    size: u32,
+    window: u32,
+    callback: u32,
+    edge: u32,
+    bounds: RECT,
+    param: i64,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct EdgeMessage { data: PackedEdgeData, message: u32, shared: HANDLE, process: u32 }
+struct EdgeMessage {
+    data: PackedEdgeData,
+    message: u32,
+    shared: HANDLE,
+    process: u32,
+}
 
 type Shared = Arc<Mutex<Vec<TrayIcon>>>;
 
-pub struct Tray { icons: Shared, window: Window }
+pub struct Tray {
+    icons: Shared,
+    window: Window,
+}
 
-struct Host { icons: Shared, window: HWND, class: HSTRING, changed: Box<dyn Fn()> }
+struct Host {
+    icons: Shared,
+    window: HWND,
+    class: HSTRING,
+    changed: Box<dyn Fn()>,
+}
 
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 
@@ -86,7 +106,9 @@ impl Tray {
         let (send, made) = channel();
         let shared = icons.clone();
         thread::spawn(move || unsafe {
-            let changed = Box::new(move || { let _ = PostMessageW(tell.handle(), message, None, None); });
+            let changed = Box::new(move || {
+                let _ = PostMessageW(tell.handle(), message, None, None);
+            });
             let window = open(&class).expect("a window for the tray icons");
             HOST.with(|host| *host.borrow_mut() = Some(Host { icons: shared, window, class, changed }));
             let _ = send.send(Window(window.0 as isize));
@@ -135,19 +157,41 @@ impl TrayIcon {
         if right {
             send(WM_RBUTTONDOWN);
             send(WM_RBUTTONUP);
-            if self.version >= 3 { send(WM_CONTEXTMENU); }
+            if self.version >= 3 {
+                send(WM_CONTEXTMENU);
+            }
         } else {
             send(if twice { WM_LBUTTONDBLCLK } else { WM_LBUTTONDOWN });
             send(WM_LBUTTONUP);
-            if self.version >= 3 && !twice { send(SELECTED); }
+            if self.version >= 3 && !twice {
+                send(SELECTED);
+            }
         }
     }
 }
 
 unsafe fn open(class: &HSTRING) -> Result<HWND> {
     let module = GetModuleHandleW(None)?;
-    RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_message), hInstance: module.into(), lpszClassName: PCWSTR(class.as_ptr()), ..Default::default() });
-    CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class, None, WS_POPUP, 0, 0, 0, 0, None, None, module, None)
+    RegisterClassW(&WNDCLASSW {
+        lpfnWndProc: Some(on_message),
+        hInstance: module.into(),
+        lpszClassName: PCWSTR(class.as_ptr()),
+        ..Default::default()
+    });
+    CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        class,
+        None,
+        WS_POPUP,
+        0,
+        0,
+        0,
+        0,
+        None,
+        None,
+        module,
+        None,
+    )
 }
 
 /// The window's own handle, class and list. Nothing stays borrowed, because messages can come in at any time.
@@ -156,7 +200,11 @@ fn host() -> Option<(HWND, HSTRING, Shared)> {
 }
 
 fn tell_change() {
-    HOST.with(|host| if let Some(host) = host.borrow().as_ref() { (host.changed)() });
+    HOST.with(|host| {
+        if let Some(host) = host.borrow().as_ref() {
+            (host.changed)()
+        }
+    });
 }
 
 /// The real taskbar sometimes raises itself, and apps would then stop finding this window.
@@ -191,9 +239,18 @@ fn real_taskbar(own: HWND, class: &HSTRING) -> Option<HWND> {
 extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
-            WM_TIMER => { stay_in_front(); return LRESULT(0) }
-            WM_CLOSE => { let _ = DestroyWindow(window); return LRESULT(0) }
-            WM_DESTROY => { PostQuitMessage(0); return LRESULT(0) }
+            WM_TIMER => {
+                stay_in_front();
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                let _ = DestroyWindow(window);
+                return LRESULT(0);
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                return LRESULT(0);
+            }
             WM_COPYDATA | WM_COMMAND | WM_USER.. => (),
             _ => return DefWindowProcW(window, message, w, l),
         }
@@ -267,7 +324,8 @@ fn read_icon(data: &TrayMessage) {
         return;
     }
     let has = |flag| data.flags & flag != 0;
-    let key = if has(HAS_GUID) { format!("{:?}", data.guid).to_lowercase() } else { format!("{}:{}", data.window, data.id) };
+    let key =
+        if has(HAS_GUID) { format!("{:?}", data.guid).to_lowercase() } else { format!("{}:{}", data.window, data.id) };
     if IN_THE_DOCK.iter().any(|own| key.starts_with(own)) {
         return;
     }
@@ -275,21 +333,38 @@ fn read_icon(data: &TrayMessage) {
     let mut icons = icons.lock().unwrap();
     let known = icons.iter().position(|icon| icon.key == key);
     match (data.message, known) {
-        (DELETE, Some(i)) => { icons.remove(i); }
+        (DELETE, Some(i)) => {
+            icons.remove(i);
+        }
         (SET_VERSION, Some(i)) => icons[i].version = data.version,
         (ADD | MODIFY, _) => {
             let i = known.unwrap_or_else(|| {
-                icons.push(TrayIcon { key, window: Window(0), id: 0, callback: 0, version: 0, tip: String::new(), image: None, hidden: false });
+                icons.push(TrayIcon {
+                    key,
+                    window: Window(0),
+                    id: 0,
+                    callback: 0,
+                    version: 0,
+                    tip: String::new(),
+                    image: None,
+                    hidden: false,
+                });
                 icons.len() - 1
             });
             let icon = &mut icons[i];
             (icon.window, icon.id) = (Window(handle(data.window).0 as isize), data.id);
-            if has(HAS_CALLBACK) { icon.callback = data.callback; }
+            if has(HAS_CALLBACK) {
+                icon.callback = data.callback;
+            }
             if has(HAS_ICON) {
                 icon.image = icon::copy(HICON(handle(data.icon).0)).map(Arc::new).or(icon.image.take());
             }
-            if has(HAS_TIP) { icon.tip = text(&data.tip); }
-            if has(HAS_STATE) && data.state_mask & 1 != 0 { icon.hidden = data.state & 1 != 0; }
+            if has(HAS_TIP) {
+                icon.tip = text(&data.tip);
+            }
+            if has(HAS_STATE) && data.state_mask & 1 != 0 {
+                icon.hidden = data.state & 1 != 0;
+            }
         }
         _ => return,
     }

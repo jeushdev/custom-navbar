@@ -7,11 +7,33 @@ use std::path::Path;
 
 /// The number of each also decides what grows on it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Kind { Music, Weather, Focus, Usage, Buddy, Tasks, Habits, Calendar, Note, ThisPc, Countdown }
+pub enum Kind {
+    Music,
+    Weather,
+    Focus,
+    Usage,
+    Buddy,
+    Tasks,
+    Habits,
+    Calendar,
+    Note,
+    ThisPc,
+    Countdown,
+}
 
 impl Kind {
     pub const ALL: [Kind; 11] = [
-        Kind::Music, Kind::Focus, Kind::Buddy, Kind::Weather, Kind::Habits, Kind::Calendar, Kind::ThisPc, Kind::Countdown, Kind::Tasks, Kind::Usage, Kind::Note,
+        Kind::Music,
+        Kind::Focus,
+        Kind::Buddy,
+        Kind::Weather,
+        Kind::Habits,
+        Kind::Calendar,
+        Kind::ThisPc,
+        Kind::Countdown,
+        Kind::Tasks,
+        Kind::Usage,
+        Kind::Note,
     ];
 
     pub fn name(self) -> &'static str {
@@ -33,14 +55,24 @@ impl Kind {
 
 /// How far a widget's corner is from the nearest corner of the screen, in units, so that it stays there on another screen.
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
-pub struct Spot { pub from_right: bool, pub from_bottom: bool, pub x: f32, pub y: f32 }
+pub struct Spot {
+    pub from_right: bool,
+    pub from_bottom: bool,
+    pub x: f32,
+    pub y: f32,
+}
 
 impl Spot {
     /// For a widget at this place in an area. Everything is in pixels.
     pub fn of((left, top): (i32, i32), size: (i32, i32), area: (i32, i32), unit: f32) -> Self {
         let far = (area.0 - left - size.0, area.1 - top - size.1);
         let (from_right, from_bottom) = (far.0 < left, far.1 < top);
-        Spot { from_right, from_bottom, x: if from_right { far.0 } else { left } as f32 / unit, y: if from_bottom { far.1 } else { top } as f32 / unit }
+        Spot {
+            from_right,
+            from_bottom,
+            x: if from_right { far.0 } else { left } as f32 / unit,
+            y: if from_bottom { far.1 } else { top } as f32 / unit,
+        }
     }
 
     /// The left and top in the area. All of the widget stays on it, if it fits.
@@ -54,33 +86,50 @@ impl Spot {
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub struct Shown { pub kind: Kind, /// None until it has found a free place.
-    pub spot: Option<Spot> }
+pub struct Shown {
+    pub kind: Kind,
+    /// None until it has found a free place.
+    pub spot: Option<Spot>,
+}
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub struct Task { pub name: String, pub done: bool }
+pub struct Task {
+    pub name: String,
+    pub done: bool,
+}
 
 /// With the days on which it was done, in order.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub struct Habit { pub name: String, pub days: Vec<i64> }
+pub struct Habit {
+    pub name: String,
+    pub days: Vec<i64>,
+}
 
 impl Habit {
     pub fn toggle(&mut self, day: i64) {
         match self.days.binary_search(&day) {
-            Ok(i) => { self.days.remove(i); }
+            Ok(i) => {
+                self.days.remove(i);
+            }
             Err(i) => self.days.insert(i, day),
         }
     }
 
     /// How many days in a row there were up to each of the last days, today last.
     pub fn streaks(&self, today: i64) -> Vec<i32> {
-        (today - HABIT_DAYS as i64 + 1..=today).map(|day| (0..).take_while(|back| self.days.binary_search(&(day - back)).is_ok()).count() as i32).collect()
+        (today - HABIT_DAYS as i64 + 1..=today)
+            .map(|day| (0..).take_while(|back| self.days.binary_search(&(day - back)).is_ok()).count() as i32)
+            .collect()
     }
 }
 
 /// The time runs by the clock, so it goes on while the dock is closed. Times are in seconds since 1970.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
-pub struct Focus { pub minutes: i64, pub ends_at: Option<i64>, pub left: i64 }
+pub struct Focus {
+    pub minutes: i64,
+    pub ends_at: Option<i64>,
+    pub left: i64,
+}
 
 impl Focus {
     pub fn new(minutes: i64) -> Self {
@@ -118,10 +167,17 @@ impl Focus {
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub struct Town { pub name: String, pub latitude: f64, pub longitude: f64 }
+pub struct Town {
+    pub name: String,
+    pub latitude: f64,
+    pub longitude: f64,
+}
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub struct Countdown { pub name: String, pub day: i64 }
+pub struct Countdown {
+    pub name: String,
+    pub day: i64,
+}
 
 impl Countdown {
     /// Nothing personal to start with: the next New Year.
@@ -205,7 +261,10 @@ pub fn free_place(size: (i32, i32), taken: &[(i32, i32, i32, i32)], area: (i32, 
         let mut top = above;
         while top + size.1 <= bottom {
             let hit = taken.iter().find(|(x, y, width, height)| {
-                left < x + width + between && x - between < left + size.0 && top - scenery < y + height + between && y - scenery < top + size.1 + between
+                left < x + width + between
+                    && x - between < left + size.0
+                    && top - scenery < y + height + between
+                    && y - scenery < top + size.1 + between
             });
             let Some(hit) = hit else { return (left, top) };
             top = hit.1 + hit.3 + between + scenery;
@@ -257,7 +316,10 @@ mod tests {
         let mut taken: Vec<(i32, i32, i32, i32)> = vec![];
         for _ in 0..8 {
             let (left, top) = free_place((219, 180), &taken, (1920, 1032), 1.0);
-            assert!(taken.iter().all(|(x, y, width, height)| left >= x + width || left + 219 <= *x || top >= y + height || top + 180 <= *y));
+            assert!(taken.iter().all(|(x, y, width, height)| left >= x + width
+                || left + 219 <= *x
+                || top >= y + height
+                || top + 180 <= *y));
             taken.push((left, top, 219, 180));
         }
         assert_eq!(taken[0], (1677, 96, 219, 180));

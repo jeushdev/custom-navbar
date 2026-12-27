@@ -2,8 +2,8 @@
 //! clicked, opened or changed, but the docks can be seen: cargo test --test behaviour -- --ignored
 use dockcraft::quick_settings;
 use dockcraft::settings::BarSpot;
-use dockcraft::widget_state::Kind;
 use dockcraft::testing::{open_samples, tell_threads, window_of, Driver, Test};
+use dockcraft::widget_state::Kind;
 use std::cell::RefCell;
 use std::thread::sleep;
 use std::time::Duration;
@@ -21,7 +21,12 @@ fn start(name: &str, edge: i32) -> Driver {
 macro_rules! at_edges {
     ($($name:ident = $edge:literal),+) => { $(#[test] #[ignore = "shows docks on the screen"] fn $name() { hides_over_an_app_and_comes_back($edge) })+ };
 }
-at_edges!(hides_and_comes_back_at_the_bottom = 0, hides_and_comes_back_at_the_top = 1, hides_and_comes_back_at_the_left = 2, hides_and_comes_back_at_the_right = 3);
+at_edges!(
+    hides_and_comes_back_at_the_bottom = 0,
+    hides_and_comes_back_at_the_top = 1,
+    hides_and_comes_back_at_the_left = 2,
+    hides_and_comes_back_at_the_right = 3
+);
 
 fn hides_over_an_app_and_comes_back(edge: i32) {
     let mut dock = start(&format!("hide-{edge}"), edge);
@@ -37,7 +42,10 @@ fn hides_over_an_app_and_comes_back(edge: i32) {
     let (middle_x, middle_y) = ((place.left + place.right) / 2, (place.top + place.bottom) / 2);
     let at_edge = [(middle_x, bottom - 1), (middle_x, top), (left, middle_y), (right - 1, middle_y)][edge as usize];
     dock.mouse(at_edge.0, at_edge.1);
-    dock.until("it comes back", |dock| { let state = dock.state(); !state.away && !state.moving });
+    dock.until("it comes back", |dock| {
+        let state = dock.state();
+        !state.away && !state.moving
+    });
     assert_eq!(dock.pair(Test::OFFSET), (0, 0));
     assert!(dock.state().calm, "nothing falls in front of an app");
     assert_eq!(dock.ask(Test::GROWTH, 0), 1000, "and nothing grows there");
@@ -47,7 +55,10 @@ fn hides_over_an_app_and_comes_back(edge: i32) {
     dock.situation(APP | Test::ACTED);
     dock.until("using the app sends it away", |dock| dock.state().away);
     dock.situation(0);
-    dock.until("the desktop brings it back", |dock| { let state = dock.state(); !state.away && !state.moving });
+    dock.until("the desktop brings it back", |dock| {
+        let state = dock.state();
+        !state.away && !state.moving
+    });
     assert!(dock.ask(Test::GROWTH, 0) < 900, "its scenery grows again");
 }
 
@@ -60,7 +71,12 @@ fn drags_from_edge_to_edge() {
     dock.send(WM_LBUTTONDOWN, start.0, start.1);
     dock.send(WM_MOUSEMOVE, start.0 + 5, start.1 - 5);
     assert!(!dock.state().dragging, "an unsteady click is still a click");
-    let targets = [(1, (right + left) / 2, top + 20), (3, right - 20, (top + bottom) / 2), (2, left + 20, (top + bottom) / 2), (0, (left + right) / 2, bottom - 20)];
+    let targets = [
+        (1, (right + left) / 2, top + 20),
+        (3, right - 20, (top + bottom) / 2),
+        (2, left + 20, (top + bottom) / 2),
+        (0, (left + right) / 2, bottom - 20),
+    ];
     let mut at = start;
     for (edge, x, y) in targets {
         for i in 1..=20 {
@@ -94,7 +110,10 @@ fn clicks_and_menus_do_what_they_say() {
     dock.click(dock.part(parts - 3), WM_LBUTTONDOWN, WM_LBUTTONUP);
     dock.click(dock.part(parts - 2), WM_LBUTTONDOWN, WM_LBUTTONUP);
     dock.click(dock.part(parts - 1), WM_LBUTTONDOWN, WM_LBUTTONUP);
-    assert_eq!(dock.log().lines().collect::<Vec<_>>(), ["Start", "Start", "Tray", "Flyout(QuickSettings)", "Flyout(Notifications)"]);
+    assert_eq!(
+        dock.log().lines().collect::<Vec<_>>(),
+        ["Start", "Start", "Tray", "Flyout(QuickSettings)", "Flyout(Notifications)"]
+    );
 
     let (from, to) = (dock.part(0), dock.part(1));
     dock.send(WM_LBUTTONDOWN, from.0, from.1);
@@ -143,12 +162,27 @@ fn lists_tray_icons_and_passes_clicks_on() {
     let class = WNDCLASSW { lpfnWndProc: Some(hear), lpszClassName: w!("Dockcraft test app"), ..Default::default() };
     let app = unsafe {
         RegisterClassW(&class);
-        CreateWindowExW(Default::default(), class.lpszClassName, None, WS_POPUP, 0, 0, 0, 0, HWND_MESSAGE, None, None, None).unwrap()
+        CreateWindowExW(
+            Default::default(),
+            class.lpszClassName,
+            None,
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            None,
+            None,
+            None,
+        )
+        .unwrap()
     };
     let image = unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap();
     for id in 1..=6 {
         dock.send_tray_icon(|icon| {
-            (icon.window, icon.id, icon.flags, icon.callback, icon.icon) = (app.0 as u32, id, 1 | 2 | 4, CALLBACK, image.0 as u32);
+            (icon.window, icon.id, icon.flags, icon.callback, icon.icon) =
+                (app.0 as u32, id, 1 | 2 | 4, CALLBACK, image.0 as u32);
             icon.tip[0] = 'T' as u16;
         });
     }
@@ -160,7 +194,10 @@ fn lists_tray_icons_and_passes_clicks_on() {
     let mut place = RECT::default();
     unsafe { GetWindowRect(list, &mut place).unwrap() };
     let (width, height, dock_top) = (place.right - place.left, place.bottom - place.top, dock.place().top);
-    assert!(place.bottom < dock_top && (width as f64 / height as f64 - 198.0 / 54.0).abs() < 0.1, "{place:?} over {dock_top}");
+    assert!(
+        place.bottom < dock_top && (width as f64 / height as f64 - 198.0 / 54.0).abs() < 0.1,
+        "{place:?} over {dock_top}"
+    );
 
     let cell = (width - height) / 4;
     let press = |i: i32, message: u32| unsafe {
@@ -172,7 +209,10 @@ fn lists_tray_icons_and_passes_clicks_on() {
     // An older app gets the icon's number and the mouse message, a newer one the place too.
     assert_eq!(press(0, WM_LBUTTONDOWN), [(1, WM_LBUTTONDOWN as isize), (1, WM_LBUTTONUP as isize)]);
     let new = press(1, WM_RBUTTONUP);
-    assert_eq!(new.iter().map(|(_, l)| *l).collect::<Vec<_>>(), [WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU].map(|m| (2 << 16 | m) as isize));
+    assert_eq!(
+        new.iter().map(|(_, l)| *l).collect::<Vec<_>>(),
+        [WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU].map(|m| (2 << 16 | m) as isize)
+    );
     assert_eq!((new[0].0 >> 16) as i32, place.top + (height - cell) / 2);
 
     press(1, WM_MOUSEMOVE);
@@ -209,7 +249,10 @@ fn opens_the_start_panel_and_searches() {
     let (panel, around) = (dock.window("Dockcraft Start"), dock.place());
     let mut place = RECT::default();
     unsafe { GetWindowRect(panel, &mut place).unwrap() };
-    assert!(place.bottom < around.top && place.top > dock.area[1] && dock.settings().start_pinned.unwrap().len() == 8, "{place:?}");
+    assert!(
+        place.bottom < around.top && place.top > dock.area[1] && dock.settings().start_pinned.unwrap().len() == 8,
+        "{place:?}"
+    );
     let press = |dock: &Driver, key: VIRTUAL_KEY| dock.tell_panel(WM_KEYDOWN, key.0 as usize, (0, 0));
 
     // With the keyboard: the second app in the first row.
@@ -251,7 +294,11 @@ fn opens_the_start_panel_and_searches() {
 }
 
 /// The status bar and its panel, with places from the corner of each.
-struct Bar<'a> { dock: &'a Driver, class: &'static str, first_part: usize }
+struct Bar<'a> {
+    dock: &'a Driver,
+    class: &'static str,
+    first_part: usize,
+}
 
 impl Bar<'_> {
     fn place(&self) -> RECT {
@@ -261,7 +308,14 @@ impl Bar<'_> {
     }
 
     fn tell(&self, message: u32, w: usize, (x, y): (i32, i32)) {
-        unsafe { SendMessageW(self.dock.window(self.class), message, WPARAM(w), LPARAM((y as isize) << 16 | x as u16 as isize)) };
+        unsafe {
+            SendMessageW(
+                self.dock.window(self.class),
+                message,
+                WPARAM(w),
+                LPARAM((y as isize) << 16 | x as u16 as isize),
+            )
+        };
     }
 
     fn part(&self, i: usize) -> (i32, i32) {
@@ -322,11 +376,17 @@ fn the_status_bar_stays_and_follows_its_settings() {
     };
     choose(&dock, 1);
     let big = bar(&dock).place();
-    assert!(dock.settings().big_status_bar && big.bottom - big.top > small.bottom - small.top && big.right == small.right, "{big:?}");
+    assert!(
+        dock.settings().big_status_bar && big.bottom - big.top > small.bottom - small.top && big.right == small.right,
+        "{big:?}"
+    );
     choose(&dock, 0);
     choose(&dock, 5);
     let middle = bar(&dock).place();
-    assert!(middle.top == top + gap && ((middle.left + middle.right) / 2 - (left + right) / 2).abs() <= 1, "{middle:?}");
+    assert!(
+        middle.top == top + gap && ((middle.left + middle.right) / 2 - (left + right) / 2).abs() <= 1,
+        "{middle:?}"
+    );
     choose(&dock, 4);
     assert_eq!((bar(&dock).place().top, bar(&dock).place().right), (top + gap, right - gap));
     dock.situation(APP);
@@ -364,7 +424,10 @@ fn the_dock_and_the_status_bar_keep_apart() {
             dock.ask(Test::SET_MENU_CHOICE, spot);
             bar(&dock).tell(WM_RBUTTONUP, 0, (5, 5));
             let (a, b) = (dock.place(), bar(&dock).place());
-            assert!(a.left >= b.right || a.right <= b.left || a.top >= b.bottom || a.bottom <= b.top, "edge {edge}, spot {spot}: {a:?} and {b:?}");
+            assert!(
+                a.left >= b.right || a.right <= b.left || a.top >= b.bottom || a.bottom <= b.top,
+                "edge {edge}, spot {spot}: {a:?} and {b:?}"
+            );
         }
     }
 }
@@ -380,7 +443,10 @@ fn the_battery_panel_works_with_mouse_and_keyboard() {
     toggle(&dock);
     dock.until("it opens", |dock| is_open(dock) && dock.sees("Dockcraft quick settings"));
     let (panel, around) = (bar_panel(&dock).place(), bar(&dock).place());
-    assert!(panel.bottom < around.top && panel.right == around.right && panel.top > dock.area[1], "{panel:?} over {around:?}");
+    assert!(
+        panel.bottom < around.top && panel.right == around.right && panel.top > dock.area[1],
+        "{panel:?} over {around:?}"
+    );
 
     bar_panel(&dock).click(bar_panel(&dock).part(0));
     assert_eq!(last_line(&dock), "WiFi(false)");
@@ -445,7 +511,11 @@ fn switches_windows() {
     // A quick tap goes to the first window, because none of them is in front, and shows nothing.
     dock.ask(Test::SWITCH_STEP, 1);
     dock.ask(Test::SWITCH_FINISH, 1);
-    assert!(!dock.sees("Dockcraft switcher") && dock.log().ends_with("Switch(\"Dockcraft sample 0\")\n"), "{}", dock.log());
+    assert!(
+        !dock.sees("Dockcraft switcher") && dock.log().ends_with("Switch(\"Dockcraft sample 0\")\n"),
+        "{}",
+        dock.log()
+    );
 
     // Held for longer, it shows. Back from the first is the last.
     dock.ask(Test::SWITCH_STEP, 1);
@@ -470,7 +540,11 @@ fn switches_windows() {
     }
     assert_eq!((dock.switcher().2, place.bottom - place.top), (0, dock.area[3] - dock.area[1] - 1), "pointing chooses");
     unsafe { SendMessageW(window, WM_LBUTTONDOWN, WPARAM(0), at) };
-    assert!(!dock.switcher().0 && dock.log().lines().count() == 2 && dock.log().ends_with("sample 0\")\n"), "{}", dock.log());
+    assert!(
+        !dock.switcher().0 && dock.log().lines().count() == 2 && dock.log().ends_with("sample 0\")\n"),
+        "{}",
+        dock.log()
+    );
 }
 
 /// A window that the dock takes for the taskbar. The real one is left alone.
@@ -480,9 +554,24 @@ fn open_taskbar() -> HWND {
     }
     let (tell, ready) = std::sync::mpsc::channel();
     std::thread::spawn(move || unsafe {
-        let class = WNDCLASSW { lpfnWndProc: Some(usual), lpszClassName: w!("Dockcraft test taskbar"), ..Default::default() };
+        let class =
+            WNDCLASSW { lpfnWndProc: Some(usual), lpszClassName: w!("Dockcraft test taskbar"), ..Default::default() };
         RegisterClassW(&class);
-        let window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, class.lpszClassName, None, WS_POPUP | WS_VISIBLE, 0, 0, 1, 1, None, None, None, None).unwrap();
+        let window = CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            class.lpszClassName,
+            None,
+            WS_POPUP | WS_VISIBLE,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         tell.send(window.0 as isize).unwrap();
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).into() {
@@ -502,7 +591,12 @@ fn gives_the_taskbar_back_whatever_happens() {
         dock.ask(Test::SET_MENU_CHOICE, 6);
         dock.send(WM_RBUTTONUP, x, y);
         dock.until("the taskbar is gone", |_| !is_shown());
-        assert_eq!((dock.settings().hide_taskbar, dock.settings().taskbar_state_before), (true, Some(2)), "{}", dock.log());
+        assert_eq!(
+            (dock.settings().hide_taskbar, dock.settings().taskbar_state_before),
+            (true, Some(2)),
+            "{}",
+            dock.log()
+        );
         assert!(dock.log().ends_with("Taskbar state 1\n"), "{}", dock.log());
         dock.child().expect("there is no safeguard")
     };
@@ -518,7 +612,9 @@ fn gives_the_taskbar_back_whatever_happens() {
     // From the menu, and Explorer showing it again.
     let mut dock = start("taskbar", 0);
     hide(&mut dock);
-    unsafe { let _ = ShowWindow(taskbar, SW_SHOWNA); }
+    unsafe {
+        let _ = ShowWindow(taskbar, SW_SHOWNA);
+    }
     dock.until("it is hidden again", |_| !is_shown());
     let (x, y) = dock.part(1);
     dock.ask(Test::SET_MENU_CHOICE, 6);
@@ -544,7 +640,9 @@ fn gives_the_taskbar_back_whatever_happens() {
     for (message, w) in [(WM_CLOSE, 0), (WM_ENDSESSION, 1)] {
         let mut dock = start("taskbar", 0);
         hide(&mut dock);
-        unsafe { let _ = PostMessageW(dock.window, message, WPARAM(w), None); }
+        unsafe {
+            let _ = PostMessageW(dock.window, message, WPARAM(w), None);
+        }
         is_given_back(&mut dock, "closing");
         assert!(dock.settings().hide_taskbar);
     }
@@ -554,7 +652,9 @@ fn gives_the_taskbar_back_whatever_happens() {
 #[ignore = "shows docks on the screen"]
 fn starts_over_when_drawing_fails() {
     let mut dock = start("failing", 0);
-    unsafe { let _ = PostMessageW(dock.window, Test::MESSAGE, WPARAM(Test::FAIL), None); }
+    unsafe {
+        let _ = PostMessageW(dock.window, Test::MESSAGE, WPARAM(Test::FAIL), None);
+    }
     let ended = dock.process.wait().unwrap();
     assert_eq!(ended.code(), Some(1));
     let second = dock.child().expect("no dock took over");
@@ -564,7 +664,9 @@ fn starts_over_when_drawing_fails() {
         sleep(Duration::from_millis(15));
     }
     // Failing again at once, it gives up.
-    unsafe { let _ = PostMessageW(window_of(second, "Dockcraft"), Test::MESSAGE, WPARAM(Test::FAIL), None); }
+    unsafe {
+        let _ = PostMessageW(window_of(second, "Dockcraft"), Test::MESSAGE, WPARAM(Test::FAIL), None);
+    }
     while !window_of(second, "Dockcraft").is_invalid() {
         assert!(start.elapsed() < Duration::from_secs(10), "it goes on");
         sleep(Duration::from_millis(15));
@@ -584,18 +686,25 @@ fn customizes_the_dock() {
     const CLOSE: usize = 8;
     const FIRST: usize = 9;
     let [left, top, right, bottom] = dock.area;
-    let still = |dock: &mut Driver| dock.until("it stands still", |dock| !dock.state().moving && !dock.state().scenery_away);
+    let still =
+        |dock: &mut Driver| dock.until("it stands still", |dock| !dock.state().moving && !dock.state().scenery_away);
 
     // Along the edge, to a corner of the screen.
     dock.customize(FIRST + 4 + 2);
     still(&mut dock);
     let place = dock.place();
-    assert!(right - place.right < 20 && bottom - place.bottom < 20 && dock.settings().look.along == Along::End, "{place:?}");
+    assert!(
+        right - place.right < 20 && bottom - place.bottom < 20 && dock.settings().look.along == Along::End,
+        "{place:?}"
+    );
     // Another side.
     dock.customize(FIRST + 2);
     still(&mut dock);
     let place = dock.place();
-    assert!(place.left - left < 20 && bottom - place.bottom < 20 && place.top > top && dock.state().edge == 2, "{place:?}");
+    assert!(
+        place.left - left < 20 && bottom - place.bottom < 20 && place.top > top && dock.state().edge == 2,
+        "{place:?}"
+    );
     dock.customize(FIRST);
     still(&mut dock);
 
@@ -604,7 +713,10 @@ fn customizes_the_dock() {
     dock.customize(FIRST + 7 + 2);
     let large = dock.place();
     assert_eq!(dock.settings().look.size, Size::Large);
-    assert!(large.bottom - large.top > normal.bottom - normal.top && large.right - large.left <= right - left, "{large:?}");
+    assert!(
+        large.bottom - large.top > normal.bottom - normal.top && large.right - large.left <= right - left,
+        "{large:?}"
+    );
     dock.customize(FIRST + 7);
     let small = dock.place();
     assert!(small.bottom - small.top < normal.bottom - normal.top, "{small:?}");
@@ -622,7 +734,10 @@ fn customizes_the_dock() {
     for i in 3..6 {
         dock.customize(FIRST + i);
     }
-    assert_eq!((dock.state().parts, dock.settings().look.hidden), (parts - 4, vec![Piece::Tray, Piece::Status, Piece::Clock]));
+    assert_eq!(
+        (dock.state().parts, dock.settings().look.hidden),
+        (parts - 4, vec![Piece::Tray, Piece::Status, Piece::Clock])
+    );
     dock.customize(FIRST + 5);
     assert_eq!(dock.state().parts, parts - 2);
 
@@ -650,13 +765,19 @@ fn welcomes_someone_new() {
     let settings = dock.settings();
     let count = settings.pinned.len();
     assert!(count > 1 && settings.pinned[0] == EXPLORER && settings.look.hidden == [Piece::Usage], "{settings:?}");
-    assert!(!settings.windows_key_opens_panel && !settings.alt_tab_opens_switcher && !settings.hide_taskbar, "nothing is taken from Windows");
+    assert!(
+        !settings.windows_key_opens_panel && !settings.alt_tab_opens_switcher && !settings.hide_taskbar,
+        "nothing is taken from Windows"
+    );
 
     // An app can stay off the dock.
     const NEXT: usize = 7; // After the pages.
     const FIRST: usize = 9;
     dock.customize(FIRST + 1);
-    assert_eq!((dock.settings().pinned.len(), dock.settings().pinned.contains(&settings.pinned[1])), (count - 1, false));
+    assert_eq!(
+        (dock.settings().pinned.len(), dock.settings().pinned.contains(&settings.pinned[1])),
+        (count - 1, false)
+    );
     dock.customize(FIRST + 1);
     assert_eq!(dock.settings().pinned.len(), count);
 
@@ -693,7 +814,8 @@ fn starts_with_windows_reads_claude_and_goes_away_again() {
     let places = Places::pretended(&folder);
     std::fs::create_dir(folder.join("claude")).unwrap();
     std::fs::write(folder.join("settings.json"), "{}").unwrap();
-    unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) }.unwrap(); // For the shortcut.
+    unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) }
+        .unwrap(); // For the shortcut.
     places.install(&std::fs::read(env!("CARGO_BIN_EXE_dockcraft")).unwrap()).unwrap();
     let mut dock = Driver::start_in(folder.clone(), &places.program(), Driver::usual_area(), 0, 0);
 
@@ -721,7 +843,12 @@ fn starts_with_windows_reads_claude_and_goes_away_again() {
     for key in &keys[1..] {
         unsafe { SendMessageW(window, WM_KEYDOWN, WPARAM(key.0 as usize), LPARAM(0)) };
     }
-    assert!(!places.folder.exists() && !folder.join("settings.json").exists() && !places.starts_with_windows() && !places.claude().unwrap().is_on());
+    assert!(
+        !places.folder.exists()
+            && !folder.join("settings.json").exists()
+            && !places.starts_with_windows()
+            && !places.claude().unwrap().is_on()
+    );
     assert!(dock.process.try_wait().unwrap().is_some(), "the dock has closed by itself");
     unsafe { SendMessageW(window, WM_KEYDOWN, WPARAM(VK_ESCAPE.0 as usize), LPARAM(0)) };
     remover.wait().unwrap();
@@ -750,7 +877,14 @@ fn installs_with_one_click() {
         std::thread::spawn(move || {
             see_scale();
             unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.unwrap();
-            install_window::run(Job::Install(b"not a real program"), places, RECT { left, top, right, bottom }, 1.25, true).unwrap();
+            install_window::run(
+                Job::Install(b"not a real program"),
+                places,
+                RECT { left, top, right, bottom },
+                1.25,
+                true,
+            )
+            .unwrap();
         })
     };
     let shown = dockcraft::testing::installer_of(std::process::id());

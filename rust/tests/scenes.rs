@@ -12,9 +12,17 @@ fn draws_the_same_frames_as_the_csharp_dock() {
                 let (width, height) = if upright { (15, length) } else { (length, 15) };
                 let mut scene = Scene::new(kind, edge, width, height);
                 for step in 0..=160 {
-                    let hash = scene.draw((step as f64 / 60.0).min(1.0), step < 160, step % 3 != 1)
-                        .iter().fold(0xcbf29ce484222325u64, |hash, pixel| (hash ^ *pixel as u64).wrapping_mul(0x100000001b3));
-                    let line = format!("{kind:?} {edge:?} {length} {step} {}x{} {},{} {hash:016x}", scene.width(), scene.height(), scene.dock_x, scene.dock_y);
+                    let hash = scene
+                        .draw((step as f64 / 60.0).min(1.0), step < 160, step % 3 != 1)
+                        .iter()
+                        .fold(0xcbf29ce484222325u64, |hash, pixel| (hash ^ *pixel as u64).wrapping_mul(0x100000001b3));
+                    let line = format!(
+                        "{kind:?} {edge:?} {length} {step} {}x{} {},{} {hash:016x}",
+                        scene.width(),
+                        scene.height(),
+                        scene.dock_x,
+                        scene.dock_y
+                    );
                     assert_eq!(Some(line.as_str()), expected.next());
                     compared += 1;
                 }

@@ -19,13 +19,32 @@ const WINDOW_BUTTONS: f32 = 146.0;
 const ROWS: i32 = 14;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Reading { Claude, Network, Volume, Battery, Time }
+pub enum Reading {
+    Claude,
+    Network,
+    Volume,
+    Battery,
+    Time,
+}
 
-struct Item { reading: Reading, place: Place, picture: Place, label: Option<(Text, f32, f32)> }
+struct Item {
+    reading: Reading,
+    place: Place,
+    picture: Place,
+    label: Option<(Text, f32, f32)>,
+}
 
 /// What the bar looks like and where it goes.
 #[derive(Clone, Copy, PartialEq)]
-struct Choice { style: Style, no_scenery: bool, scene: SceneKind, big: bool, spot: BarSpot, area: (i32, i32, i32, i32), scale: f32 }
+struct Choice {
+    style: Style,
+    no_scenery: bool,
+    scene: SceneKind,
+    big: bool,
+    spot: BarSpot,
+    area: (i32, i32, i32, i32),
+    scale: f32,
+}
 
 pub struct StatusBar {
     graphics: Graphics,
@@ -44,8 +63,16 @@ pub struct StatusBar {
 impl StatusBar {
     pub fn new(graphics: &Graphics) -> Result<Self> {
         Ok(StatusBar {
-            graphics: graphics.clone(), card: Card::new(graphics, CLASS, false)?, items: vec![], pictures: vec![], facts: Facts::default(), choice: None, tick: 0,
-            hovered: None, is_calm: false, beside_buttons: false,
+            graphics: graphics.clone(),
+            card: Card::new(graphics, CLASS, false)?,
+            items: vec![],
+            pictures: vec![],
+            facts: Facts::default(),
+            choice: None,
+            tick: 0,
+            hovered: None,
+            is_calm: false,
+            beside_buttons: false,
         })
     }
 
@@ -59,7 +86,15 @@ impl StatusBar {
 
     /// Shows these facts, sized and placed as the person chose. Returns whether it takes up another place now.
     pub fn show(&mut self, facts: &Facts, settings: &Settings, area: (i32, i32, i32, i32), scale: f32) -> Result<bool> {
-        let choice = Choice { style: self.graphics.style(), no_scenery: settings.look.no_scenery, scene: settings.scene, big: settings.big_status_bar, spot: Self::spot(settings), area, scale };
+        let choice = Choice {
+            style: self.graphics.style(),
+            no_scenery: settings.look.no_scenery,
+            scene: settings.scene,
+            big: settings.big_status_bar,
+            spot: Self::spot(settings),
+            area,
+            scale,
+        };
         if self.choice == Some(choice) && self.facts == *facts {
             return Ok(false);
         }
@@ -75,14 +110,23 @@ impl StatusBar {
         let gap = (GAP_TO_EDGE * scale).round() as i32;
         let right = area.2 - gap - width;
         let (left, top) = match spot {
-            BarSpot::TopRight if self.beside_buttons => (right - (WINDOW_BUTTONS * scale).round() as i32 + gap, area.1 + gap),
+            BarSpot::TopRight if self.beside_buttons => {
+                (right - (WINDOW_BUTTONS * scale).round() as i32 + gap, area.1 + gap)
+            }
             BarSpot::TopRight => (right, area.1 + gap),
             BarSpot::TopMiddle => (area.0 + (area.2 - area.0 - width) / 2, area.1 + gap),
             BarSpot::BottomRight => (right, area.3 - gap - height),
         };
         let place = RECT { left, top, right: left + width, bottom: top + height };
         let moved = place != self.card.place;
-        let frame = Frame { scene: (!no_scenery).then_some(scene), scale, rounding: if big { 1.0 } else { 9.0 / 14.0 }, cell: cell(big, scale), hangs: spot != BarSpot::BottomRight, with_things: false };
+        let frame = Frame {
+            scene: (!no_scenery).then_some(scene),
+            scale,
+            rounding: if big { 1.0 } else { 9.0 / 14.0 },
+            cell: cell(big, scale),
+            hangs: spot != BarSpot::BottomRight,
+            with_things: false,
+        };
         self.card.arrange(place, frame)?;
         Ok(moved)
     }
@@ -91,7 +135,12 @@ impl StatusBar {
     pub fn buttons_corner(&self) -> Option<RECT> {
         let Choice { spot, area, scale, .. } = self.choice?;
         let size = (12.0 * scale) as i32;
-        (spot == BarSpot::TopRight).then_some(RECT { left: area.2 - size, top: area.1, right: area.2, bottom: area.1 + size })
+        (spot == BarSpot::TopRight).then_some(RECT {
+            left: area.2 - size,
+            top: area.1,
+            right: area.2,
+            bottom: area.1 + size,
+        })
     }
 
     /// Makes room for the buttons of a window, or takes the corner back. Returns whether it moved.
@@ -115,12 +164,18 @@ impl StatusBar {
             let Some(text) = self.text_of(reading, big) else { continue };
             let start = at.round();
             let (columns, rows) = size_of(reading);
-            let picture = Place { x: (at + item_pad * scale).round(), y: ((height - rows as f32 * cell) / 2.0).round(), width: columns as f32 * cell, height: rows as f32 * cell };
+            let picture = Place {
+                x: (at + item_pad * scale).round(),
+                y: ((height - rows as f32 * cell) / 2.0).round(),
+                width: columns as f32 * cell,
+                height: rows as f32 * cell,
+            };
             at = picture.x + picture.width;
             let mut label = None;
             if !text.is_empty() {
                 // Next to the battery there is already room, for the puddle and the charging sign.
-                let on_battery = reading == Reading::Battery && self.facts.battery.as_ref().is_some_and(|battery| !battery.plugged_in);
+                let on_battery = reading == Reading::Battery
+                    && self.facts.battery.as_ref().is_some_and(|battery| !battery.plugged_in);
                 let gap = if on_battery { 0.0 } else { usual_gap * scale };
                 let text = self.graphics.text(&text, Font::Text, font * scale, 1000.0)?;
                 let x = (at + gap).round();
@@ -129,7 +184,12 @@ impl StatusBar {
                 label = Some((text, x, y));
             }
             at += item_pad * scale;
-            self.items.push(Item { reading, place: Place { x: start, y: top, width: at.round() - start, height: height - 2.0 * top }, picture, label });
+            self.items.push(Item {
+                reading,
+                place: Place { x: start, y: top, width: at.round() - start, height: height - 2.0 * top },
+                picture,
+                label,
+            });
         }
         self.hovered = self.hovered.filter(|i| *i < self.items.len());
         Ok(((at + left).round() as i32, height as i32))
@@ -141,7 +201,9 @@ impl StatusBar {
         let if_big = |text: String| if big { text } else { String::new() };
         Some(match reading {
             Reading::Claude if !facts.uses_claude => return None,
-            Reading::Claude => if_big(facts.usage.as_ref().map_or("–".into(), |_| format!("{:.0}%", facts.claude_left() * 100.0))),
+            Reading::Claude => {
+                if_big(facts.usage.as_ref().map_or("–".into(), |_| format!("{:.0}%", facts.claude_left() * 100.0)))
+            }
             Reading::Network => String::new(),
             Reading::Volume => if_big(format!("{:.0}", facts.volume? * 100.0)),
             Reading::Battery => format!("{}%", facts.battery.as_ref()?.percent),
@@ -153,7 +215,11 @@ impl StatusBar {
         let facts = &self.facts;
         Some(match self.items.get(i)?.reading {
             Reading::Claude => match facts.usage_resets_at {
-                Some(resets_at) => format!("Claude: {:.0}% of the 5-hour limit left\nResets at {}", facts.claude_left() * 100.0, watch::local_time(resets_at)),
+                Some(resets_at) => format!(
+                    "Claude: {:.0}% of the 5-hour limit left\nResets at {}",
+                    facts.claude_left() * 100.0,
+                    watch::local_time(resets_at)
+                ),
                 None => "Claude: no current reading".into(),
             },
             Reading::Network => facts.network.as_ref().map_or("No internet".into(), |network| network.name.clone()),
@@ -189,11 +255,15 @@ impl StatusBar {
         let mut on = Canvas::new(columns, rows);
         match reading {
             Reading::Claude => art::glow(&mut on, scene, 0, 12, facts.claude_left(), tick),
-            Reading::Network => art::signal(&mut on, scene, 12, facts.network.as_ref().map_or(0, |network| network.bars.min(4)) as i32),
+            Reading::Network => {
+                art::signal(&mut on, scene, 12, facts.network.as_ref().map_or(0, |network| network.bars.min(4)) as i32)
+            }
             Reading::Volume => art::volume(&mut on, scene, 11, round(facts.volume.unwrap_or(0.0) * 100.0), tick),
-            Reading::Battery => if let Some(battery) = &facts.battery {
-                art::battery(&mut on, scene, 0, 13, battery.percent as f64 / 100.0, battery.plugged_in, tick);
-            },
+            Reading::Battery => {
+                if let Some(battery) = &facts.battery {
+                    art::battery(&mut on, scene, 0, 13, battery.percent as f64 / 100.0, battery.plugged_in, tick);
+                }
+            }
             Reading::Time => {
                 art::sky(&mut on, watch::hour(), 5);
                 for (x, y) in [(0, 0), (columns - 1, 0), (0, rows - 1), (columns - 1, rows - 1)] {
@@ -280,7 +350,8 @@ mod tests {
 
     #[test]
     fn says_how_long_the_battery_lasts() {
-        let battery = |plugged_in, minutes_left| describe(&Battery { percent: 45, plugged_in, saver_on: false, minutes_left });
+        let battery =
+            |plugged_in, minutes_left| describe(&Battery { percent: 45, plugged_in, saver_on: false, minutes_left });
         assert_eq!(battery(true, Some(90)), "Battery 45%, plugged in");
         assert_eq!(battery(false, Some(95)), "Battery 45%, about 1 h 35 min left");
         assert_eq!(battery(false, Some(20)), "Battery 45%, about 20 min left");
@@ -298,6 +369,9 @@ mod tests {
 
     #[test]
     fn uses_whole_pixels_at_any_scaling() {
-        assert_eq!([1.0, 1.25, 1.5, 2.0].map(|scale| (cell(false, scale), cell(true, scale))), [(2, 3), (2, 3), (3, 4), (4, 6)]);
+        assert_eq!(
+            [1.0, 1.25, 1.5, 2.0].map(|scale| (cell(false, scale), cell(true, scale))),
+            [(2, 3), (2, 3), (3, 4), (4, 6)]
+        );
     }
 }

@@ -6,26 +6,68 @@ use crate::scene::{DockEdge, SceneKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum Along { Start, #[default] Middle, End }
+pub enum Along {
+    Start,
+    #[default]
+    Middle,
+    End,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum Size { Small, #[default] Normal, Large }
+pub enum Size {
+    Small,
+    #[default]
+    Normal,
+    Large,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum Corners { #[default] Round, Soft, Square }
+pub enum Corners {
+    #[default]
+    Round,
+    Soft,
+    Square,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum Tint { #[default] Charcoal, Night, Forest, Plum, Cocoa, Black }
+pub enum Tint {
+    #[default]
+    Charcoal,
+    Night,
+    Forest,
+    Plum,
+    Cocoa,
+    Black,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum Glass { Clear, #[default] Frosted, Solid }
+pub enum Glass {
+    Clear,
+    #[default]
+    Frosted,
+    Solid,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum Accent { #[default] Grass, Sky, Blossom, Sun, Fox }
+pub enum Accent {
+    #[default]
+    Grass,
+    Sky,
+    Blossom,
+    Sun,
+    Fox,
+}
 
 /// Something on the dock that can be left out.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Piece { Search, Music, Usage, Tray, Status, Clock }
+pub enum Piece {
+    Search,
+    Music,
+    Usage,
+    Tray,
+    Status,
+    Clock,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -75,7 +117,11 @@ impl Size {
     pub const ALL: [Size; 3] = [Size::Small, Size::Normal, Size::Large];
 
     pub fn times(self) -> f32 {
-        match self { Size::Small => 0.85, Size::Normal => 1.0, Size::Large => 1.2 }
+        match self {
+            Size::Small => 0.85,
+            Size::Normal => 1.0,
+            Size::Large => 1.2,
+        }
     }
 }
 
@@ -83,7 +129,11 @@ impl Corners {
     pub const ALL: [Corners; 3] = [Corners::Round, Corners::Soft, Corners::Square];
 
     pub fn radius(self) -> f32 {
-        match self { Corners::Round => 14.0, Corners::Soft => 8.0, Corners::Square => 2.0 }
+        match self {
+            Corners::Round => 14.0,
+            Corners::Soft => 8.0,
+            Corners::Square => 2.0,
+        }
     }
 }
 
@@ -93,8 +143,12 @@ impl Tint {
     /// Dark enough for the light text on it.
     pub fn rgb(self) -> u32 {
         match self {
-            Tint::Charcoal => 0x262624, Tint::Night => 0x1B2A4A, Tint::Forest => 0x1C3A2B,
-            Tint::Plum => 0x3D2145, Tint::Cocoa => 0x452A1D, Tint::Black => 0x050507,
+            Tint::Charcoal => 0x262624,
+            Tint::Night => 0x1B2A4A,
+            Tint::Forest => 0x1C3A2B,
+            Tint::Plum => 0x3D2145,
+            Tint::Cocoa => 0x452A1D,
+            Tint::Black => 0x050507,
         }
     }
 }
@@ -103,7 +157,11 @@ impl Glass {
     pub const ALL: [Glass; 3] = [Glass::Clear, Glass::Frosted, Glass::Solid];
 
     fn alpha(self) -> u32 {
-        match self { Glass::Clear => 0x80, Glass::Frosted => 0xAD, Glass::Solid => 0xF5 }
+        match self {
+            Glass::Clear => 0x80,
+            Glass::Frosted => 0xAD,
+            Glass::Solid => 0xF5,
+        }
     }
 }
 
@@ -113,8 +171,11 @@ impl Accent {
     /// From the colors of the scenery.
     pub fn argb(self) -> u32 {
         match self {
-            Accent::Grass => 0xFF6CC24A, Accent::Sky => 0xFF5AB0EE, Accent::Blossom => 0xFFE58BAE,
-            Accent::Sun => 0xFFF4C542, Accent::Fox => 0xFFE8804A,
+            Accent::Grass => 0xFF6CC24A,
+            Accent::Sky => 0xFF5AB0EE,
+            Accent::Blossom => 0xFFE58BAE,
+            Accent::Sun => 0xFFF4C542,
+            Accent::Fox => 0xFFE8804A,
         }
     }
 }
@@ -125,7 +186,11 @@ impl Look {
     }
 
     pub fn style(&self) -> Style {
-        Style { tint: self.glass.alpha() << 24 | self.tint.rgb(), radius: self.corners.radius(), accent: self.accent.argb() }
+        Style {
+            tint: self.glass.alpha() << 24 | self.tint.rgb(),
+            radius: self.corners.radius(),
+            accent: self.accent.argb(),
+        }
     }
 
     /// Changes what is part of the look. Returns false for what is kept elsewhere.
@@ -137,14 +202,20 @@ impl Look {
             Change::Tint(tint) => self.tint = tint,
             Change::Glass(glass) => self.glass = glass,
             Change::Accent(accent) => self.accent = accent,
-            Change::Scenery(kind) => { self.no_scenery = kind.is_none(); return kind.is_none() }
+            Change::Scenery(kind) => {
+                self.no_scenery = kind.is_none();
+                return kind.is_none();
+            }
             Change::Show(piece, shows) => {
                 self.hidden.retain(|hidden| *hidden != piece);
                 if !shows {
                     self.hidden.push(piece);
                 }
             }
-            Change::Original => { *self = Look::default(); return false }
+            Change::Original => {
+                *self = Look::default();
+                return false;
+            }
             Change::Edge(_) => return false,
         }
         true

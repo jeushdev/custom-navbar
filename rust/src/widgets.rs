@@ -54,7 +54,17 @@ type Area = (i32, i32, i32, i32);
 
 /// What can be chosen in the menu of a widget.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Choice { Do(What), Minutes(i64), StartOver, RemoveTask(usize), RemoveDone, RemoveHabit(usize), ForgetTown, Movement, Hide(Kind) }
+enum Choice {
+    Do(What),
+    Minutes(i64),
+    StartOver,
+    RemoveTask(usize),
+    RemoveDone,
+    RemoveHabit(usize),
+    ForgetTown,
+    Movement,
+    Hide(Kind),
+}
 
 thread_local! {
     static WIDGETS: RefCell<Option<Widgets>> = const { RefCell::new(None) };
@@ -63,14 +73,22 @@ thread_local! {
 }
 
 /// One long picture with the art of all widgets below each other. What moves together is then sent to the screen at once.
-struct Sheet { art: PixelArt, pixels: Vec<u32>, changed: Option<(i32, i32)> }
+struct Sheet {
+    art: PixelArt,
+    pixels: Vec<u32>,
+    changed: Option<(i32, i32)>,
+}
 
 /// Room for all widgets at their highest, about three times.
 const SHEET_HEIGHT: i32 = 2048;
 
 impl Sheet {
     fn new(graphics: &Graphics) -> Result<Self> {
-        Ok(Sheet { art: PixelArt::new(graphics, WIDE, SHEET_HEIGHT)?, pixels: vec![0; (WIDE * SHEET_HEIGHT) as usize], changed: None })
+        Ok(Sheet {
+            art: PixelArt::new(graphics, WIDE, SHEET_HEIGHT)?,
+            pixels: vec![0; (WIDE * SHEET_HEIGHT) as usize],
+            changed: None,
+        })
     }
 
     fn put(&mut self, top: i32, canvas: &Canvas) {
@@ -88,14 +106,28 @@ impl Sheet {
 /// The first row of the sheet with this much room below it, between the taken ones (from, height).
 fn free_rows(mut taken: Vec<(i32, i32)>, height: i32) -> i32 {
     taken.sort();
-    taken.into_iter().fold(0, |top, (from, rows)| if from >= top + height { top.min(from) } else { top.max(from + rows) })
+    taken
+        .into_iter()
+        .fold(0, |top, (from, rows)| if from >= top + height { top.min(from) } else { top.max(from + rows) })
 }
 
 /// The art of a widget, in its place on the sheet.
-struct Picture { top: i32, canvas: Canvas, seen: Option<Seen> }
+struct Picture {
+    top: i32,
+    canvas: Canvas,
+    seen: Option<Seen>,
+}
 
 impl Picture {
-    fn new(graphics: &Graphics, sheet: &mut Sheet, top: i32, parent: &ContainerVisual, (left, y): (f32, f32), height: i32, cell: i32) -> Result<Self> {
+    fn new(
+        graphics: &Graphics,
+        sheet: &mut Sheet,
+        top: i32,
+        parent: &ContainerVisual,
+        (left, y): (f32, f32),
+        height: i32,
+        cell: i32,
+    ) -> Result<Self> {
         let brush = graphics.compositor.CreateSurfaceBrushWithSurface(&sheet.art.surface)?;
         brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
         brush.SetStretch(CompositionStretch::None)?;
@@ -103,7 +135,8 @@ impl Picture {
         brush.SetVerticalAlignmentRatio(0.0)?;
         brush.SetScale(Vector2 { X: cell as f32, Y: cell as f32 })?;
         brush.SetOffset(Vector2 { X: 0.0, Y: -(top * cell) as f32 })?;
-        let place = Place { x: left.round(), y: y.round(), width: (WIDE * cell) as f32, height: (height * cell) as f32 };
+        let place =
+            Place { x: left.round(), y: y.round(), width: (WIDE * cell) as f32, height: (height * cell) as f32 };
         graphics.sprite(parent, &brush.cast()?, place)?;
         let canvas = Canvas::new(WIDE, height);
         sheet.put(top, &canvas); // Another widget may have been there.
@@ -125,15 +158,24 @@ impl Picture {
 }
 
 /// The scenery on the top edge of a widget. It has its own picture, since it hardly ever changes.
-struct Edge { art: PixelArt }
+struct Edge {
+    art: PixelArt,
+}
 
 impl Edge {
-    fn new(graphics: &Graphics, parent: &ContainerVisual, (left, top): (f32, f32), (width, height): (i32, i32), cell: i32) -> Result<Self> {
+    fn new(
+        graphics: &Graphics,
+        parent: &ContainerVisual,
+        (left, top): (f32, f32),
+        (width, height): (i32, i32),
+        cell: i32,
+    ) -> Result<Self> {
         let art = PixelArt::new(graphics, width, height)?;
         let brush = graphics.compositor.CreateSurfaceBrushWithSurface(&art.surface)?;
         brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
         brush.SetStretch(CompositionStretch::Fill)?;
-        let place = Place { x: left.round(), y: top.round(), width: (width * cell) as f32, height: (height * cell) as f32 };
+        let place =
+            Place { x: left.round(), y: top.round(), width: (width * cell) as f32, height: (height * cell) as f32 };
         graphics.sprite(parent, &brush.cast()?, place)?;
         Ok(Edge { art })
     }
@@ -147,7 +189,11 @@ impl Edge {
 
 /// Everything that decides how the texts and buttons look.
 #[derive(PartialEq)]
-struct Drawn { pieces: Vec<Piece>, hovered: Option<What>, typing: Option<(Field, String, usize, usize)> }
+struct Drawn {
+    pieces: Vec<Piece>,
+    hovered: Option<What>,
+    typing: Option<(Field, String, usize, usize)>,
+}
 
 struct Widget {
     kind: Kind,
@@ -168,9 +214,20 @@ struct Widget {
     turned: f64,
 }
 
-struct Held { kind: Kind, from: (i32, i32), at: (i32, i32), what: Option<What>, drags: bool }
+struct Held {
+    kind: Kind,
+    from: (i32, i32),
+    at: (i32, i32),
+    what: Option<What>,
+    drags: bool,
+}
 
-struct Typing { kind: Kind, field: Field, text: TextBox, high: Option<u16> }
+struct Typing {
+    kind: Kind,
+    field: Field,
+    text: TextBox,
+    high: Option<u16>,
+}
 
 pub struct Widgets {
     graphics: Graphics,
@@ -206,17 +263,49 @@ pub struct Widgets {
 }
 
 /// Shows the widgets until the dock ends. A test's widgets lie on top, with a pretended mouse and samples to show.
-pub fn open(graphics: &Graphics, area: Area, scale: f32, (scene, has_scenery): (SceneKind, bool), file: PathBuf, is_test: bool) -> Result<()> {
+pub fn open(
+    graphics: &Graphics,
+    area: Area,
+    scale: f32,
+    (scene, has_scenery): (SceneKind, bool),
+    file: PathBuf,
+    is_test: bool,
+) -> Result<()> {
     unsafe {
         let module = GetModuleHandleW(None)?;
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_message), hInstance: module.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
-        let style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT | if is_test { WS_EX_TOPMOST } else { WINDOW_EX_STYLE(0) };
-        let picture = CreateWindowExW(style, CLASS, w!("Dockcraft widgets"), WS_POPUP, area.0, area.1, area.2 - area.0, area.3 - area.1, None, None, module, None)?;
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(on_message),
+            hInstance: module.into(),
+            lpszClassName: CLASS,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            ..Default::default()
+        });
+        let style = WS_EX_NOREDIRECTIONBITMAP
+            | WS_EX_TOOLWINDOW
+            | WS_EX_NOACTIVATE
+            | WS_EX_LAYERED
+            | WS_EX_TRANSPARENT
+            | if is_test { WS_EX_TOPMOST } else { WINDOW_EX_STYLE(0) };
+        let picture = CreateWindowExW(
+            style,
+            CLASS,
+            w!("Dockcraft widgets"),
+            WS_POPUP,
+            area.0,
+            area.1,
+            area.2 - area.0,
+            area.3 - area.1,
+            None,
+            None,
+            module,
+            None,
+        )?;
         SetLayeredWindowAttributes(picture, COLORREF(0), 255, LWA_ALPHA)?;
         let yes = BOOL(1);
         DwmSetWindowAttribute(picture, DWMWA_USE_HOSTBACKDROPBRUSH, &yes as *const _ as _, 4)?;
         SetPropW(picture, w!("NonRudeHWND"), HANDLE(1 as _))?; // Else Windows could take it for a full screen app.
-        let target = graphics.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(picture, false)?;
+        let target =
+            graphics.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(picture, false)?;
         let root = graphics.compositor.CreateContainerVisual()?;
         target.SetRoot(&root)?;
 
@@ -224,19 +313,50 @@ pub fn open(graphics: &Graphics, area: Area, scale: f32, (scene, has_scenery): (
         let now = Instant::now();
         let (today, hour) = dates::now();
         let mut widgets = Widgets {
-            graphics: graphics.clone(), sheet: Sheet::new(graphics)?, picture, root, area, cell, unit, scene, has_scenery, style: graphics.style(), state: State::load(&file), is_saved: true,
+            graphics: graphics.clone(),
+            sheet: Sheet::new(graphics)?,
+            picture,
+            root,
+            area,
+            cell,
+            unit,
+            scene,
+            has_scenery,
+            style: graphics.style(),
+            state: State::load(&file),
+            is_saved: true,
             live: Live { today, hour, now: usage::now(), ..Live::default() },
             note_height_of: None,
             readings: Readings::start(Window(picture.0 as isize), NEWS, is_test),
             test: is_test.then(|| Test::new(file.with_extension("log"))),
-            file, wants: Wants::default(), widgets: vec![], tick: 0, last_step: now, last_tick: now, timer: 0, ask_weather: Some(now),
-            held: None, hovered: None, typing: None, menu_open: false, lifted: false, _target: target,
+            file,
+            wants: Wants::default(),
+            widgets: vec![],
+            tick: 0,
+            last_step: now,
+            last_tick: now,
+            timer: 0,
+            ask_weather: Some(now),
+            held: None,
+            hovered: None,
+            typing: None,
+            menu_open: false,
+            lifted: false,
+            _target: target,
         };
         widgets.fill()?;
         SetTimer(picture, LOOK_TIMER, LOOK_STEP, None);
         if !is_test {
             // Tells at once when "Show desktop" comes or goes.
-            SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_other_window), 0, 0, WINEVENT_OUTOFCONTEXT);
+            SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                None,
+                Some(on_other_window),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            );
         }
         WIDGETS.with(|cell| *cell.borrow_mut() = Some(widgets));
         Ok(())
@@ -253,7 +373,8 @@ pub fn set_look(scene: SceneKind, has_scenery: bool) -> Result<()> {
     with(|widgets| {
         let style = widgets.graphics.style();
         if style != std::mem::replace(&mut widgets.style, style) {
-            widgets.widgets.iter_mut().for_each(|widget| (widget.size, widget.drawn) = ((0, 0), None)); // Makes new glass.
+            widgets.widgets.iter_mut().for_each(|widget| (widget.size, widget.drawn) = ((0, 0), None));
+            // Makes new glass.
         }
         if (scene, has_scenery) == (widgets.scene, widgets.has_scenery) {
             return widgets.refresh(true);
@@ -264,7 +385,8 @@ pub fn set_look(scene: SceneKind, has_scenery: bool) -> Result<()> {
             widget.growth = if grows && !widget.covered { 0.0 } else { 1.0 };
         }
         widgets.refresh(true)
-    }).unwrap_or(Ok(()))
+    })
+    .unwrap_or(Ok(()))
 }
 
 /// For another screen, another scaling or another taskbar.
@@ -275,11 +397,22 @@ pub fn set_area(area: Area, scale: f32) -> Result<()> {
         }
         widgets.area = area;
         (widgets.cell, widgets.unit) = sizes(scale);
-        unsafe { SetWindowPos(widgets.picture, None, area.0, area.1, area.2 - area.0, area.3 - area.1, SWP_NOACTIVATE | SWP_NOZORDER)? };
+        unsafe {
+            SetWindowPos(
+                widgets.picture,
+                None,
+                area.0,
+                area.1,
+                area.2 - area.0,
+                area.3 - area.1,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )?
+        };
         widgets.end_hold();
         widgets.widgets.clear();
         widgets.fill()
-    }).unwrap_or(Ok(()))
+    })
+    .unwrap_or(Ok(()))
 }
 
 /// The entries of the dock's menu, with whether each is shown.
@@ -287,8 +420,13 @@ pub fn choices() -> Vec<(Kind, bool)> {
     with(|widgets| {
         // Plan usage is only for those who use Claude Code.
         let has_usage = widgets.test.is_some() || crate::settings::usage_file().exists();
-        Kind::ALL.into_iter().map(|kind| (kind, widgets.state.is_shown(kind))).filter(|(kind, shown)| *kind != Kind::Usage || has_usage || *shown).collect()
-    }).unwrap_or_else(|| Kind::ALL.into_iter().map(|kind| (kind, false)).collect())
+        Kind::ALL
+            .into_iter()
+            .map(|kind| (kind, widgets.state.is_shown(kind)))
+            .filter(|(kind, shown)| *kind != Kind::Usage || has_usage || *shown)
+            .collect()
+    })
+    .unwrap_or_else(|| Kind::ALL.into_iter().map(|kind| (kind, false)).collect())
 }
 
 pub fn may_move() -> bool {
@@ -383,10 +521,32 @@ impl Widgets {
     }
 
     fn make(&self, kind: Kind) -> Result<Widget> {
-        let quiet = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | if self.test.is_some() { WS_EX_TOPMOST } else { WINDOW_EX_STYLE(0) };
-        let window = unsafe { CreateWindowExW(quiet, CLASS, &HSTRING::from(kind.name()), WS_POPUP, 0, 0, 0, 0, self.picture, None, GetModuleHandleW(None)?, None)? };
+        let quiet = WS_EX_NOREDIRECTIONBITMAP
+            | WS_EX_TOOLWINDOW
+            | WS_EX_NOACTIVATE
+            | if self.test.is_some() { WS_EX_TOPMOST } else { WINDOW_EX_STYLE(0) };
+        let window = unsafe {
+            CreateWindowExW(
+                quiet,
+                CLASS,
+                &HSTRING::from(kind.name()),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                self.picture,
+                None,
+                GetModuleHandleW(None)?,
+                None,
+            )?
+        };
         let compositor = &self.graphics.compositor;
-        let (visual, pictures, texts) = (compositor.CreateContainerVisual()?, compositor.CreateContainerVisual()?, compositor.CreateSpriteVisual()?);
+        let (visual, pictures, texts) = (
+            compositor.CreateContainerVisual()?,
+            compositor.CreateContainerVisual()?,
+            compositor.CreateSpriteVisual()?,
+        );
         for part in [pictures.cast::<Visual>()?, texts.cast()?] {
             visual.Children()?.InsertAtTop(&part)?;
         }
@@ -394,8 +554,22 @@ impl Widgets {
         let scenery = Edge::new(&self.graphics, &visual, (0.0, above), EDGE_SIZE, self.cell)?;
         self.root.Children()?.InsertAtTop(&visual)?;
         Ok(Widget {
-            kind, window, visual, glass: None, pictures, art: vec![], texts, surface: None, drawn: None, scenery, scenery_of: None, size: (0, 0), at: (0, 0),
-            growth: if self.may_move() { 0.0 } else { 1.0 }, covered: false, turned: 0.0,
+            kind,
+            window,
+            visual,
+            glass: None,
+            pictures,
+            art: vec![],
+            texts,
+            surface: None,
+            drawn: None,
+            scenery,
+            scenery_of: None,
+            size: (0, 0),
+            at: (0, 0),
+            growth: if self.may_move() { 0.0 } else { 1.0 },
+            covered: false,
+            turned: 0.0,
         })
     }
 
@@ -438,13 +612,19 @@ impl Widgets {
     /// Puts the widgets under all apps, or over the lifted desktop.
     fn order(&self) {
         let to = if self.test.is_some() || self.lifted { HWND_TOPMOST } else { HWND_BOTTOM };
-        let put = |window: HWND, to: HWND| { let _ = unsafe { SetWindowPos(window, to, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) }; };
-        in_order(|| if to == HWND_TOPMOST {
-            put(self.picture, to);
-            self.widgets.iter().for_each(|widget| put(widget.window, to));
-        } else {
-            self.widgets.iter().rev().for_each(|widget| put(widget.window, to));
-            put(self.picture, to);
+        let put = |window: HWND, to: HWND| {
+            let _ = unsafe {
+                SetWindowPos(window, to, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)
+            };
+        };
+        in_order(|| {
+            if to == HWND_TOPMOST {
+                put(self.picture, to);
+                self.widgets.iter().for_each(|widget| put(widget.window, to));
+            } else {
+                self.widgets.iter().rev().for_each(|widget| put(widget.window, to));
+                put(self.picture, to);
+            }
         });
     }
 
@@ -454,15 +634,28 @@ impl Widgets {
         }
         let own = Window(self.picture.0 as isize);
         let lifted = if self.lifted {
-            !highest(|window| window.is_desktop() || (window.is_app() && !window.is_minimized())).is_some_and(|window| !window.is_desktop())
+            !highest(|window| window.is_desktop() || (window.is_app() && !window.is_minimized()))
+                .is_some_and(|window| !window.is_desktop())
         } else {
             highest(|window| window == own || window.is_desktop()).is_some_and(|window| window != own)
         };
         if lifted != self.lifted {
             self.lifted = lifted;
             if !lifted {
-                in_order(|| for window in self.widgets.iter().map(|widget| widget.window).chain([self.picture]) {
-                    let _ = unsafe { SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+                in_order(|| {
+                    for window in self.widgets.iter().map(|widget| widget.window).chain([self.picture]) {
+                        let _ = unsafe {
+                            SetWindowPos(
+                                window,
+                                HWND_NOTOPMOST,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                            )
+                        };
+                    }
                 });
             }
             self.order();
@@ -491,7 +684,8 @@ impl Widgets {
     }
 
     fn note_text(&self, text: &str) -> Result<crate::graphics::Text> {
-        let place = card(Kind::Note, &State::default(), &Live::default()).place_of(What::Type(Field::Note)).unwrap_or_default();
+        let place =
+            card(Kind::Note, &State::default(), &Live::default()).place_of(What::Type(Field::Note)).unwrap_or_default();
         self.graphics.wrapped(text, Font::Bold, self.px(14.0), self.px(place.width))
     }
 
@@ -517,18 +711,30 @@ impl Widgets {
             typing: typing.map(|typing| (typing.field, typing.text.text(), typing.text.anchor, typing.text.caret)),
             pieces: card.pieces,
         };
-        let mut taken: Vec<_> = self.widgets.iter().enumerate().filter(|(other, _)| *other != i)
-            .flat_map(|(_, widget)| &widget.art).map(|(_, _, _, picture)| (picture.top, picture.canvas.height)).collect();
+        let mut taken: Vec<_> = self
+            .widgets
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != i)
+            .flat_map(|(_, widget)| &widget.art)
+            .map(|(_, _, _, picture)| (picture.top, picture.canvas.height))
+            .collect();
         let (widget, sheet) = (&mut self.widgets[i], &mut self.sheet);
 
-        let fits = widget.art.len() == card.art.len() && widget.art.iter().zip(&card.art).all(|(old, new)| (old.0, old.1, old.2.height()) == (new.0, new.1, new.2.height()));
+        let fits = widget.art.len() == card.art.len()
+            && widget
+                .art
+                .iter()
+                .zip(&card.art)
+                .all(|(old, new)| (old.0, old.1, old.2.height()) == (new.0, new.1, new.2.height()));
         if !fits {
             widget.pictures.Children()?.RemoveAll()?;
             widget.art.clear();
             for (x, y, art) in card.art {
                 let top = free_rows(taken.clone(), art.height());
                 taken.push((top, art.height()));
-                let picture = Picture::new(&graphics, sheet, top, &widget.pictures, (x * unit, y * unit), art.height(), cell)?;
+                let picture =
+                    Picture::new(&graphics, sheet, top, &widget.pictures, (x * unit, y * unit), art.height(), cell)?;
                 widget.art.push((x, y, art, picture));
             }
         } else {
@@ -547,7 +753,11 @@ impl Widgets {
         let scene = self.has_scenery.then_some(look.scene);
         let scenery_of = Some((scene, tasks, (widget.growth * 1000.0) as i32));
         if widget.scenery_of != scenery_of {
-            widget.scenery.draw(|on| if let Some(scene) = scene { edge(on, scene, tasks, widget.kind as i32, widget.growth) })?;
+            widget.scenery.draw(|on| {
+                if let Some(scene) = scene {
+                    edge(on, scene, tasks, widget.kind as i32, widget.growth)
+                }
+            })?;
             widget.scenery_of = scenery_of;
         }
 
@@ -561,7 +771,9 @@ impl Widgets {
                     surface
                 }
             };
-            paint(&surface, |pen| drawn.pieces.iter().try_for_each(|piece| draw_piece(&graphics, pen, piece, &drawn, unit)))?;
+            paint(&surface, |pen| {
+                drawn.pieces.iter().try_for_each(|piece| draw_piece(&graphics, pen, piece, &drawn, unit))
+            })?;
             widget.surface = Some(surface);
             widget.drawn = Some(drawn);
         }
@@ -570,7 +782,11 @@ impl Widgets {
 
     /// How high a widget may soon be. A list of tasks grows, so others leave it some room.
     fn room(&self, kind: Kind) -> i32 {
-        if kind == Kind::Tasks { self.px(240.0) as i32 } else { 0 }
+        if kind == Kind::Tasks {
+            self.px(240.0) as i32
+        } else {
+            0
+        }
     }
 
     /// Gives a widget its glass and its place. It keeps the distance to its corner of the screen.
@@ -583,7 +799,12 @@ impl Widgets {
         children.InsertAtBottom(&glass)?;
         (self.widgets[i].glass, self.widgets[i].size) = (Some(glass), size);
         let kind = self.widgets[i].kind;
-        let taken: Vec<_> = self.widgets.iter().filter(|other| other.kind != kind && other.size.0 > 0).map(|other| (other.at.0, other.at.1, other.size.0, other.size.1.max(self.room(other.kind)))).collect();
+        let taken: Vec<_> = self
+            .widgets
+            .iter()
+            .filter(|other| other.kind != kind && other.size.0 > 0)
+            .map(|other| (other.at.0, other.at.1, other.size.0, other.size.1.max(self.room(other.kind))))
+            .collect();
         let wanted = (size.0, size.1.max(self.room(kind)));
         let (area, unit) = (self.area_size(), self.unit);
         let Some(shown) = self.state.shown.iter_mut().find(|shown| shown.kind == kind) else { return Ok(()) };
@@ -603,7 +824,17 @@ impl Widgets {
         let widget = &mut self.widgets[i];
         widget.at = (left, top);
         widget.visual.SetOffset(Vector3 { X: left as f32, Y: top as f32, Z: 0.0 })?;
-        unsafe { SetWindowPos(widget.window, None, self.area.0 + left, self.area.1 + top, widget.size.0, widget.size.1, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW) }
+        unsafe {
+            SetWindowPos(
+                widget.window,
+                None,
+                self.area.0 + left,
+                self.area.1 + top,
+                widget.size.0,
+                widget.size.1,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+            )
+        }
     }
 
     // Time.
@@ -612,15 +843,28 @@ impl Widgets {
     fn update_timer(&mut self) {
         let playing = self.live.song.as_ref().is_some_and(|song| song.playing);
         let running = self.state.focus.ends_at.is_some();
-        let moves = |widget: &Widget| !widget.covered && match widget.kind {
-            Kind::Music => playing,
-            Kind::Focus => running,
-            Kind::Tasks | Kind::Habits | Kind::Calendar | Kind::Note => false,
-            _ => true,
+        let moves = |widget: &Widget| {
+            !widget.covered
+                && match widget.kind {
+                    Kind::Music => playing,
+                    Kind::Focus => running,
+                    Kind::Tasks | Kind::Habits | Kind::Calendar | Kind::Note => false,
+                    _ => true,
+                }
         };
-        let step = if !self.may_move() { 0 } else if self.widgets.iter().any(|widget| widget.growth < 1.0) { GROW_STEP } else if self.widgets.iter().any(moves) { TICK } else { 0 };
+        let step = if !self.may_move() {
+            0
+        } else if self.widgets.iter().any(|widget| widget.growth < 1.0) {
+            GROW_STEP
+        } else if self.widgets.iter().any(moves) {
+            TICK
+        } else {
+            0
+        };
         if step != self.timer {
-            if self.timer == 0 { self.last_step = Instant::now(); }
+            if self.timer == 0 {
+                self.last_step = Instant::now();
+            }
             self.timer = step;
             beat::set(self.picture, TICK_TIMER, step);
         }
@@ -660,7 +904,8 @@ impl Widgets {
         for i in 0..self.widgets.len() {
             let widget = &self.widgets[i];
             let (left, top) = (self.area.0 + widget.at.0, self.area.1 + widget.at.1);
-            let covered = self.test.is_none() && is_covered(RECT { left, top, right: left + widget.size.0, bottom: top + widget.size.1 });
+            let covered = self.test.is_none()
+                && is_covered(RECT { left, top, right: left + widget.size.0, bottom: top + widget.size.1 });
             let widget = &mut self.widgets[i];
             widget.covered = covered;
             if covered {
@@ -672,7 +917,10 @@ impl Widgets {
             self.cheer();
             match &self.test {
                 Some(test) => test.log("Sound"),
-                None => { let _ = unsafe { PlaySoundW(w!("Notification.Default"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT) }; }
+                None => {
+                    let _ =
+                        unsafe { PlaySoundW(w!("Notification.Default"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT) };
+                }
             }
         }
         if self.ask_weather.is_some_and(|due| due <= Instant::now()) && self.state.is_shown(Kind::Weather) {
@@ -687,14 +935,18 @@ impl Widgets {
     }
 
     fn cheer(&mut self) {
-        if self.may_move() { self.live.hop = HOP; }
+        if self.may_move() {
+            self.live.hop = HOP;
+        }
     }
 
     fn read_news(&mut self) -> Result<()> {
         for news in self.readings.news() {
             match news {
                 News::Song(song) => self.live.song = song,
-                News::Load(processor, memory) => (self.live.load.processor, self.live.load.memory) = (processor, memory),
+                News::Load(processor, memory) => {
+                    (self.live.load.processor, self.live.load.memory) = (processor, memory)
+                }
                 News::Usage(usage) => self.live.usage = usage,
                 News::Weather(town, report) if self.state.town.as_ref() == Some(&town) => {
                     let failed = report == Report::Offline;
@@ -711,8 +963,14 @@ impl Widgets {
                         self.state.town = Some(town);
                         self.save();
                     }
-                    Ok(None) => { self.state.town = None; self.live.weather = Report::NoSuchTown(name); }
-                    Err(_) => { self.state.town = None; self.live.weather = Report::Offline; }
+                    Ok(None) => {
+                        self.state.town = None;
+                        self.live.weather = Report::NoSuchTown(name);
+                    }
+                    Err(_) => {
+                        self.state.town = None;
+                        self.live.weather = Report::Offline;
+                    }
                 },
             }
         }
@@ -762,7 +1020,12 @@ impl Widgets {
             return self.place_caret(i, (x, y), true);
         }
         unsafe {
-            let mut leaving = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.widgets[i].window, dwHoverTime: 0 };
+            let mut leaving = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.widgets[i].window,
+                dwHoverTime: 0,
+            };
             let _ = TrackMouseEvent(&mut leaving);
         }
         let over = self.what_at(i, (x, y)).map(|what| (self.widgets[i].kind, what));
@@ -828,17 +1091,41 @@ impl Widgets {
         let today = self.live.today;
         match what {
             What::Previous | What::PlayOrPause | What::Next => {
-                let press = match what { What::Previous => Press::Previous, What::Next => Press::Next, _ => Press::PlayOrPause };
-                match &self.test { Some(test) => test.log(&format!("{press:?}")), None => self.readings.press(press) }
+                let press = match what {
+                    What::Previous => Press::Previous,
+                    What::Next => Press::Next,
+                    _ => Press::PlayOrPause,
+                };
+                match &self.test {
+                    Some(test) => test.log(&format!("{press:?}")),
+                    None => self.readings.press(press),
+                }
                 if let (What::PlayOrPause, Some(song)) = (what, &mut self.live.song) {
                     song.playing ^= true; // The player says so itself a moment later.
                 }
             }
-            What::Shake => if self.may_move() { self.live.shaking = SHAKE },
+            What::Shake => {
+                if self.may_move() {
+                    self.live.shaking = SHAKE
+                }
+            }
             What::Pet => self.cheer(),
-            What::StartOrPause => { self.state.focus.start_or_pause(self.live.now); self.save() }
-            What::Task(i) => if let Some(task) = self.state.tasks.get_mut(i) { task.done ^= true; self.save() },
-            What::Habit(i) => if let Some(habit) = self.state.habits.get_mut(i) { habit.toggle(today); self.save() },
+            What::StartOrPause => {
+                self.state.focus.start_or_pause(self.live.now);
+                self.save()
+            }
+            What::Task(i) => {
+                if let Some(task) = self.state.tasks.get_mut(i) {
+                    task.done ^= true;
+                    self.save()
+                }
+            }
+            What::Habit(i) => {
+                if let Some(habit) = self.state.habits.get_mut(i) {
+                    habit.toggle(today);
+                    self.save()
+                }
+            }
             What::Months(months) => self.live.months += months,
             What::ThisMonth => self.live.months = 0,
             What::Later { months, days } => {
@@ -864,7 +1151,9 @@ impl Widgets {
         match (kind, self.what_at(i, at)) {
             (Kind::Focus, _) => {
                 let minutes = self.state.focus.minutes;
-                entries.extend([5, 15, 25, 50].map(|choice| Entry::checked(&format!("{choice} minutes"), choice == minutes, Choice::Minutes(choice))));
+                entries.extend([5, 15, 25, 50].map(|choice| {
+                    Entry::checked(&format!("{choice} minutes"), choice == minutes, Choice::Minutes(choice))
+                }));
                 entries.push(Entry::new("Start over", Choice::StartOver));
             }
             (Kind::Weather, _) if self.state.town.is_some() => {
@@ -905,9 +1194,17 @@ impl Widgets {
             Choice::Hide(kind) => return self.toggle(kind),
             Choice::Minutes(minutes) => self.state.focus = Focus::new(minutes),
             Choice::StartOver => self.state.focus = Focus::new(self.state.focus.minutes),
-            Choice::RemoveTask(i) => if i < self.state.tasks.len() { self.state.tasks.remove(i); },
+            Choice::RemoveTask(i) => {
+                if i < self.state.tasks.len() {
+                    self.state.tasks.remove(i);
+                }
+            }
             Choice::RemoveDone => self.state.tasks.retain(|task| !task.done),
-            Choice::RemoveHabit(i) => if i < self.state.habits.len() { self.state.habits.remove(i); },
+            Choice::RemoveHabit(i) => {
+                if i < self.state.habits.len() {
+                    self.state.habits.remove(i);
+                }
+            }
             Choice::ForgetTown => (self.state.town, self.live.weather) = (None, Report::Unknown),
             Choice::Movement => return self.toggle_movement(),
         }
@@ -926,7 +1223,12 @@ impl Widgets {
             Field::Note => Some(self.state.note.clone()),
             Field::NewTask | Field::NewHabit => None,
         };
-        self.typing = Some(Typing { kind, field, text: TextBox::with(&name.unwrap_or_default(), field == Field::Note), high: None });
+        self.typing = Some(Typing {
+            kind,
+            field,
+            text: TextBox::with(&name.unwrap_or_default(), field == Field::Note),
+            high: None,
+        });
         if let Some(widget) = self.widgets.iter().find(|widget| widget.kind == kind).filter(|_| self.test.is_none()) {
             input::take_focus(widget.window);
         }
@@ -948,9 +1250,17 @@ impl Widgets {
                         self.readings.find(name);
                     }
                 }
-                Field::Task(i) => if let Some(task) = self.state.tasks.get_mut(i) { task.name = name },
+                Field::Task(i) => {
+                    if let Some(task) = self.state.tasks.get_mut(i) {
+                        task.name = name
+                    }
+                }
                 Field::NewTask => self.state.tasks.push(Task { name, done: false }),
-                Field::Habit(i) => if let Some(habit) = self.state.habits.get_mut(i) { habit.name = name },
+                Field::Habit(i) => {
+                    if let Some(habit) = self.state.habits.get_mut(i) {
+                        habit.name = name
+                    }
+                }
                 Field::NewHabit => self.state.habits.push(Habit { name, days: vec![] }),
                 Field::Countdown => {
                     let day = self.state.countdown(self.live.today).day;
@@ -976,7 +1286,11 @@ impl Widgets {
             self.note_text(&text)?.letter_at(&text, x, y)?
         } else {
             let laid = self.graphics.text(&text, Font::Text, self.px(TEXT), f32::MAX.min(100_000.0))?;
-            laid.nearest_letter(&text, x + scrolled(laid.letter_start(&text, typing.text.caret)?, place.width - self.px(2.0 * INSET)) - self.px(INSET))?
+            laid.nearest_letter(
+                &text,
+                x + scrolled(laid.letter_start(&text, typing.text.caret)?, place.width - self.px(2.0 * INSET))
+                    - self.px(INSET),
+            )?
         };
         if let Some(typing) = &mut self.typing {
             typing.text.move_to(letter, keep_anchor);
@@ -991,7 +1305,13 @@ impl Widgets {
         let laid = self.note_text(&text)?;
         let caret = laid.letter_place(&text, typing.text.caret)?;
         let y = caret.y + caret.height * if down { 1.5 } else { -0.5 };
-        let letter = if y < 0.0 { 0 } else if y > laid.height { usize::MAX } else { laid.letter_at(&text, caret.x, y)? };
+        let letter = if y < 0.0 {
+            0
+        } else if y > laid.height {
+            usize::MAX
+        } else {
+            laid.letter_at(&text, caret.x, y)?
+        };
         if let Some(typing) = &mut self.typing {
             typing.text.move_to(letter, shift);
         }
@@ -1004,8 +1324,13 @@ impl Widgets {
         let Some(typing) = &mut self.typing else { return Ok(()) };
         let (kind, is_note, before) = (typing.kind, typing.field == Field::Note, typing.text.text());
         match key {
-            VK_ESCAPE => { self.finish_typing(false)?; }
-            VK_RETURN if is_note => { typing.text.insert("\n"); self.typed(&before)? }
+            VK_ESCAPE => {
+                self.finish_typing(false)?;
+            }
+            VK_RETURN if is_note => {
+                typing.text.insert("\n");
+                self.typed(&before)?
+            }
             VK_RETURN => {
                 // After a new task comes the next one.
                 if self.finish_typing(true)? == Some(Field::NewTask) && self.state.tasks.len() < MOST_TASKS {
@@ -1018,14 +1343,22 @@ impl Widgets {
                 match typing.text.press(key, shift, control) {
                     Typed::Nothing | Typed::Moved => (),
                     Typed::Changed => self.typed(&before)?,
-                    Typed::Copy(text) => if self.test.is_none() { input::set_clipboard_text(window, &text) },
+                    Typed::Copy(text) => {
+                        if self.test.is_none() {
+                            input::set_clipboard_text(window, &text)
+                        }
+                    }
                     Typed::Cut(text) => {
-                        if self.test.is_none() { input::set_clipboard_text(window, &text); }
+                        if self.test.is_none() {
+                            input::set_clipboard_text(window, &text);
+                        }
                         self.typed(&before)?;
                     }
-                    Typed::Paste => if let Some(text) = self.test.is_none().then(|| input::clipboard_text(window)).flatten() {
-                        typing.text.insert(&text);
-                        self.typed(&before)?;
+                    Typed::Paste => {
+                        if let Some(text) = self.test.is_none().then(|| input::clipboard_text(window)).flatten() {
+                            typing.text.insert(&text);
+                            self.typed(&before)?;
+                        }
                     }
                 }
             }
@@ -1055,7 +1388,9 @@ impl Widgets {
         let Some(typing) = self.typing.as_ref().filter(|typing| typing.field == Field::Note) else { return Ok(()) };
         let text = typing.text.text();
         if text.len() > before.len() && self.note_text(&text)?.height > self.px(HIGHEST_NOTE) {
-            if let Some(typing) = &mut self.typing { typing.text = TextBox::with(before, true); }
+            if let Some(typing) = &mut self.typing {
+                typing.text = TextBox::with(before, true);
+            }
             return Ok(());
         }
         self.state.note = text;
@@ -1080,40 +1415,69 @@ impl Widgets {
     /// None if it is up to Windows.
     fn handle(&mut self, window: HWND, message: u32, w: WPARAM, l: LPARAM) -> Option<(Result<()>, Option<Menu>)> {
         if window == self.picture {
-            return Some((match message {
-                WM_TIMER if w.0 == TICK_TIMER => self.step(),
-                WM_TIMER if w.0 == LOOK_TIMER => self.look(),
-                NEWS => self.read_news(),
-                WM_ENDSESSION if w.0 != 0 => { self.save_now(); Ok(()) }
-                _ => return None,
-            }, None));
+            return Some((
+                match message {
+                    WM_TIMER if w.0 == TICK_TIMER => self.step(),
+                    WM_TIMER if w.0 == LOOK_TIMER => self.look(),
+                    NEWS => self.read_news(),
+                    WM_ENDSESSION if w.0 != 0 => {
+                        self.save_now();
+                        Ok(())
+                    }
+                    _ => return None,
+                },
+                None,
+            ));
         }
         let i = self.index(window)?;
         let at = ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16) as i16 as i32);
-        Some((match message {
-            WM_LBUTTONDOWN => self.press(i, at, w.0 as u32 & 4 != 0), // With shift, it selects up to there.
-            WM_MOUSEMOVE => self.mouse_moved(i, at, w.0 as u32 & 1 != 0),
-            WM_LBUTTONUP => self.release(i, at),
-            WM_MOUSELEAVE => self.hover(None),
-            WM_CAPTURECHANGED => match self.held.take() { Some(held) if held.drags => self.drop_at(held.kind), _ => Ok(()) },
-            WM_RBUTTONUP if self.held.is_none() => {
-                if let Err(problem) = self.finish_typing(true) { return Some((Err(problem), None)); }
-                self.menu_open = true;
-                let widget = &self.widgets[i];
-                let (left, top) = (self.area.0 + widget.at.0 + at.0, self.area.1 + widget.at.1 + at.1);
-                let chosen_by_test = self.test.as_mut().map(|test| test.menu_choice.take());
-                return Some((Ok(()), Some(Menu { kind: self.widgets[i].kind, owner: window, at: (left, top), entries: self.entries(i, at), chosen_by_test })));
-            }
-            WM_KEYDOWN => self.key(VIRTUAL_KEY(w.0 as u16)),
-            WM_CHAR => self.letter(w.0 as u16),
-            WM_KILLFOCUS if !self.menu_open => self.finish_typing(true).map(|_| ()),
-            _ => return None,
-        }, None))
+        Some((
+            match message {
+                WM_LBUTTONDOWN => self.press(i, at, w.0 as u32 & 4 != 0), // With shift, it selects up to there.
+                WM_MOUSEMOVE => self.mouse_moved(i, at, w.0 as u32 & 1 != 0),
+                WM_LBUTTONUP => self.release(i, at),
+                WM_MOUSELEAVE => self.hover(None),
+                WM_CAPTURECHANGED => match self.held.take() {
+                    Some(held) if held.drags => self.drop_at(held.kind),
+                    _ => Ok(()),
+                },
+                WM_RBUTTONUP if self.held.is_none() => {
+                    if let Err(problem) = self.finish_typing(true) {
+                        return Some((Err(problem), None));
+                    }
+                    self.menu_open = true;
+                    let widget = &self.widgets[i];
+                    let (left, top) = (self.area.0 + widget.at.0 + at.0, self.area.1 + widget.at.1 + at.1);
+                    let chosen_by_test = self.test.as_mut().map(|test| test.menu_choice.take());
+                    return Some((
+                        Ok(()),
+                        Some(Menu {
+                            kind: self.widgets[i].kind,
+                            owner: window,
+                            at: (left, top),
+                            entries: self.entries(i, at),
+                            chosen_by_test,
+                        }),
+                    ));
+                }
+                WM_KEYDOWN => self.key(VIRTUAL_KEY(w.0 as u16)),
+                WM_CHAR => self.letter(w.0 as u16),
+                WM_KILLFOCUS if !self.menu_open => self.finish_typing(true).map(|_| ()),
+                _ => return None,
+            },
+            None,
+        ))
     }
 }
 
 /// What is left to do once the widgets are no longer borrowed, because it lets other messages in.
-struct Menu { kind: Kind, owner: HWND, at: (i32, i32), entries: Vec<Entry<Choice>>, chosen_by_test: Option<Option<usize>> }
+struct Menu {
+    kind: Kind,
+    owner: HWND,
+    at: (i32, i32),
+    entries: Vec<Entry<Choice>>,
+    chosen_by_test: Option<Option<usize>>,
+}
 
 fn open_menu(menu: Menu) -> Result<()> {
     let (x, y) = menu.at;
@@ -1125,7 +1489,8 @@ fn open_menu(menu: Menu) -> Result<()> {
     with(|widgets| {
         widgets.menu_open = false;
         choice.map_or(Ok(()), |choice| widgets.choose(menu.kind, choice))
-    }).unwrap_or(Ok(()))
+    })
+    .unwrap_or(Ok(()))
 }
 
 /// Between the sides of a box and what is typed in it, in units.
@@ -1143,7 +1508,12 @@ fn draw_piece(graphics: &Graphics, pen: &Pen, piece: &Piece, drawn: &Drawn, unit
             let place = place.scaled(unit);
             let text = graphics.text(text, font(*bold), size * unit, place.width)?;
             let room = place.width - text.width;
-            let x = place.x + match align { Align::Left => 0.0, Align::Middle => room / 2.0, Align::Right => room };
+            let x = place.x
+                + match align {
+                    Align::Left => 0.0,
+                    Align::Middle => room / 2.0,
+                    Align::Right => room,
+                };
             pen.text(&text, x.round(), place.y.round(), *color)
         }
         Piece::Button { text, place, symbol, what } => {
@@ -1155,7 +1525,8 @@ fn draw_piece(graphics: &Graphics, pen: &Pen, piece: &Piece, drawn: &Drawn, unit
             if !symbol {
                 pen.outline(place, 8.0 * unit, unit.round().max(1.0), 0x5CFFFFFF)?;
             }
-            let text = graphics.text(text, if *symbol { Font::Symbols } else { Font::Text }, 12.0 * unit, place.width)?;
+            let text =
+                graphics.text(text, if *symbol { Font::Symbols } else { Font::Text }, 12.0 * unit, place.width)?;
             let (x, y) = (place.x + (place.width - text.width) / 2.0, place.y + (place.height - text.height) / 2.0);
             pen.text(&text, x.round(), y.round(), if what.is_some() { LIGHT } else { 0x60F2F2F5 })
         }
@@ -1173,30 +1544,47 @@ fn draw_piece(graphics: &Graphics, pen: &Pen, piece: &Piece, drawn: &Drawn, unit
         Piece::Typing { field, place, size, bold, color, text, hint } => {
             let place = place.scaled(unit);
             let is_note = *field == Field::Note;
-            let lay = |text: &str| if is_note { graphics.wrapped(text, font(*bold), size * unit, place.width) } else { graphics.text(text, font(*bold), size * unit, 100_000.0) };
+            let lay = |text: &str| {
+                if is_note {
+                    graphics.wrapped(text, font(*bold), size * unit, place.width)
+                } else {
+                    graphics.text(text, font(*bold), size * unit, 100_000.0)
+                }
+            };
             let typing = drawn.typing.as_ref().filter(|(typed, ..)| typed == field);
             let inset = if is_note { 0.0 } else { INSET * unit };
             let Some((_, typed, anchor, caret)) = typing else {
                 if !is_note && drawn.hovered == Some(What::Type(*field)) {
                     pen.fill(place, 6.0 * unit, 0x1AFFFFFF)?;
                 }
-                let (shown, color) = if text.is_empty() { (*hint, *color & 0xFFFFFF | 0xA0000000) } else { (text.as_str(), *color) };
-                let shown = if is_note { lay(shown)? } else { graphics.text(shown, font(*bold), size * unit, place.width)? };
-                return pen.clipped(Place { height: place.height + 4.0 * unit, ..place }, |pen| pen.text(&shown, place.x, place.y + if is_note { 0.0 } else { 2.0 * unit }, color));
+                let (shown, color) =
+                    if text.is_empty() { (*hint, *color & 0xFFFFFF | 0xA0000000) } else { (text.as_str(), *color) };
+                let shown =
+                    if is_note { lay(shown)? } else { graphics.text(shown, font(*bold), size * unit, place.width)? };
+                return pen.clipped(Place { height: place.height + 4.0 * unit, ..place }, |pen| {
+                    pen.text(&shown, place.x, place.y + if is_note { 0.0 } else { 2.0 * unit }, color)
+                });
             };
             if !is_note {
                 pen.fill(place, 6.0 * unit, 0x26FFFFFF)?;
             }
             let laid = lay(typed)?;
             let end = laid.letter_place(typed, *caret)?;
-            let (x, y) = (place.x + inset - if is_note { 0.0 } else { scrolled(end.x, place.width - 2.0 * inset) }, place.y + if is_note { 0.0 } else { 2.0 * unit });
+            let (x, y) = (
+                place.x + inset - if is_note { 0.0 } else { scrolled(end.x, place.width - 2.0 * inset) },
+                place.y + if is_note { 0.0 } else { 2.0 * unit },
+            );
             pen.clipped(Place { height: place.height + 4.0 * unit, ..place }, |pen| {
                 for letter in *anchor.min(caret)..*anchor.max(caret) {
                     let letter = laid.letter_place(typed, letter)?;
                     pen.fill(Place { x: x + letter.x, y: y + letter.y, ..letter }, 0.0, 0x804F93C4)?;
                 }
                 pen.text(&laid, x, y, *color)?;
-                pen.fill(Place { x: (x + end.x).round(), y: y + end.y, width: (1.5 * unit).round(), height: end.height }, 0.0, *color)
+                pen.fill(
+                    Place { x: (x + end.x).round(), y: y + end.y, width: (1.5 * unit).round(), height: end.height },
+                    0.0,
+                    *color,
+                )
             })
         }
     }

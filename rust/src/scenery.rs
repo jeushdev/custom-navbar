@@ -6,15 +6,18 @@ use crate::scene::{DockEdge, Scene, SceneKind};
 use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Foundation::Numerics::{Vector2, Vector3};
-use windows::UI::Composition::*;
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::UI::Composition::*;
 
 const GROW_TIME: f64 = 1.8;
 const GROW_STEP: u32 = 33;
 const PARTICLE_STEP: u32 = 80;
 
 /// A pixel of the snow, or of a firefly or petal. Windows only has to move it, which costs far less than a new picture.
-struct Dot { visual: SpriteVisual, shown: Option<(i32, i32, u32)> }
+struct Dot {
+    visual: SpriteVisual,
+    shown: Option<(i32, i32, u32)>,
+}
 
 pub struct Scenery {
     graphics: Graphics,
@@ -24,8 +27,8 @@ pub struct Scenery {
     scene: Option<Scene>,
     cell: i32,
     drawn_growth: Option<f64>, // Of the picture.
-    growth: f64, // From 0 for nothing to 1 for all of it.
-    pub is_off: bool, // Then there is nothing around it at all.
+    growth: f64,               // From 0 for nothing to 1 for all of it.
+    pub is_off: bool,          // Then there is nothing around it at all.
     bounds: RECT,
     pub is_calm: bool,
     is_moving: bool,
@@ -40,8 +43,22 @@ impl Scenery {
     pub fn new(graphics: &Graphics, window: HWND, timer: usize) -> Result<Self> {
         let now = Instant::now();
         Ok(Scenery {
-            graphics: graphics.clone(), visual: graphics.compositor.CreateSpriteVisual()?, dots: vec![], picture: None, scene: None, is_off: false, bounds: RECT::default(), cell: 1,
-            drawn_growth: None, growth: 0.0, is_calm: false, is_moving: false, last_step: now, last_particle_step: now, window, timer,
+            graphics: graphics.clone(),
+            visual: graphics.compositor.CreateSpriteVisual()?,
+            dots: vec![],
+            picture: None,
+            scene: None,
+            is_off: false,
+            bounds: RECT::default(),
+            cell: 1,
+            drawn_growth: None,
+            growth: 0.0,
+            is_calm: false,
+            is_moving: false,
+            last_step: now,
+            last_particle_step: now,
+            window,
+            timer,
         })
     }
 
@@ -102,7 +119,10 @@ impl Scenery {
                 continue;
             }
             dot.shown = wanted;
-            let Some((x, y, argb)) = wanted else { dot.visual.SetIsVisible(false)?; continue };
+            let Some((x, y, argb)) = wanted else {
+                dot.visual.SetIsVisible(false)?;
+                continue;
+            };
             dot.visual.SetOffset(Vector3 { X: x as f32 * cell, Y: y as f32 * cell, Z: 0.0 })?;
             if shown.is_none_or(|shown| shown.2 != argb) {
                 dot.visual.SetSize(Vector2 { X: cell, Y: cell })?;
@@ -147,7 +167,17 @@ impl Scenery {
         if moves {
             self.last_step = Instant::now();
         }
-        beat::set(self.window, self.timer, if !moves { 0 } else if self.growth < 1.0 { GROW_STEP } else { PARTICLE_STEP });
+        beat::set(
+            self.window,
+            self.timer,
+            if !moves {
+                0
+            } else if self.growth < 1.0 {
+                GROW_STEP
+            } else {
+                PARTICLE_STEP
+            },
+        );
     }
 
     pub fn step(&mut self) -> Result<()> {
@@ -156,7 +186,8 @@ impl Scenery {
         let was_growing = self.growth < 1.0;
         self.growth = (self.growth + (now - self.last_step).as_secs_f64() / GROW_TIME).clamp(FIRST_SEEN, 1.0);
         self.last_step = now;
-        let moves = !was_growing || now - self.last_particle_step >= Duration::from_millis(PARTICLE_STEP as u64 * 9 / 10);
+        let moves =
+            !was_growing || now - self.last_particle_step >= Duration::from_millis(PARTICLE_STEP as u64 * 9 / 10);
         if moves {
             self.last_particle_step = now;
         }

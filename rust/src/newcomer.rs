@@ -16,7 +16,11 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 const MOST: usize = 6;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct FoundApp { pub key: String, pub name: String, pub about: &'static str }
+pub struct FoundApp {
+    pub key: String,
+    pub name: String,
+    pub about: &'static str,
+}
 
 /// Looks on a thread of its own, then sends the message to the window. Tests get apps that every Windows has.
 pub fn look(tell: Window, message: u32, is_test: bool) -> Receiver<Vec<FoundApp>> {
@@ -31,7 +35,10 @@ pub fn look(tell: Window, message: u32, is_test: bool) -> Receiver<Vec<FoundApp>
 }
 
 fn samples(menu: &StartMenu) -> Vec<FoundApp> {
-    let apps = menu.apps.iter().filter(|(key, name)| key != EXPLORER && ["Calculator", "Notepad", "Paint"].contains(&name.as_str()));
+    let apps = menu
+        .apps
+        .iter()
+        .filter(|(key, name)| key != EXPLORER && ["Calculator", "Notepad", "Paint"].contains(&name.as_str()));
     let others = apps.map(|(key, name)| FoundApp { key: key.clone(), name: name.clone(), about: ON_TASKBAR }).collect();
     put_together(others, None)
 }
@@ -41,10 +48,19 @@ const ON_TASKBAR: &str = "Pinned to your Windows taskbar";
 pub fn find(menu: &StartMenu) -> Vec<FoundApp> {
     let browser = apps::default_browser().and_then(|path| menu.app_at(&path));
     // Apps from the Microsoft Store have no shortcut there, so they are missing. They can be pinned from Start.
-    let mut links: Vec<PathBuf> = std::fs::read_dir(taskbar_folder()).into_iter().flatten().flatten().map(|file| file.path())
-        .filter(|path| path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("lnk"))).collect();
+    let mut links: Vec<PathBuf> = std::fs::read_dir(taskbar_folder())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|file| file.path())
+        .filter(|path| path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("lnk")))
+        .collect();
     links.sort();
-    let pinned = links.iter().filter_map(|link| app_of(link, menu)).map(|(key, name)| FoundApp { key, name, about: ON_TASKBAR }).collect();
+    let pinned = links
+        .iter()
+        .filter_map(|link| app_of(link, menu))
+        .map(|(key, name)| FoundApp { key, name, about: ON_TASKBAR })
+        .collect();
     put_together(pinned, browser.map(|(key, name)| FoundApp { key, name, about: "Your web browser" }))
 }
 
@@ -61,13 +77,17 @@ fn put_together(pinned: Vec<FoundApp>, browser: Option<FoundApp>) -> Vec<FoundAp
 }
 
 fn taskbar_folder() -> PathBuf {
-    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
 }
 
 /// Web apps share one program, so the ID counts before the path.
 fn app_of(link: &Path, menu: &StartMenu) -> Option<(String, String)> {
     let id = unsafe {
-        SHGetPropertyStoreFromParsingName::<_, _, IPropertyStore>(&HSTRING::from(link), None, GPS_DEFAULT).and_then(|store| store.GetValue(&PKEY_AppUserModel_ID))
+        SHGetPropertyStoreFromParsingName::<_, _, IPropertyStore>(&HSTRING::from(link), None, GPS_DEFAULT)
+            .and_then(|store| store.GetValue(&PKEY_AppUserModel_ID))
     };
     let id = id.ok().map(|id| id.to_string()).filter(|id| !id.is_empty());
     id.and_then(|id| menu.app_with(&id)).or_else(|| menu.app_at(&files::target_of(link).ok()?))

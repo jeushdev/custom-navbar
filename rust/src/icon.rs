@@ -8,7 +8,11 @@ use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, HICON, ICONINFO};
 const SIZE_TO_LOAD: i32 = 96;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Icon { pub width: i32, pub height: i32, pub pixels: Vec<u32> }
+pub struct Icon {
+    pub width: i32,
+    pub height: i32,
+    pub pixels: Vec<u32>,
+}
 
 impl Icon {
     /// A smaller copy with these sides at most, where each pixel is the average of the ones it covers.
@@ -21,14 +25,21 @@ impl Icon {
         let mut pixels = Vec::with_capacity((width * height) as usize);
         for y in 0..height {
             for x in 0..width {
-                let (left, right) = (x as f32 * self.width as f32 / width as f32, (x + 1) as f32 * self.width as f32 / width as f32);
-                let (top, bottom) = (y as f32 * self.height as f32 / height as f32, (y + 1) as f32 * self.height as f32 / height as f32);
+                let (left, right) =
+                    (x as f32 * self.width as f32 / width as f32, (x + 1) as f32 * self.width as f32 / width as f32);
+                let (top, bottom) = (
+                    y as f32 * self.height as f32 / height as f32,
+                    (y + 1) as f32 * self.height as f32 / height as f32,
+                );
                 let (mut sums, mut area) = ([0.0f32; 4], 0.0);
                 for from_y in top as i32..(bottom.ceil() as i32).min(self.height) {
                     for from_x in left as i32..(right.ceil() as i32).min(self.width) {
-                        let covers = (right.min(from_x as f32 + 1.0) - left.max(from_x as f32)) * (bottom.min(from_y as f32 + 1.0) - top.max(from_y as f32));
+                        let covers = (right.min(from_x as f32 + 1.0) - left.max(from_x as f32))
+                            * (bottom.min(from_y as f32 + 1.0) - top.max(from_y as f32));
                         let parts = self.pixels[(from_y * self.width + from_x) as usize].to_be_bytes();
-                        for (sum, part) in sums.iter_mut().zip(parts) { *sum += part as f32 * covers; }
+                        for (sum, part) in sums.iter_mut().zip(parts) {
+                            *sum += part as f32 * covers;
+                        }
                         area += covers;
                     }
                 }
@@ -91,11 +102,19 @@ unsafe fn read(bitmap: HBITMAP) -> Option<Icon> {
         return None;
     }
     let (width, height) = (info.bmWidth, info.bmHeight);
-    let header = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32, ..Default::default() };
+    let header = BITMAPINFOHEADER {
+        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: width,
+        biHeight: -height,
+        biPlanes: 1,
+        biBitCount: 32,
+        ..Default::default()
+    };
     let mut format = BITMAPINFO { bmiHeader: header, ..Default::default() };
     let mut pixels = vec![0u32; (width * height) as usize];
     let screen = GetDC(None);
-    let lines = GetDIBits(screen, bitmap, 0, height as u32, Some(pixels.as_mut_ptr() as _), &mut format, DIB_RGB_COLORS);
+    let lines =
+        GetDIBits(screen, bitmap, 0, height as u32, Some(pixels.as_mut_ptr() as _), &mut format, DIB_RGB_COLORS);
     ReleaseDC(None, screen);
     (lines == height).then_some(Icon { width, height, pixels })
 }

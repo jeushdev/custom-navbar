@@ -5,18 +5,44 @@ pub const ROOM_ABOVE: i32 = 54;
 const PARTICLES: usize = 30;
 
 const SNOWMAN: &[&str] = &[
-    "...kkkk...", "...kkkk...", "..kkkkkk..", "...wwww...", "..wkwwkw..", "..wwoooo..", "..wwwwws..",
-    "..rrrrrr..", ".wwwwrrws.", "bwwkwrrwwb", "wwwwwwwwws", "wwwkwwwwss", ".wwwwwwss.",
+    "...kkkk...",
+    "...kkkk...",
+    "..kkkkkk..",
+    "...wwww...",
+    "..wkwwkw..",
+    "..wwoooo..",
+    "..wwwwws..",
+    "..rrrrrr..",
+    ".wwwwrrws.",
+    "bwwkwrrwwb",
+    "wwwwwwwwws",
+    "wwwkwwwwss",
+    ".wwwwwwss.",
 ];
 const PINE: &[&str] = &[
-    "....w....", "...wee...", "..weeee..", "...eee...", "..wweee..", ".weeeeee.", "...eee...", ".wweeeee.",
-    "weeeeeeee", "....b....", "....b....",
+    "....w....",
+    "...wee...",
+    "..weeee..",
+    "...eee...",
+    "..wweee..",
+    ".weeeeee.",
+    "...eee...",
+    ".wweeeee.",
+    "weeeeeeee",
+    "....b....",
+    "....b....",
 ];
 
 fn color(c: u8) -> u32 {
     match c {
-        b'w' => 0xfff6f8fc, b's' => 0xffc3d0e2, b'i' => 0xffa9cdec, b'k' => 0xff2b2f38, b'o' => 0xffe8804a,
-        b'r' => 0xffd9573f, b'e' => 0xff2f6b4a, _ => 0xff6e4536,
+        b'w' => 0xfff6f8fc,
+        b's' => 0xffc3d0e2,
+        b'i' => 0xffa9cdec,
+        b'k' => 0xff2b2f38,
+        b'o' => 0xffe8804a,
+        b'r' => 0xffd9573f,
+        b'e' => 0xff2f6b4a,
+        _ => 0xff6e4536,
     }
 }
 
@@ -92,7 +118,12 @@ impl Scene {
         for x in left..right {
             let from_end = (x - left).min(right - 1 - x);
             let mound = (5.0 * (1.0 - (right - 13 - x).abs() as f64 / 20.0)).max(0.0);
-            let rounding = match from_end { 0 => 4, 1 => 2, 2 => 1, _ => 0 };
+            let rounding = match from_end {
+                0 => 4,
+                1 => 2,
+                2 => 1,
+                _ => 0,
+            };
             let wave = 1.4 * (x as f64 / 11.0).sin() + 1.1 * (x as f64 / 5.0 + 2.0).sin();
             let full = round(edge as f64 - 3.0 - wave - mound) + rounding;
             let late = 0.2 * chance(x / 4, 1);
@@ -100,7 +131,17 @@ impl Scene {
             surface.push(top);
             let hangs = if from_end < 3 { 0 } else { round(ICICLES[(x % 13) as usize] as f64 * self.grown(0.6, 1.0)) };
             for y in top..=edge + hangs {
-                self.dot(x, y, if y > edge { b'i' } else if y == edge { b's' } else { b'w' });
+                self.dot(
+                    x,
+                    y,
+                    if y > edge {
+                        b'i'
+                    } else if y == edge {
+                        b's'
+                    } else {
+                        b'w'
+                    },
+                );
             }
         }
         let ground = |x: i32| surface[(x - left) as usize];

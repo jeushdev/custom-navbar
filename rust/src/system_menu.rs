@@ -28,13 +28,16 @@ pub fn entries() -> Vec<Entry<Action>> {
         Entry::new("Search", Action::Start),
         tool("Run", "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"),
         Entry::Line,
-        Entry::More("Shut down or sign out".into(), vec![
-            power("Lock", Power::Lock),
-            power("Sign out", Power::SignOut),
-            power("Sleep", Power::Sleep),
-            power("Shut down", Power::ShutDown),
-            power("Restart", Power::Restart),
-        ]),
+        Entry::More(
+            "Shut down or sign out".into(),
+            vec![
+                power("Lock", Power::Lock),
+                power("Sign out", Power::SignOut),
+                power("Sleep", Power::Sleep),
+                power("Shut down", Power::ShutDown),
+                power("Restart", Power::Restart),
+            ],
+        ),
         tool("Show desktop", "shell:::{3080f90d-d7ad-11d9-bd98-0000947b0257}"),
     ]
 }

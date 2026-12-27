@@ -7,8 +7,6 @@ use crate::windows_list::{app_windows, Window};
 use std::cell::RefCell;
 use windows::core::{w, Interface, Result};
 use windows::Foundation::Numerics::Vector2;
-use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{CompositionDrawingSurface, ContainerVisual, SpriteVisual};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -16,6 +14,8 @@ use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::UI::Composition::Desktop::DesktopWindowTarget;
+use windows::UI::Composition::{CompositionDrawingSurface, ContainerVisual, SpriteVisual};
 
 const QUICK_TAP: u32 = 120;
 const SHADE: u32 = 0x8c0c101c;
@@ -37,7 +37,17 @@ unsafe extern "system" fn on_front_changed(_: HWINEVENTHOOK, _: u32, window: HWN
 
 /// Starts remembering which windows are used. The thread needs to handle its messages.
 fn remember_windows() {
-    unsafe { SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_front_changed), 0, 0, WINEVENT_OUTOFCONTEXT) };
+    unsafe {
+        SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(on_front_changed),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        )
+    };
     use_window(Window::foreground());
 }
 
@@ -50,7 +60,11 @@ fn recent_windows() -> Vec<Window> {
 }
 
 /// A live picture of another window. Windows draws it on top of everything else in the window that shows it.
-struct LivePicture { thumbnail: isize, width: f32, height: f32 }
+struct LivePicture {
+    thumbnail: isize,
+    width: f32,
+    height: f32,
+}
 
 impl LivePicture {
     /// Some minimized windows have no picture, or only a title bar.
@@ -70,12 +84,18 @@ impl LivePicture {
         let (left, top) = (place.x + (place.width - width) / 2.0, place.y + (place.height - height) / 2.0);
         let properties = DWM_THUMBNAIL_PROPERTIES {
             dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_VISIBLE,
-            rcDestination: RECT { left: left.round() as i32, top: top.round() as i32, right: (left + width).round() as i32, bottom: (top + height).round() as i32 },
+            rcDestination: RECT {
+                left: left.round() as i32,
+                top: top.round() as i32,
+                right: (left + width).round() as i32,
+                bottom: (top + height).round() as i32,
+            },
             opacity: (255.0 * opacity) as u8,
             fVisible: BOOL(1),
             ..Default::default()
         };
-        let _ = unsafe { DwmUpdateThumbnailProperties(self.thumbnail, &properties) }; // Fails if the window has just closed.
+        let _ = unsafe { DwmUpdateThumbnailProperties(self.thumbnail, &properties) };
+        // Fails if the window has just closed.
     }
 }
 
@@ -86,7 +106,12 @@ impl Drop for LivePicture {
 }
 
 /// The part that exists only while the switcher is on the screen.
-struct Shown { scene: SwitchScene, pictures: Vec<Option<LivePicture>>, surface: CompositionDrawingSurface, zoom: f32 }
+struct Shown {
+    scene: SwitchScene,
+    pictures: Vec<Option<LivePicture>>,
+    surface: CompositionDrawingSurface,
+    zoom: f32,
+}
 
 pub struct Switcher {
     pub window: HWND,
@@ -104,26 +129,65 @@ pub struct Switcher {
 }
 
 impl Switcher {
-    pub fn new(graphics: &Graphics, owner: HWND, procedure: WNDPROC, timers: (HWND, usize, usize), is_test: bool) -> Result<Self> {
+    pub fn new(
+        graphics: &Graphics,
+        owner: HWND,
+        procedure: WNDPROC,
+        timers: (HWND, usize, usize),
+        is_test: bool,
+    ) -> Result<Self> {
         unsafe {
             if !is_test {
                 remember_windows();
             }
             let module = GetModuleHandleW(None)?;
             let class = w!("Dockcraft switcher");
-            RegisterClassW(&WNDCLASSW { lpfnWndProc: procedure, hInstance: module.into(), lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
-            let window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class, class, WS_POPUP, 0, 0, 0, 0, owner, None, module, None)?;
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: procedure,
+                hInstance: module.into(),
+                lpszClassName: class,
+                hCursor: LoadCursorW(None, IDC_ARROW)?,
+                ..Default::default()
+            });
+            let window = CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                class,
+                class,
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                owner,
+                None,
+                module,
+                None,
+            )?;
             SetPropW(window, w!("NonRudeHWND"), HANDLE(1 as _))?; // Else Windows could take it for a full screen app.
             let compositor = &graphics.compositor;
             let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, false)?;
-            let (root, shade, content) = (compositor.CreateContainerVisual()?, compositor.CreateSpriteVisual()?, compositor.CreateSpriteVisual()?);
+            let (root, shade, content) = (
+                compositor.CreateContainerVisual()?,
+                compositor.CreateSpriteVisual()?,
+                compositor.CreateSpriteVisual()?,
+            );
             shade.SetBrush(&compositor.CreateColorBrushWithColor(color(SHADE))?)?;
             root.Children()?.InsertAtTop(&shade)?;
             root.Children()?.InsertAtTop(&content)?;
             target.SetRoot(&root)?;
             Ok(Switcher {
-                window, graphics: graphics.clone(), root, shade, content, _target: target, timers,
-                signs: vec![], chosen: 0, shown: None, moves: false, mouse: None,
+                window,
+                graphics: graphics.clone(),
+                root,
+                shade,
+                content,
+                _target: target,
+                timers,
+                signs: vec![],
+                chosen: 0,
+                shown: None,
+                moves: false,
+                mouse: None,
             })
         }
     }
@@ -184,7 +248,8 @@ impl Switcher {
         let (width, height) = (screen.right - screen.left, screen.bottom - screen.top - 1);
         // A window as large as the screen makes Windows think that an app went full screen, so it is one pixel short.
         unsafe { SetWindowPos(self.window, HWND_TOPMOST, screen.left, screen.top, width, height, SWP_NOACTIVATE)? };
-        let pictures: Vec<Option<LivePicture>> = self.signs.iter().map(|sign| LivePicture::new(self.window, sign.window)).collect();
+        let pictures: Vec<Option<LivePicture>> =
+            self.signs.iter().map(|sign| LivePicture::new(self.window, sign.window)).collect();
         for (sign, picture) in self.signs.iter_mut().zip(&pictures) {
             sign.has_picture = picture.is_some();
         }

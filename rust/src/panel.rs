@@ -22,10 +22,10 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 use windows::core::{h, w, Interface, Result, PWSTR};
 use windows::Foundation::Numerics::{Vector2, Vector3};
-use windows::UI::Composition::*;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Security::Authentication::Identity::{GetUserNameExW, NameDisplay};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::UI::Composition::*;
 
 const WIDTH: f32 = 560.0;
 const HEIGHT: f32 = 600.0;
@@ -46,18 +46,39 @@ const SCROLL_STEP: f32 = 78.0;
 
 /// What can be clicked, or reached with the keyboard.
 #[derive(Clone, Debug, PartialEq)]
-enum What { Entry(Entry), AllRecent, Account, Power }
+enum What {
+    Entry(Entry),
+    AllRecent,
+    Account,
+    Power,
+}
 
 #[derive(Clone, Copy, PartialEq)]
-enum Look { Pinned, Wide, Result, Link }
+enum Look {
+    Pinned,
+    Wide,
+    Result,
+    Link,
+}
 
-struct Tile { place: Place, what: What, look: Look }
+struct Tile {
+    place: Place,
+    what: What,
+    look: Look,
+}
 
 /// What the panel wants the dock to do.
-pub enum Wish { Act(Action), Menu(RECT, Vec<menu::Entry<Action>>), Dismiss }
+pub enum Wish {
+    Act(Action),
+    Menu(RECT, Vec<menu::Entry<Action>>),
+    Dismiss,
+}
 
 #[derive(Clone, Copy, PartialEq)]
-enum Hold { Text, ScrollBar { mouse: f32, scroll: f32 } }
+enum Hold {
+    Text,
+    ScrollBar { mouse: f32, scroll: f32 },
+}
 
 pub struct Panel {
     pub window: HWND,
@@ -91,7 +112,7 @@ pub struct Panel {
     half_letter: Option<u16>, // Windows sends rare letters in two halves.
     search_number: u32,
     results: Vec<(Option<&'static str>, Entry)>, // With the heading of the group it starts.
-    tiles: Vec<Tile>, // First those in the list, then those below it.
+    tiles: Vec<Tile>,                            // First those in the list, then those below it.
     listed: usize,
     list_height: f32,
     scroll: f32,
@@ -102,7 +123,13 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(graphics: &Graphics, window: HWND, timer: (HWND, usize), news: (HWND, u32), pretend: Option<Pretend>) -> Result<Self> {
+    pub fn new(
+        graphics: &Graphics,
+        window: HWND,
+        timer: (HWND, usize),
+        news: (HWND, u32),
+        pretend: Option<Pretend>,
+    ) -> Result<Self> {
         let compositor = &graphics.compositor;
         let is_test = pretend.is_some();
         let container = || compositor.CreateContainerVisual();
@@ -121,12 +148,45 @@ impl Panel {
         root.SetIsVisible(false)?;
         let lookup = Lookup::start(Window(news.0 .0 as isize), news.1, pretend);
         Ok(Panel {
-            window, root, scenery, motion: Motion::new(1.0), is_open: false, previous: Window(0), graphics: graphics.clone(),
-            body, frame, frame_marks, typed, caret, list, scroller, marks, content, bar,
-            scale: 1.0, height: HEIGHT, place: RECT::default(), lookup, is_test,
+            window,
+            root,
+            scenery,
+            motion: Motion::new(1.0),
+            is_open: false,
+            previous: Window(0),
+            graphics: graphics.clone(),
+            body,
+            frame,
+            frame_marks,
+            typed,
+            caret,
+            list,
+            scroller,
+            marks,
+            content,
+            bar,
+            scale: 1.0,
+            height: HEIGHT,
+            place: RECT::default(),
+            lookup,
+            is_test,
             user: if is_test { "Example".into() } else { display_name() },
-            apps: vec![], recent: vec![], icons: HashMap::new(), text: TextBox::default(), text_scroll: 0.0, half_letter: None, search_number: 0,
-            results: vec![], tiles: vec![], listed: 0, list_height: 0.0, scroll: 0.0, hovered: None, focused: None, selected: 0, held: None,
+            apps: vec![],
+            recent: vec![],
+            icons: HashMap::new(),
+            text: TextBox::default(),
+            text_scroll: 0.0,
+            half_letter: None,
+            search_number: 0,
+            results: vec![],
+            tiles: vec![],
+            listed: 0,
+            list_height: 0.0,
+            scroll: 0.0,
+            hovered: None,
+            focused: None,
+            selected: 0,
+            held: None,
         })
     }
 
@@ -156,7 +216,16 @@ impl Panel {
 
     #[allow(clippy::too_many_arguments)]
     /// Gets ready to slide in from behind the dock. The area is where the dock's window is on the screen.
-    pub fn open(&mut self, dock: RECT, edge: DockEdge, kind: SceneKind, area: RECT, scale: f32, pins: &[String], covered: impl Fn(RECT) -> bool) -> Result<()> {
+    pub fn open(
+        &mut self,
+        dock: RECT,
+        edge: DockEdge,
+        kind: SceneKind,
+        area: RECT,
+        scale: f32,
+        pins: &[String],
+        covered: impl Fn(RECT) -> bool,
+    ) -> Result<()> {
         if scale != self.scale {
             self.icons.clear();
             self.motion = Motion::new(scale as f64);
@@ -243,7 +312,12 @@ impl Panel {
 
     fn pixels(&self, place: Place) -> Place {
         let at = |v: f32| (v * self.scale).round();
-        Place { x: at(place.x), y: at(place.y), width: at(place.x + place.width) - at(place.x), height: at(place.y + place.height) - at(place.y) }
+        Place {
+            x: at(place.x),
+            y: at(place.y),
+            width: at(place.x + place.width) - at(place.x),
+            height: at(place.y + place.height) - at(place.y),
+        }
     }
 
     fn write(&self, text: &str, font: Font, size: f32, widest: f32) -> Result<Text> {
@@ -286,7 +360,11 @@ impl Panel {
         let scale = self.scale;
         let footer = Place { x: 1.5, y: self.height - 1.5 - FOOTER, width: WIDTH - 3.0, height: FOOTER };
         let search = self.write("\u{E721}", Font::Symbols, 14.0, 40.0)?;
-        let (person, name, power) = (self.write("\u{E77B}", Font::Symbols, 15.0, 40.0)?, self.write(&self.user, Font::Text, 12.0, 300.0)?, self.write("\u{E7E8}", Font::Symbols, 16.0, 40.0)?);
+        let (person, name, power) = (
+            self.write("\u{E77B}", Font::Symbols, 15.0, 40.0)?,
+            self.write(&self.user, Font::Text, 12.0, 300.0)?,
+            self.write("\u{E7E8}", Font::Symbols, 16.0, 40.0)?,
+        );
         let [account_place, power_place] = self.footer_places(name.width / scale);
         let surface = self.graphics.surface(width, height)?;
         paint(&surface, |pen| {
@@ -308,7 +386,10 @@ impl Panel {
 
     fn footer_places(&self, name_width: f32) -> [Place; 2] {
         let y = self.height - 1.5 - FOOTER + 8.0;
-        [Place { x: 17.5, y, width: name_width + 41.0, height: 30.0 }, Place { x: WIDTH - 17.5 - 34.0, y, width: 34.0, height: 30.0 }]
+        [
+            Place { x: 17.5, y, width: name_width + 41.0, height: 30.0 },
+            Place { x: WIDTH - 17.5 - 34.0, y, width: 34.0, height: 30.0 },
+        ]
     }
 
     /// What is typed, with the caret, or the hint.
@@ -316,7 +397,12 @@ impl Panel {
         let scale = self.scale;
         let place = self.pixels(SEARCH_TEXT);
         let shown = self.text.text();
-        let text = self.write(if self.text.is_empty() { "Search apps, files and settings" } else { &shown }, Font::Text, 13.0, 10_000.0)?;
+        let text = self.write(
+            if self.text.is_empty() { "Search apps, files and settings" } else { &shown },
+            Font::Text,
+            13.0,
+            10_000.0,
+        )?;
         let at = |letter| if self.text.is_empty() { Ok(0.0) } else { text.letter_start(&shown, letter) };
         let (caret, (start, end)) = (at(self.text.caret)?, self.text.selection());
         let (start, end) = (at(start)?, at(end)?);
@@ -326,7 +412,11 @@ impl Panel {
         let surface = self.graphics.surface(place.width, place.height)?;
         paint(&surface, |pen| {
             if end > start {
-                pen.fill(Place { x: start - self.text_scroll, y, width: end - start, height: text.height }, 2.0 * scale, 0x803D8BDB)?;
+                pen.fill(
+                    Place { x: start - self.text_scroll, y, width: end - start, height: text.height },
+                    2.0 * scale,
+                    0x803D8BDB,
+                )?;
             }
             pen.text(&text, -self.text_scroll.round(), y, if self.text.is_empty() { HINT_TEXT } else { LIGHT })
         })?;
@@ -352,13 +442,18 @@ impl Panel {
     fn show_list(&mut self, pins: &[String]) -> Result<()> {
         let kept = self.focused.and_then(|i| self.tiles.get(i)).map(|tile| (tile.what.clone(), tile.look));
         let mut headings = vec![];
-        self.tiles = if self.is_searching() { self.lay_out_results(&mut headings) } else { self.lay_out_home(pins, &mut headings)? };
+        self.tiles = if self.is_searching() {
+            self.lay_out_results(&mut headings)
+        } else {
+            self.lay_out_home(pins, &mut headings)?
+        };
         self.listed = self.tiles.len();
         let name_width = self.write(&self.user, Font::Text, 12.0, 300.0)?.width / self.scale;
         let [account, power] = self.footer_places(name_width);
         self.tiles.push(Tile { place: account, what: What::Account, look: Look::Link });
         self.tiles.push(Tile { place: power, what: What::Power, look: Look::Link });
-        self.focused = kept.and_then(|(what, look)| self.tiles.iter().position(|tile| tile.what == what && tile.look == look));
+        self.focused =
+            kept.and_then(|(what, look)| self.tiles.iter().position(|tile| tile.what == what && tile.look == look));
         self.hovered = None;
         self.load_missing_icons();
         self.draw_list(&headings)?;
@@ -375,14 +470,23 @@ impl Panel {
         let pinned: Vec<Entry> = pins.iter().filter_map(find).map(|(key, name)| Entry::app(key, name)).collect();
         let rows = pinned.len().div_ceil(6);
         for (i, entry) in pinned.into_iter().enumerate() {
-            let place = Place { x: (i % 6) as f32 * LIST_WIDTH / 6.0, y: y + (i / 6) as f32 * 78.0, width: LIST_WIDTH / 6.0, height: 78.0 };
+            let place = Place {
+                x: (i % 6) as f32 * LIST_WIDTH / 6.0,
+                y: y + (i / 6) as f32 * 78.0,
+                width: LIST_WIDTH / 6.0,
+                height: 78.0,
+            };
             tiles.push(Tile { place, what: What::Entry(entry), look: Look::Pinned });
         }
         y += rows as f32 * 78.0;
         if !self.recent.is_empty() {
             y += 12.0;
             headings.push(("Recent files", y + 3.0));
-            tiles.push(Tile { place: Place { x: LIST_WIDTH - 60.0, y, width: 56.0, height: 23.0 }, what: What::AllRecent, look: Look::Link });
+            tiles.push(Tile {
+                place: Place { x: LIST_WIDTH - 60.0, y, width: 56.0, height: 23.0 },
+                what: What::AllRecent,
+                look: Look::Link,
+            });
             y += 27.0;
             let files = self.recent.iter().map(|file| Entry::file(&file.path, ago(file))).collect();
             y = two_columns(files, y, 46.0, &mut tiles);
@@ -403,7 +507,11 @@ impl Panel {
                 y += 30.0;
             }
             let height = if entry.detail.is_empty() { 38.0 } else { 45.0 };
-            tiles.push(Tile { place: Place { x: 0.0, y, width: LIST_WIDTH, height }, what: What::Entry(entry.clone()), look: Look::Result });
+            tiles.push(Tile {
+                place: Place { x: 0.0, y, width: LIST_WIDTH, height },
+                what: What::Entry(entry.clone()),
+                look: Look::Result,
+            });
             y += height;
         }
         self.list_height = y;
@@ -414,7 +522,11 @@ impl Panel {
         let mut wanted = vec![];
         for tile in &self.tiles[..self.listed] {
             let What::Entry(entry) = &tile.what else { continue };
-            let (what, is_app) = match &entry.target { Target::App(key) => (key, true), Target::File(path) => (path, false), _ => continue };
+            let (what, is_app) = match &entry.target {
+                Target::App(key) => (key, true),
+                Target::File(path) => (path, false),
+                _ => continue,
+            };
             if !self.icons.contains_key(what) {
                 self.icons.insert(what.clone(), None);
                 wanted.push((what.clone(), is_app));
@@ -432,7 +544,12 @@ impl Panel {
         let surface = self.graphics.surface(size.width, size.height.min(TALLEST))?;
         paint(&surface, |pen| {
             for (heading, y) in headings {
-                pen.text(&self.write(heading, Font::Bold, 13.0, 300.0)?, (8.0 * scale).round(), (y * scale).round(), LIGHT)?;
+                pen.text(
+                    &self.write(heading, Font::Bold, 13.0, 300.0)?,
+                    (8.0 * scale).round(),
+                    (y * scale).round(),
+                    LIGHT,
+                )?;
             }
             for tile in &self.tiles[..self.listed] {
                 self.draw_tile(pen, tile)?;
@@ -459,7 +576,8 @@ impl Panel {
             let (x, y) = at(place.x + 4.5, place.y + 43.5);
             return pen.text(&name, x, y, LIGHT);
         }
-        let (side, before, size, inside) = if tile.look == Look::Result { (26.0, 12.0, 13.0, 8.0) } else { (24.0, 10.0, 12.0, 9.5) };
+        let (side, before, size, inside) =
+            if tile.look == Look::Result { (26.0, 12.0, 13.0, 8.0) } else { (24.0, 10.0, 12.0, 9.5) };
         self.draw_icon(pen, entry, place.x + inside, place.y + (place.height - side) / 2.0, side)?;
         let x = place.x + inside + side + before;
         let room = place.x + place.width - inside - x;
@@ -475,11 +593,19 @@ impl Panel {
         let place = self.pixels(Place { x, y, width: side, height: side });
         if let Some(symbol) = entry.symbol() {
             let symbol = self.write(symbol, Font::Symbols, 18.0, side)?;
-            return pen.text(&symbol, (place.x + (place.width - symbol.width) / 2.0).round(), (place.y + (place.height - symbol.height) / 2.0).round(), LIGHT);
+            return pen.text(
+                &symbol,
+                (place.x + (place.width - symbol.width) / 2.0).round(),
+                (place.y + (place.height - symbol.height) / 2.0).round(),
+                LIGHT,
+            );
         }
         let (Target::App(what) | Target::File(what)) = &entry.target else { return Ok(()) };
         match self.icons.get(what) {
-            Some(Some(icon)) => pen.icon(icon, Place { width: place.width.min(place.height), height: place.width.min(place.height), ..place }),
+            Some(Some(icon)) => pen.icon(
+                icon,
+                Place { width: place.width.min(place.height), height: place.width.min(place.height), ..place },
+            ),
             _ => Ok(()),
         }
     }
@@ -492,7 +618,17 @@ impl Panel {
         let selected = self.is_searching().then_some(self.selected);
         for (i, tile) in self.tiles.iter().enumerate() {
             let is_result = tile.look == Look::Result;
-            let fill = if is_result && selected == Some(i) { 0x2CFFFFFF } else if self.hovered == Some(i) { if is_result { 0x14FFFFFF } else { 0x1FFFFFFF } } else { 0 };
+            let fill = if is_result && selected == Some(i) {
+                0x2CFFFFFF
+            } else if self.hovered == Some(i) {
+                if is_result {
+                    0x14FFFFFF
+                } else {
+                    0x1FFFFFFF
+                }
+            } else {
+                0
+            };
             let has_focus = self.focused == Some(i);
             if fill == 0 && !has_focus {
                 continue;
@@ -528,15 +664,20 @@ impl Panel {
         self.scroll = to.clamp(0.0, self.most_scroll());
         let place = self.list_place();
         let all = self.list_height.max(place.height);
-        let bar = Place { x: SCROLL_BAR, y: place.y, width: 6.0, height: (place.height * place.height / all).max(24.0) };
-        let down = if self.most_scroll() > 0.0 { self.scroll / self.most_scroll() * (place.height - bar.height) } else { 0.0 };
+        let bar =
+            Place { x: SCROLL_BAR, y: place.y, width: 6.0, height: (place.height * place.height / all).max(24.0) };
+        let down =
+            if self.most_scroll() > 0.0 { self.scroll / self.most_scroll() * (place.height - bar.height) } else { 0.0 };
         self.bar.SetIsVisible(self.most_scroll() > 0.0)?;
         let size = self.pixels(bar);
         self.bar.SetSize(Vector2 { X: size.width, Y: size.height })?;
         let surface = self.graphics.surface(size.width, size.height)?;
         paint(&surface, |pen| pen.fill(Place { x: 0.0, y: 0.0, ..size }, size.width / 2.0, 0x50FFFFFF))?;
         self.bar.SetBrush(&self.graphics.compositor.CreateSurfaceBrushWithSurface(&surface)?)?;
-        for (visual, x, y) in [(self.scroller.cast::<Visual>()?, 0.0, -(self.scroll * self.scale).round()), (self.bar.cast()?, size.x, ((bar.y + down) * self.scale).round())] {
+        for (visual, x, y) in [
+            (self.scroller.cast::<Visual>()?, 0.0, -(self.scroll * self.scale).round()),
+            (self.bar.cast()?, size.x, ((bar.y + down) * self.scale).round()),
+        ] {
             let goal = Vector3 { X: x, Y: y, Z: 0.0 };
             if smoothly && animates() {
                 let glide = self.graphics.compositor.CreateVector3KeyFrameAnimation()?;
@@ -571,7 +712,10 @@ impl Panel {
                 News::Apps(apps) => has_changed |= std::mem::replace(&mut self.apps, apps) != self.apps,
                 News::Recent(files) => has_changed |= std::mem::replace(&mut self.recent, files) != self.recent,
                 News::Pins(pins) => found_pins = Some(pins),
-                News::Icons(icons) => { self.icons.extend(icons); has_changed = true }
+                News::Icons(icons) => {
+                    self.icons.extend(icons);
+                    has_changed = true
+                }
                 News::Files(number, files) if number == self.search_number && !files.is_empty() => {
                     self.find(files.iter().map(|path| Entry::file(path, files::folder_of(path))).collect());
                     has_changed = true;
@@ -595,18 +739,25 @@ impl Panel {
     fn find(&mut self, files: Vec<Entry>) {
         let typed = self.text.text();
         let text = typed.trim();
-        let kept = (!files.is_empty()).then(|| self.results.get(self.selected).map(|(_, entry)| entry.target.clone())).flatten();
+        let kept = (!files.is_empty())
+            .then(|| self.results.get(self.selected).map(|(_, entry)| entry.target.clone()))
+            .flatten();
         let found = search::find(&self.apps, text);
-        let mut groups = vec![("Apps", found.apps), ("Settings", found.pages), ("Files", files), ("Web", vec![Entry::web(text)])];
+        let mut groups =
+            vec![("Apps", found.apps), ("Settings", found.pages), ("Files", files), ("Web", vec![Entry::web(text)])];
         if found.pages_first {
             groups.swap(0, 1);
         }
-        self.results = groups.into_iter().flat_map(|(heading, entries)| {
-            entries.into_iter().enumerate().map(move |(i, entry)| ((i == 0).then_some(heading), entry))
-        }).collect();
+        self.results = groups
+            .into_iter()
+            .flat_map(|(heading, entries)| {
+                entries.into_iter().enumerate().map(move |(i, entry)| ((i == 0).then_some(heading), entry))
+            })
+            .collect();
         // Files come in a little later. What was already chosen stays so, unless it was only the web search.
         let kept = kept.filter(|target| !matches!(target, Target::Web(_)));
-        self.selected = kept.and_then(|target| self.results.iter().position(|(_, entry)| entry.target == target)).unwrap_or(0);
+        self.selected =
+            kept.and_then(|target| self.results.iter().position(|(_, entry)| entry.target == target)).unwrap_or(0);
     }
 
     fn text_changed(&mut self, pins: &[String]) -> Result<()> {
@@ -624,7 +775,11 @@ impl Panel {
     }
 
     pub fn pins_changed(&mut self, pins: &[String]) -> Result<()> {
-        if self.is_open { self.show_list(pins) } else { Ok(()) }
+        if self.is_open {
+            self.show_list(pins)
+        } else {
+            Ok(())
+        }
     }
 
     // The keyboard.
@@ -649,11 +804,17 @@ impl Panel {
             VK_ESCAPE => return Ok(Some(Wish::Dismiss)),
             VK_UP | VK_DOWN if searching => {
                 let last = self.results.len() - 1;
-                self.selected = if key == VK_DOWN { (self.selected + 1).min(last) } else { self.selected.saturating_sub(1) };
+                self.selected =
+                    if key == VK_DOWN { (self.selected + 1).min(last) } else { self.selected.saturating_sub(1) };
                 self.show_marks()?;
                 self.scroll_into_view(self.selected)?;
             }
-            VK_RETURN if searching => return Ok(self.results.get(self.selected).map(|(_, entry)| Wish::Act(Action::Run(entry.target.clone())))),
+            VK_RETURN if searching => {
+                return Ok(self
+                    .results
+                    .get(self.selected)
+                    .map(|(_, entry)| Wish::Act(Action::Run(entry.target.clone()))))
+            }
             VK_DOWN if self.focused.is_none() => self.focus((self.listed > 0).then_some(0))?,
             VK_TAB if !searching => {
                 let count = self.tiles.len();
@@ -677,10 +838,15 @@ impl Panel {
                 Typed::Moved => self.show_typed()?,
                 Typed::Changed => self.text_changed(pins)?,
                 Typed::Copy(text) => self.copy(&text),
-                Typed::Cut(text) => { self.copy(&text); self.text_changed(pins)? }
-                Typed::Paste => if let Some(text) = input::clipboard_text(self.window).filter(|_| !self.is_test) {
-                    self.text.insert(&text);
-                    self.text_changed(pins)?;
+                Typed::Cut(text) => {
+                    self.copy(&text);
+                    self.text_changed(pins)?
+                }
+                Typed::Paste => {
+                    if let Some(text) = input::clipboard_text(self.window).filter(|_| !self.is_test) {
+                        self.text.insert(&text);
+                        self.text_changed(pins)?;
+                    }
                 }
             },
             _ => (),
@@ -698,7 +864,10 @@ impl Panel {
         self.focused = tile;
         self.caret.SetIsVisible(tile.is_none())?;
         self.show_marks()?;
-        match tile { Some(i) => self.scroll_into_view(i), None => self.scroll_to(0.0, true) }
+        match tile {
+            Some(i) => self.scroll_into_view(i),
+            None => self.scroll_to(0.0, true),
+        }
     }
 
     /// The nearest tile in this direction, first of all one straight ahead.
@@ -710,17 +879,21 @@ impl Panel {
             (place.x + place.width / 2.0, y + place.height / 2.0)
         };
         let (x, y) = middle(from);
-        (0..self.tiles.len()).filter(|i| *i != from).filter_map(|i| {
-            let (to_x, to_y) = middle(i);
-            let (ahead, aside) = match key {
-                VK_LEFT => (x - to_x, y - to_y),
-                VK_RIGHT => (to_x - x, y - to_y),
-                VK_UP => (y - to_y, x - to_x),
-                _ => (to_y - y, x - to_x),
-            };
-            let is_sideways = matches!(key, VK_LEFT | VK_RIGHT);
-            (ahead > 5.0 && (!is_sideways || aside.abs() < 20.0)).then_some((i, ahead * 4.0 + aside.abs()))
-        }).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+        (0..self.tiles.len())
+            .filter(|i| *i != from)
+            .filter_map(|i| {
+                let (to_x, to_y) = middle(i);
+                let (ahead, aside) = match key {
+                    VK_LEFT => (x - to_x, y - to_y),
+                    VK_RIGHT => (to_x - x, y - to_y),
+                    VK_UP => (y - to_y, x - to_x),
+                    _ => (to_y - y, x - to_x),
+                };
+                let is_sideways = matches!(key, VK_LEFT | VK_RIGHT);
+                (ahead > 5.0 && (!is_sideways || aside.abs() < 20.0)).then_some((i, ahead * 4.0 + aside.abs()))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
     }
 
     // The mouse. Places are in pixels from the panel's top left corner.
@@ -729,7 +902,9 @@ impl Panel {
         let (x, y) = (x / self.scale, y / self.scale);
         let list = self.list_place();
         if list.contains(x, y) || (x >= list.x && x < SCROLL_BAR && y >= list.y && y < list.y + list.height) {
-            return self.tiles[..self.listed].iter().position(|tile| tile.place.contains(x - list.x, y - list.y + self.scroll));
+            return self.tiles[..self.listed]
+                .iter()
+                .position(|tile| tile.place.contains(x - list.x, y - list.y + self.scroll));
         }
         self.tiles[self.listed..].iter().position(|tile| tile.place.contains(x, y)).map(|i| i + self.listed)
     }
@@ -770,18 +945,27 @@ impl Panel {
 
     fn letter_at(&self, x: f32) -> Result<usize> {
         let shown = self.text.text();
-        self.write(&shown, Font::Text, 13.0, 10_000.0)?.nearest_letter(&shown, x - self.pixels(SEARCH_TEXT).x + self.text_scroll)
+        self.write(&shown, Font::Text, 13.0, 10_000.0)?
+            .nearest_letter(&shown, x - self.pixels(SEARCH_TEXT).x + self.text_scroll)
     }
 
     pub fn press(&mut self, x: f32, y: f32, twice: bool) -> Result<()> {
         if self.is_on_text(x, y) {
             let letter = self.letter_at(x)?;
             self.focused = None;
-            if twice { self.text.select_all(); } else { self.text.move_to(letter, false); }
+            if twice {
+                self.text.select_all();
+            } else {
+                self.text.move_to(letter, false);
+            }
             self.held = (!twice).then_some(Hold::Text);
             self.show_typed()?;
             self.show_marks()?;
-        } else if x / self.scale >= SCROLL_BAR - 4.0 && self.most_scroll() > 0.0 && y / self.scale >= LIST_TOP && y / self.scale < LIST_TOP + self.list_place().height {
+        } else if x / self.scale >= SCROLL_BAR - 4.0
+            && self.most_scroll() > 0.0
+            && y / self.scale >= LIST_TOP
+            && y / self.scale < LIST_TOP + self.list_place().height
+        {
             self.held = Some(Hold::ScrollBar { mouse: y / self.scale, scroll: self.scroll });
         }
         Ok(())
@@ -826,42 +1010,66 @@ impl Panel {
         let entry = |text: &str, action| menu::Entry::new(text, action);
         Some(match &self.tiles.get(i)?.what {
             What::Entry(entry) => Wish::Act(Action::Run(entry.target.clone())),
-            What::AllRecent => Wish::Act(Action::Run(Target::File(files::recent_folder().to_string_lossy().into_owned()))),
-            What::Account => Wish::Menu(place, vec![
-                entry("Account settings", Action::Run(Target::Page("yourinfo".into()))),
-                entry("Lock", Action::Power(Power::Lock)),
-                entry("Sign out", Action::Power(Power::SignOut)),
-            ]),
-            What::Power => Wish::Menu(place, vec![
-                entry("Sleep", Action::Power(Power::Sleep)),
-                entry("Restart", Action::Power(Power::Restart)),
-                entry("Shut down", Action::Power(Power::ShutDown)),
-            ]),
+            What::AllRecent => {
+                Wish::Act(Action::Run(Target::File(files::recent_folder().to_string_lossy().into_owned())))
+            }
+            What::Account => Wish::Menu(
+                place,
+                vec![
+                    entry("Account settings", Action::Run(Target::Page("yourinfo".into()))),
+                    entry("Lock", Action::Power(Power::Lock)),
+                    entry("Sign out", Action::Power(Power::SignOut)),
+                ],
+            ),
+            What::Power => Wish::Menu(
+                place,
+                vec![
+                    entry("Sleep", Action::Power(Power::Sleep)),
+                    entry("Restart", Action::Power(Power::Restart)),
+                    entry("Shut down", Action::Power(Power::ShutDown)),
+                ],
+            ),
         })
     }
 
     /// The menu of an app or file.
-    pub fn right_click(&self, x: f32, y: f32, start_pins: &[String], dock_pins: &[String]) -> Option<Vec<menu::Entry<Action>>> {
+    pub fn right_click(
+        &self,
+        x: f32,
+        y: f32,
+        start_pins: &[String],
+        dock_pins: &[String],
+    ) -> Option<Vec<menu::Entry<Action>>> {
         let What::Entry(entry) = &self.tiles.get(self.tile_at(x, y)?)?.what else { return None };
         let mut entries = vec![menu::Entry::new("Open", Action::Run(entry.target.clone()))];
         match &entry.target {
             Target::App(key) => {
                 let same = |pin: &String| pin.to_lowercase() == key.to_lowercase();
                 let others = || start_pins.iter().filter(|pin| !same(pin)).cloned();
-                if !key.contains('!') { // Store apps can't run as administrator.
+                if !key.contains('!') {
+                    // Store apps can't run as administrator.
                     entries.push(menu::Entry::new("Run as administrator", Action::RunAsAdministrator(key.clone())));
                 }
                 entries.push(menu::Entry::Line);
                 if start_pins.iter().any(same) {
                     if !same(&start_pins[0]) {
-                        entries.push(menu::Entry::new("Move to front", Action::PinInStart(std::iter::once(key.clone()).chain(others()).collect())));
+                        entries.push(menu::Entry::new(
+                            "Move to front",
+                            Action::PinInStart(std::iter::once(key.clone()).chain(others()).collect()),
+                        ));
                     }
                     entries.push(menu::Entry::new("Unpin from Start", Action::PinInStart(others().collect())));
                 } else {
-                    entries.push(menu::Entry::new("Pin to Start", Action::PinInStart(others().chain([key.clone()]).collect())));
+                    entries.push(menu::Entry::new(
+                        "Pin to Start",
+                        Action::PinInStart(others().chain([key.clone()]).collect()),
+                    ));
                 }
                 let in_dock = dock_pins.iter().any(same);
-                entries.push(menu::Entry::new(if in_dock { "Unpin from dock" } else { "Pin to dock" }, Action::Pin(key.clone(), !in_dock)));
+                entries.push(menu::Entry::new(
+                    if in_dock { "Unpin from dock" } else { "Pin to dock" },
+                    Action::Pin(key.clone(), !in_dock),
+                ));
             }
             Target::File(path) => entries.push(menu::Entry::new("Show in folder", Action::ShowInFolder(path.clone()))),
             _ => (),
@@ -873,7 +1081,12 @@ impl Panel {
 fn two_columns(entries: Vec<Entry>, y: f32, height: f32, tiles: &mut Vec<Tile>) -> f32 {
     let rows = entries.len().div_ceil(2);
     for (i, entry) in entries.into_iter().enumerate() {
-        let place = Place { x: (i % 2) as f32 * LIST_WIDTH / 2.0, y: y + (i / 2) as f32 * height, width: LIST_WIDTH / 2.0, height };
+        let place = Place {
+            x: (i % 2) as f32 * LIST_WIDTH / 2.0,
+            y: y + (i / 2) as f32 * height,
+            width: LIST_WIDTH / 2.0,
+            height,
+        };
         tiles.push(Tile { place, what: What::Entry(entry), look: Look::Wide });
     }
     y + rows as f32 * height
@@ -899,7 +1112,11 @@ fn display_name() -> String {
     let mut name = [0u16; 256];
     let mut length = name.len() as u32;
     let found = unsafe { GetUserNameExW(NameDisplay, PWSTR(name.as_mut_ptr()), &mut length) }.as_bool() && length > 0;
-    if found { String::from_utf16_lossy(&name[..length as usize]) } else { std::env::var("USERNAME").unwrap_or_default() }
+    if found {
+        String::from_utf16_lossy(&name[..length as usize])
+    } else {
+        std::env::var("USERNAME").unwrap_or_default()
+    }
 }
 
 pub const CLASS: windows::core::PCWSTR = w!("Dockcraft Start");

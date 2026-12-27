@@ -9,7 +9,10 @@ use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMess
 
 /// A language with its keys. Windows calls it by this number.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Language { pub name: String, pub number: isize }
+pub struct Language {
+    pub name: String,
+    pub number: isize,
+}
 
 fn numbers() -> Vec<isize> {
     unsafe {
@@ -26,11 +29,15 @@ pub fn has_several() -> bool {
 pub fn all() -> Vec<Language> {
     let numbers = numbers();
     let names: Vec<String> = numbers.iter().map(|number| language_name(*number as u32 & 0xFFFF)).collect();
-    numbers.iter().zip(&names).map(|(number, name)| {
-        let is_only = names.iter().filter(|other| *other == name).count() == 1;
-        let keys = if is_only { None } else { keys_name(*number as u32 >> 16) };
-        Language { name: keys.map_or_else(|| name.clone(), |keys| format!("{name}, {keys}")), number: *number }
-    }).collect()
+    numbers
+        .iter()
+        .zip(&names)
+        .map(|(number, name)| {
+            let is_only = names.iter().filter(|other| *other == name).count() == 1;
+            let keys = if is_only { None } else { keys_name(*number as u32 >> 16) };
+            Language { name: keys.map_or_else(|| name.clone(), |keys| format!("{name}, {keys}")), number: *number }
+        })
+        .collect()
 }
 
 /// The one that this window types with.
@@ -58,7 +65,19 @@ fn keys_name(keys: u32) -> Option<String> {
     let path = HSTRING::from(format!(r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\{keys:08x}"));
     let mut name = [0u16; 200];
     let mut size = size_of_val(&name) as u32;
-    unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, &path, &HSTRING::from("Layout Text"), RRF_RT_REG_SZ, None, Some(name.as_mut_ptr() as _), Some(&mut size)) }.ok().ok()?;
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            &path,
+            &HSTRING::from("Layout Text"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(name.as_mut_ptr() as _),
+            Some(&mut size),
+        )
+    }
+    .ok()
+    .ok()?;
     Some(String::from_utf16_lossy(&name[..(size as usize / 2).saturating_sub(1)]))
 }
 

@@ -38,7 +38,15 @@ pub struct Hiding {
 
 impl Default for Hiding {
     fn default() -> Self {
-        Hiding { is_shown: true, in_full_screen: false, ticks_at_edge: 0, ticks_unneeded: 0, ticks_to_ignore_use: 0, on_desktop: false, sent_away: false }
+        Hiding {
+            is_shown: true,
+            in_full_screen: false,
+            ticks_at_edge: 0,
+            ticks_unneeded: 0,
+            ticks_to_ignore_use: 0,
+            on_desktop: false,
+            sent_away: false,
+        }
     }
 }
 
@@ -62,16 +70,24 @@ impl Hiding {
         self.in_full_screen = full_screen;
         let in_use = mouse_on_dock || now.menu_open;
         // A click on the dock or its menu can end just after the mouse left it or the menu closed.
-        self.ticks_to_ignore_use = if now.menu_open { 3 } else { (mouse_on_dock as i32).max(self.ticks_to_ignore_use - 1) };
+        self.ticks_to_ignore_use =
+            if now.menu_open { 3 } else { (mouse_on_dock as i32).max(self.ticks_to_ignore_use - 1) };
         let free = self.on_desktop || (!full_screen && !now.covered);
         // Using the app behind the dock sends it away, until the mouse comes back to the edge.
-        let send_away = self.is_shown && !free && now.acted && !in_use && self.ticks_to_ignore_use == 0 && now.app_in_front == Some(true);
+        let send_away = self.is_shown
+            && !free
+            && now.acted
+            && !in_use
+            && self.ticks_to_ignore_use == 0
+            && now.app_in_front == Some(true);
         self.sent_away |= send_away;
 
-        let ticks_to_show = if now.edge == DockEdge::Bottom { TICKS_TO_SHOW_AT_BOTTOM } else { TICKS_TO_SHOW_AT_OTHER_EDGES };
+        let ticks_to_show =
+            if now.edge == DockEdge::Bottom { TICKS_TO_SHOW_AT_BOTTOM } else { TICKS_TO_SHOW_AT_OTHER_EDGES };
         let needed = free || (!full_screen && (in_use || (self.ticks_at_edge >= ticks_to_show && !self.sent_away)));
         self.ticks_unneeded = if needed { 0 } else { self.ticks_unneeded + 1 };
-        let show = needed || (self.is_shown && !full_screen && !send_away && self.ticks_unneeded < TICKS_UNNEEDED_TO_HIDE);
+        let show =
+            needed || (self.is_shown && !full_screen && !send_away && self.ticks_unneeded < TICKS_UNNEEDED_TO_HIDE);
         (show != std::mem::replace(&mut self.is_shown, show)).then_some(show)
     }
 }
@@ -92,8 +108,10 @@ fn is_at_edge(now: &Situation) -> bool {
 /// Includes the gap between the dock and the edge.
 fn is_on_dock(now: &Situation) -> bool {
     let ((x, y), place, edge) = (now.mouse, now.place, now.edge);
-    (x >= place.left || edge == DockEdge::Left) && (x < place.right || edge == DockEdge::Right)
-        && (y >= place.top || edge == DockEdge::Top) && (y < place.bottom || edge == DockEdge::Bottom)
+    (x >= place.left || edge == DockEdge::Left)
+        && (x < place.right || edge == DockEdge::Right)
+        && (y >= place.top || edge == DockEdge::Top)
+        && (y < place.bottom || edge == DockEdge::Bottom)
 }
 
 #[cfg(test)]
@@ -142,7 +160,12 @@ mod tests {
         let full = Situation { full_screen: true, ..OVER_APP };
         assert_eq!(hiding.update(&full), Some(false));
         assert_eq!(ticks_until_change(&mut hiding, Situation { full_screen: true, ..AT_EDGE }), None);
-        let side = Situation { edge: DockEdge::Left, place: RECT { left: 8, top: 300, right: 52, bottom: 900 }, mouse: (0, 500), ..OVER_APP };
+        let side = Situation {
+            edge: DockEdge::Left,
+            place: RECT { left: 8, top: 300, right: 52, bottom: 900 },
+            mouse: (0, 500),
+            ..OVER_APP
+        };
         assert_eq!(ticks_until_change(&mut hiding, Situation { mouse: (0, 100), ..side }), None);
         assert_eq!(ticks_until_change(&mut hiding, side), Some((3, true)));
     }

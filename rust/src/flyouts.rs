@@ -17,7 +17,14 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Flyout { QuickSettings, WiFi, Bluetooth, Sound, Cast, Notifications }
+pub enum Flyout {
+    QuickSettings,
+    WiFi,
+    Bluetooth,
+    Sound,
+    Cast,
+    Notifications,
+}
 
 impl Flyout {
     fn address(self) -> &'static str {
@@ -68,7 +75,10 @@ struct Shared {
     notifications: Option<Window>,
 }
 
-pub struct Flyouts { shared: Arc<Mutex<Shared>>, thread: u32 }
+pub struct Flyouts {
+    shared: Arc<Mutex<Shared>>,
+    thread: u32,
+}
 
 thread_local!(static THREAD: Cell<u32> = const { Cell::new(0) });
 
@@ -96,7 +106,9 @@ impl Flyouts {
     pub fn toggle(&self, flyout: Flyout, home: Home) {
         let mut shared = self.shared.lock().unwrap();
         let is_notifications = flyout == Flyout::Notifications;
-        if let Some((window, _, _)) = shared.seen.take_if(|(_, kind, until)| *kind == is_notifications && until.elapsed() < SAME_CLICK) {
+        if let Some((window, _, _)) =
+            shared.seen.take_if(|(_, kind, until)| *kind == is_notifications && until.elapsed() < SAME_CLICK)
+        {
             return window.close();
         }
         shared.asked = Some((flyout, home, Instant::now()));
@@ -111,16 +123,39 @@ impl Drop for Flyouts {
         if let Some(window) = self.shared.lock().unwrap().notifications.take() {
             // Back to the corner beside the taskbar.
             let (mut area, place) = (RECT::default(), place_of(window));
-            let _ = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as _), Default::default()) };
-            let _ = unsafe { SetWindowPos(window.handle(), None, area.right - (place.right - place.left), area.bottom - (place.bottom - place.top), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+            let _ = unsafe {
+                SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as _), Default::default())
+            };
+            let _ = unsafe {
+                SetWindowPos(
+                    window.handle(),
+                    None,
+                    area.right - (place.right - place.left),
+                    area.bottom - (place.bottom - place.top),
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+            };
         }
     }
 }
 
 /// What it is found by in the window, and its parts that can be seen.
-enum Kind { Flyout { is_notifications: bool, parts: Vec<IUIAutomationElement> }, Toast }
+enum Kind {
+    Flyout { is_notifications: bool, parts: Vec<IUIAutomationElement> },
+    Toast,
+}
 
-struct Mover { shared: Arc<Mutex<Shared>>, automation: Option<IUIAutomation>, open: Option<(Window, Kind)>, height: Option<i32>, timer: usize, opening_until: Instant, heard_process: u32 }
+struct Mover {
+    shared: Arc<Mutex<Shared>>,
+    automation: Option<IUIAutomation>,
+    open: Option<(Window, Kind)>,
+    height: Option<i32>,
+    timer: usize,
+    opening_until: Instant,
+    heard_process: u32,
+}
 
 impl Mover {
     fn run(shared: Arc<Mutex<Shared>>) -> Result<()> {
@@ -129,7 +164,15 @@ impl Mover {
             for event in [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_UNCLOAKED] {
                 SetWinEventHook(event, event, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT);
             }
-            let mut mover = Mover { shared, automation: None, open: None, height: None, timer: 0, opening_until: Instant::now(), heard_process: 0 };
+            let mut mover = Mover {
+                shared,
+                automation: None,
+                open: None,
+                height: None,
+                timer: 0,
+                opening_until: Instant::now(),
+                heard_process: 0,
+            };
             let mut message = MSG::default();
             while GetMessageW(&mut message, None, 0, 0).as_bool() {
                 match message.message {
@@ -142,7 +185,9 @@ impl Mover {
                         mover.look();
                     }
                     WM_TIMER => mover.look(),
-                    _ => { DispatchMessageW(&message); }
+                    _ => {
+                        DispatchMessageW(&message);
+                    }
                 }
             }
         }
@@ -154,7 +199,8 @@ impl Mover {
         if self.open.as_ref().is_some_and(|(window, _)| !shown.contains(window)) {
             (self.open, self.height) = (None, None);
             let mut shared = self.shared.lock().unwrap();
-            shared.asked = shared.asked.filter(|(_, _, since)| since.elapsed() < TIME_TO_OPEN); // The next one may be on its way.
+            shared.asked = shared.asked.filter(|(_, _, since)| since.elapsed() < TIME_TO_OPEN);
+            // The next one may be on its way.
         }
         for window in &shown {
             if !self.open.as_ref().is_some_and(|(known, kind)| known == window && matches!(kind, Kind::Flyout { .. })) {
@@ -185,13 +231,24 @@ impl Mover {
     fn listen_to(&mut self, window: Window) {
         let process = window.process();
         if window.class() == QUICK_SETTINGS && process != std::mem::replace(&mut self.heard_process, process) {
-            unsafe { SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_event), process, 0, WINEVENT_OUTOFCONTEXT) };
+            unsafe {
+                SetWinEventHook(
+                    EVENT_OBJECT_SHOW,
+                    EVENT_OBJECT_SHOW,
+                    None,
+                    Some(on_event),
+                    process,
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                )
+            };
         }
     }
 
     fn kind_of(&mut self, window: Window) -> Kind {
         if self.automation.is_none() {
-            self.automation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL) }.ok(); // Only now, because it takes memory.
+            self.automation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL) }.ok();
+            // Only now, because it takes memory.
         }
         let find = |id: &str| unsafe {
             let automation = self.automation.as_ref()?;
@@ -202,7 +259,11 @@ impl Mover {
             return Kind::Flyout { is_notifications: false, parts: find("ControlCenterRegion").into_iter().collect() };
         }
         let parts: Vec<_> = ["NotificationCenterGrid", "CalendarCenterGrid"].into_iter().filter_map(find).collect();
-        if parts.is_empty() { Kind::Toast } else { Kind::Flyout { is_notifications: true, parts } }
+        if parts.is_empty() {
+            Kind::Toast
+        } else {
+            Kind::Flyout { is_notifications: true, parts }
+        }
     }
 
     fn follow(&mut self) {
@@ -220,8 +281,14 @@ impl Mover {
         let whole = place_of(*window);
         let mut visible = without_margin(whole, home.scale);
         // The content lies at the bottom of its window. It slides in, so only its height says something.
-        let places = parts.iter().filter_map(|part| unsafe { part.CurrentBoundingRectangle() }.ok()).filter(|place| place.bottom > place.top);
-        let height = places.map(|place| (place.top, place.bottom)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))).map(|(top, bottom)| bottom - top);
+        let places = parts
+            .iter()
+            .filter_map(|part| unsafe { part.CurrentBoundingRectangle() }.ok())
+            .filter(|place| place.bottom > place.top);
+        let height = places
+            .map(|place| (place.top, place.bottom))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+            .map(|(top, bottom)| bottom - top);
         let Some(height) = height else { return };
         let before = self.height.replace(height);
         if before.is_some_and(|before| before != height) {
@@ -247,7 +314,8 @@ const QUICK_SETTINGS: &str = "ControlCenterWindow";
 const NOTIFICATIONS: &str = "Windows.UI.Core.CoreWindow";
 
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, _: u32, window: HWND, object: i32, _: i32, _: u32, _: u32) {
-    if object == OBJID_WINDOW.0 && [QUICK_SETTINGS, NOTIFICATIONS].contains(&Window(window.0 as isize).class().as_str()) {
+    if object == OBJID_WINDOW.0 && [QUICK_SETTINGS, NOTIFICATIONS].contains(&Window(window.0 as isize).class().as_str())
+    {
         let _ = PostThreadMessageW(THREAD.get(), LOOK, None, None);
     }
 }
@@ -260,8 +328,12 @@ fn shown() -> Vec<Window> {
         while let Ok(next) = unsafe { FindWindowExW(None, last, class, PCWSTR::null()) } {
             last = next;
             let window = Window(next.0 as isize);
-            let is_shown = unsafe { IsWindowVisible(next) }.as_bool() && window.attribute::<u32>(DWMWA_CLOAKED) == Some(0);
-            let of_taskbar = || window.class() == QUICK_SETTINGS || window.process_path().is_some_and(|path| path.ends_with("ShellExperienceHost.exe"));
+            let is_shown =
+                unsafe { IsWindowVisible(next) }.as_bool() && window.attribute::<u32>(DWMWA_CLOAKED) == Some(0);
+            let of_taskbar = || {
+                window.class() == QUICK_SETTINGS
+                    || window.process_path().is_some_and(|path| path.ends_with("ShellExperienceHost.exe"))
+            };
             if is_shown && of_taskbar() {
                 found.push(window);
             }
@@ -278,13 +350,28 @@ fn place_of(window: Window) -> RECT {
 
 fn without_margin(whole: RECT, scale: f32) -> RECT {
     let margin = (MARGIN * scale).round() as i32;
-    RECT { left: whole.left + margin, top: whole.top + margin, right: whole.right - margin, bottom: whole.bottom - margin }
+    RECT {
+        left: whole.left + margin,
+        top: whole.top + margin,
+        right: whole.right - margin,
+        bottom: whole.bottom - margin,
+    }
 }
 
 fn move_by(window: Window, whole: RECT, visible: RECT, to: RECT) {
     let (x, y) = (to.left - visible.left, to.top - visible.top);
     if (x, y) != (0, 0) {
-        let _ = unsafe { SetWindowPos(window.handle(), None, whole.left + x, whole.top + y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) };
+        let _ = unsafe {
+            SetWindowPos(
+                window.handle(),
+                None,
+                whole.left + x,
+                whole.top + y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            )
+        };
     }
 }
 
@@ -296,7 +383,8 @@ fn touches(a: RECT, b: RECT) -> bool {
 fn place_at(home: Home, (width, height): (i32, i32)) -> RECT {
     let Home { edge, part, clear, area, scale } = home;
     let (gap, inset) = ((GAP * scale).round() as i32, (GAP_TO_EDGE * scale).round() as i32);
-    let area = RECT { left: area.left + inset, top: area.top + inset, right: area.right - inset, bottom: area.bottom - inset };
+    let area =
+        RECT { left: area.left + inset, top: area.top + inset, right: area.right - inset, bottom: area.bottom - inset };
     let (x, y) = ((part.left + part.right - width) / 2, (part.top + part.bottom - height) / 2);
     let (above, below) = (clear.top - gap - height, clear.bottom + gap);
     let (before, after) = (clear.left - gap - width, clear.right + gap);

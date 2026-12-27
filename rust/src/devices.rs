@@ -12,12 +12,20 @@ pub struct Device {
 }
 
 /// What Windows knows of a device.
-struct Known { id: String, service: String, reported_name: String, name: String, capabilities: u32 }
+struct Known {
+    id: String,
+    service: String,
+    reported_name: String,
+    name: String,
+    capabilities: u32,
+}
 
 pub fn connected() -> Vec<Device> {
     let mut found = vec![];
     unsafe {
-        let Ok(all) = SetupDiGetClassDevsW(None, w!("USB"), None, DIGCF_PRESENT | DIGCF_ALLCLASSES) else { return found };
+        let Ok(all) = SetupDiGetClassDevsW(None, w!("USB"), None, DIGCF_PRESENT | DIGCF_ALLCLASSES) else {
+            return found;
+        };
         for i in 0.. {
             let mut device = SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
             if SetupDiEnumDeviceInfo(all, i, &mut device).is_err() {
@@ -31,10 +39,26 @@ pub fn connected() -> Vec<Device> {
                 bytes
             };
             let mut reported = [0u8; 1024];
-            let _ = SetupDiGetDevicePropertyW(all, &device, &DEVPKEY_Device_BusReportedDeviceDesc, &mut DEVPROPTYPE::default(), Some(&mut reported), None, 0);
-            let name = Some(text(&property(SPDRP_FRIENDLYNAME))).filter(|name| !name.is_empty()).unwrap_or_else(|| text(&property(SPDRP_DEVICEDESC)));
+            let _ = SetupDiGetDevicePropertyW(
+                all,
+                &device,
+                &DEVPKEY_Device_BusReportedDeviceDesc,
+                &mut DEVPROPTYPE::default(),
+                Some(&mut reported),
+                None,
+                0,
+            );
+            let name = Some(text(&property(SPDRP_FRIENDLYNAME)))
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| text(&property(SPDRP_DEVICEDESC)));
             let [a, b, c, d, ..] = property(SPDRP_CAPABILITIES);
-            let known = Known { id: PCWSTR(id.as_ptr()).to_string().unwrap_or_default(), service: text(&property(SPDRP_SERVICE)), reported_name: text(&reported), name, capabilities: u32::from_le_bytes([a, b, c, d]) };
+            let known = Known {
+                id: PCWSTR(id.as_ptr()).to_string().unwrap_or_default(),
+                service: text(&property(SPDRP_SERVICE)),
+                reported_name: text(&reported),
+                name,
+                capabilities: u32::from_le_bytes([a, b, c, d]),
+            };
             found.extend(shown_as(known, device.DevInst));
         }
         let _ = SetupDiDestroyDeviceInfoList(all);
@@ -53,7 +77,10 @@ fn shown_as(known: Known, number: u32) -> Option<Device> {
     }
     let is_drive = ["usbstor", "uaspstor"].contains(&service.as_str());
     let must_be_ejected = known.capabilities & (REMOVABLE | MAY_BE_PULLED_OUT) == REMOVABLE;
-    let name = [known.reported_name, known.name].into_iter().map(|name| name.trim().to_string()).find(|name| !name.is_empty())?;
+    let name = [known.reported_name, known.name]
+        .into_iter()
+        .map(|name| name.trim().to_string())
+        .find(|name| !name.is_empty())?;
     Some(Device { name, ejects: (is_drive || must_be_ejected).then_some(number) })
 }
 
@@ -63,7 +90,13 @@ pub fn eject(number: u32) {
 }
 
 fn text(bytes: &[u8]) -> String {
-    let letters: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).take_while(|letter| *letter != 0).collect();
+    let letters: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .take_while(|letter| *letter != 0)
+        .collect();
     String::from_utf16_lossy(&letters)
 }
 
@@ -74,7 +107,16 @@ mod tests {
     #[test]
     fn shows_devices_but_not_their_parts() {
         let shown = |id: &str, service: &str, reported: &str, capabilities| {
-            shown_as(Known { id: id.into(), service: service.into(), reported_name: reported.into(), name: "USB device".into(), capabilities }, 7)
+            shown_as(
+                Known {
+                    id: id.into(),
+                    service: service.into(),
+                    reported_name: reported.into(),
+                    name: "USB device".into(),
+                    capabilities,
+                },
+                7,
+            )
         };
         let device = |name: &str, ejects| Some(Device { name: name.into(), ejects });
         assert_eq!(shown(r"USB\VID_1&PID_2\1", "USBSTOR", "Ultra ", 0x94), device("Ultra", Some(7)));

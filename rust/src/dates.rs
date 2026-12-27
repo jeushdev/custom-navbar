@@ -7,7 +7,9 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 /// Counts with years that start in March, so that a leap day comes last.
 pub fn day_number(year: i64, month: i64, day: i64) -> i64 {
     let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
-    365 * year + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400) + (153 * month + 2) / 5 + day - 1 - 719_468
+    365 * year + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400) + (153 * month + 2) / 5 + day
+        - 1
+        - 719_468
 }
 
 /// The year, month and day.
@@ -50,7 +52,8 @@ fn written(day: i64, format: PCWSTR) -> String {
     let (year, month, day) = date_of(day);
     let date = SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: day as u16, ..Default::default() };
     let mut text = [0u16; 64];
-    let length = unsafe { GetDateFormatEx(None, ENUM_DATE_FORMATS_FLAGS(0), Some(&date), format, Some(&mut text), None) };
+    let length =
+        unsafe { GetDateFormatEx(None, ENUM_DATE_FORMATS_FLAGS(0), Some(&date), format, Some(&mut text), None) };
     String::from_utf16_lossy(&text[..(length as usize).saturating_sub(1)])
 }
 

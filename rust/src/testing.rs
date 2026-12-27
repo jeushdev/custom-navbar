@@ -13,9 +13,9 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::CreateSolidBrush;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
-use windows::Win32::Graphics::Gdi::CreateSolidBrush;
 use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -71,12 +71,19 @@ impl Test {
 
     /// Whether this is a window that the same run of the tests opened. Another run may be going on at the same time.
     pub fn is_sample(window: Window) -> bool {
-        window.title().starts_with(Self::SAMPLE) && std::env::var(Self::RUN).is_ok_and(|run| run == window.process().to_string())
+        window.title().starts_with(Self::SAMPLE)
+            && std::env::var(Self::RUN).is_ok_and(|run| run == window.process().to_string())
     }
 
     pub fn situation(&mut self, common: Situation) -> Situation {
         let on = |bit| self.situation & bit != 0;
-        Situation { acted: on(Self::ACTED), app_in_front: Some(on(Self::APP_IN_FRONT)), full_screen: on(Self::FULL_SCREEN), covered: on(Self::COVERED), ..common }
+        Situation {
+            acted: on(Self::ACTED),
+            app_in_front: Some(on(Self::APP_IN_FRONT)),
+            full_screen: on(Self::FULL_SCREEN),
+            covered: on(Self::COVERED),
+            ..common
+        }
     }
 
     pub fn log(&self, line: &str) {
@@ -97,10 +104,37 @@ pub fn open_samples(count: usize, (left, top, width, height): (i32, i32, i32, i3
         for i in 0..count {
             let class = HSTRING::from(format!("Dockcraft sample {i}"));
             let class = windows::core::PCWSTR(class.as_ptr());
-            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(usual), lpszClassName: class, hbrBackground: CreateSolidBrush(COLORREF(COLORS[i % 6])), ..Default::default() });
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(usual),
+                lpszClassName: class,
+                hbrBackground: CreateSolidBrush(COLORREF(COLORS[i % 6])),
+                ..Default::default()
+            });
             // The style of an app, so that it is listed, but it never takes the focus.
-            let window = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE, class, class, WS_OVERLAPPEDWINDOW, left, top, width, height, None, None, None, None).unwrap();
-            let _ = SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let window = CreateWindowExW(
+                WS_EX_APPWINDOW | WS_EX_NOACTIVATE,
+                class,
+                class,
+                WS_OVERLAPPEDWINDOW,
+                left,
+                top,
+                width,
+                height,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let _ = SetWindowPos(
+                window,
+                HWND_BOTTOM,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
         }
         tell.send(()).unwrap();
         let mut message = MSG::default();
@@ -112,7 +146,9 @@ pub fn open_samples(count: usize, (left, top, width, height): (i32, i32, i32, i3
 }
 
 pub fn window_of(process: u32, class: &str) -> HWND {
-    let found = windows_of_class(class).into_iter().find(|window| window.process() == process && (class != "Dockcraft" || window.title() == class));
+    let found = windows_of_class(class)
+        .into_iter()
+        .find(|window| window.process() == process && (class != "Dockcraft" || window.title() == class));
     found.map_or(HWND::default(), Window::handle)
 }
 
@@ -124,7 +160,8 @@ pub fn tell_threads(process: u32, message: u32) {
         let mut goes_on = Thread32First(all, &mut entry).is_ok();
         while goes_on {
             if entry.th32OwnerProcessID == process {
-                let _ = PostThreadMessageW(entry.th32ThreadID, message, None, None); // Threads without messages refuse.
+                let _ = PostThreadMessageW(entry.th32ThreadID, message, None, None);
+                // Threads without messages refuse.
             }
             goes_on = Thread32Next(all, &mut entry).is_ok();
         }
@@ -133,13 +170,31 @@ pub fn tell_threads(process: u32, message: u32) {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct PanelState { pub open: bool, pub moving: bool, pub results: usize, pub tiles: usize }
+pub struct PanelState {
+    pub open: bool,
+    pub moving: bool,
+    pub results: usize,
+    pub tiles: usize,
+}
 
 /// Starts a dock that listens to the test, and drives it.
-pub struct Driver { pub process: Child, pub window: HWND, folder: PathBuf, pub area: [i32; 4] }
+pub struct Driver {
+    pub process: Child,
+    pub window: HWND,
+    folder: PathBuf,
+    pub area: [i32; 4],
+}
 
 #[derive(Debug)]
-pub struct State { pub away: bool, pub moving: bool, pub scenery_away: bool, pub calm: bool, pub dragging: bool, pub edge: i32, pub parts: usize }
+pub struct State {
+    pub away: bool,
+    pub moving: bool,
+    pub scenery_away: bool,
+    pub calm: bool,
+    pub dragging: bool,
+    pub edge: i32,
+    pub parts: usize,
+}
 
 impl Driver {
     /// The bottom right part of the farthest screen to the right. With DOCKCRAFT_TESTS_UNSEEN set it is left of all screens,
@@ -157,11 +212,27 @@ impl Driver {
 
     /// A dock without the status bar, unless the settings say otherwise.
     pub fn start(program: &str, name: &str, area: [i32; 4], edge: i32, scene: i32) -> Self {
-        Self::start_with(program, name, area, edge, scene, Some(r#"{"ShowStatusBar":false,"Pinned":["Microsoft.Windows.Explorer","Brave","Claude_pzs8sxrjxfjjc!Claude"]}"#))
+        Self::start_with(
+            program,
+            name,
+            area,
+            edge,
+            scene,
+            Some(
+                r#"{"ShowStatusBar":false,"Pinned":["Microsoft.Windows.Explorer","Brave","Claude_pzs8sxrjxfjjc!Claude"]}"#,
+            ),
+        )
     }
 
     /// Without settings, it starts as for someone new.
-    pub fn start_with(program: &str, name: &str, area: [i32; 4], edge: i32, scene: i32, settings: Option<&str>) -> Self {
+    pub fn start_with(
+        program: &str,
+        name: &str,
+        area: [i32; 4],
+        edge: i32,
+        scene: i32,
+        settings: Option<&str>,
+    ) -> Self {
         let folder = Self::new_folder(name);
         if let Some(settings) = settings {
             std::fs::write(folder.join("settings.json"), settings).unwrap();
@@ -184,10 +255,20 @@ impl Driver {
     /// Starts this program with whatever settings are in the folder, which is deleted at the end.
     pub fn start_in(folder: PathBuf, program: &Path, area: [i32; 4], edge: i32, scene: i32) -> Self {
         unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }; // Else places are not in real pixels.
-        let process = Command::new(program).env(Test::RUN, std::process::id().to_string())
-            .args(["--area", &area.map(|side| side.to_string()).join(","), "--edge", &edge.to_string(), "--scene", &scene.to_string()])
-            .arg("--settings").arg(folder.join("settings.json"))
-            .spawn().unwrap();
+        let process = Command::new(program)
+            .env(Test::RUN, std::process::id().to_string())
+            .args([
+                "--area",
+                &area.map(|side| side.to_string()).join(","),
+                "--edge",
+                &edge.to_string(),
+                "--scene",
+                &scene.to_string(),
+            ])
+            .arg("--settings")
+            .arg(folder.join("settings.json"))
+            .spawn()
+            .unwrap();
         let mut dock = Driver { process, window: HWND::default(), folder, area };
         dock.until("it is there", |dock| {
             dock.window = dock.window("Dockcraft");
@@ -230,7 +311,9 @@ impl Driver {
         (data.signature, data.size) = (0x34753423, size_of::<TrayMessage>() as u32);
         change(&mut data);
         let copy = COPYDATASTRUCT { dwData: 1, cbData: data.size, lpData: &mut data as *mut _ as _ };
-        unsafe { SendMessageW(self.window("Dockcraft test tray"), WM_COPYDATA, WPARAM(0), LPARAM(&copy as *const _ as isize)) };
+        unsafe {
+            SendMessageW(self.window("Dockcraft test tray"), WM_COPYDATA, WPARAM(0), LPARAM(&copy as *const _ as isize))
+        };
     }
 
     pub fn until(&mut self, what: &str, mut is_so: impl FnMut(&mut Self) -> bool) {
@@ -248,12 +331,25 @@ impl Driver {
     pub fn state(&self) -> State {
         let bits = self.ask(Test::STATE, 0);
         let on = |i: i32| bits >> i & 1 == 1;
-        State { away: on(0), moving: on(2), scenery_away: on(3), calm: on(4), dragging: on(5), edge: (bits >> 8 & 0xFF) as i32, parts: (bits >> 16) as usize }
+        State {
+            away: on(0),
+            moving: on(2),
+            scenery_away: on(3),
+            calm: on(4),
+            dragging: on(5),
+            edge: (bits >> 8 & 0xFF) as i32,
+            parts: (bits >> 16) as usize,
+        }
     }
 
     pub fn panel(&self) -> PanelState {
         let bits = self.ask(Test::PANEL, 0);
-        PanelState { open: bits & 1 != 0, moving: bits & 2 != 0, results: (bits >> 8 & 0xFF) as usize, tiles: (bits >> 16) as usize }
+        PanelState {
+            open: bits & 1 != 0,
+            moving: bits & 2 != 0,
+            results: (bits >> 8 & 0xFF) as usize,
+            tiles: (bits >> 16) as usize,
+        }
     }
 
     /// Whether the switcher shows and moves, and the number of the chosen window.
@@ -264,13 +360,27 @@ impl Driver {
 
     /// Sends a message to the Start panel, at this place in it.
     pub fn tell_panel(&self, message: u32, w: usize, (x, y): (i32, i32)) {
-        unsafe { SendMessageW(self.window("Dockcraft Start"), message, WPARAM(w), LPARAM((y as isize) << 16 | x as u16 as isize)) };
+        unsafe {
+            SendMessageW(
+                self.window("Dockcraft Start"),
+                message,
+                WPARAM(w),
+                LPARAM((y as isize) << 16 | x as u16 as isize),
+            )
+        };
     }
 
     /// Clicks on something in the Customize window.
     pub fn customize(&self, i: usize) {
         let (x, y) = self.pair(Test::CUSTOMIZE_PART + i);
-        unsafe { SendMessageW(self.window("Dockcraft Customize"), WM_LBUTTONDOWN, WPARAM(0), LPARAM((y as isize) << 16 | x as isize)) };
+        unsafe {
+            SendMessageW(
+                self.window("Dockcraft Customize"),
+                WM_LBUTTONDOWN,
+                WPARAM(0),
+                LPARAM((y as isize) << 16 | x as isize),
+            )
+        };
     }
 
     pub fn type_text(&self, text: &str) {
@@ -321,11 +431,16 @@ impl Driver {
 
     /// What the widgets have saved, and what they would have done outside of the dock.
     pub fn widgets(&self) -> (widget_state::State, String) {
-        (widget_state::State::load(&self.folder.join("widgets.json")), std::fs::read_to_string(self.folder.join("widgets.log")).unwrap_or_default())
+        (
+            widget_state::State::load(&self.folder.join("widgets.json")),
+            std::fs::read_to_string(self.folder.join("widgets.log")).unwrap_or_default(),
+        )
     }
 
     pub fn widget(&self, kind: Kind) -> Option<Window> {
-        windows_of_class("Dockcraft widget").into_iter().find(|window| window.process() == self.process.id() && window.title() == kind.name())
+        windows_of_class("Dockcraft widget")
+            .into_iter()
+            .find(|window| window.process() == self.process.id() && window.title() == kind.name())
     }
 
     pub fn tell_widget(&self, kind: Kind, message: u32, w: usize, l: isize) -> isize {
@@ -349,7 +464,13 @@ impl Drop for Driver {
 
 /// Starts the window that installs or removes the dock, for a test's folder, and presses these keys in it.
 pub fn use_installer(program: &Path, more: &[&str], folder: &Path, area: [i32; 4], keys: &[u16]) -> Child {
-    let process = Command::new(program).args(more).arg("--places").arg(folder).args(["--area", &area.map(|side| side.to_string()).join(",")]).spawn().unwrap();
+    let process = Command::new(program)
+        .args(more)
+        .arg("--places")
+        .arg(folder)
+        .args(["--area", &area.map(|side| side.to_string()).join(",")])
+        .spawn()
+        .unwrap();
     let window = installer_of(process.id());
     for key in keys {
         // Posted like real keys: during a sent message, Windows refuses some of what installing needs.
@@ -363,7 +484,10 @@ pub fn installer_of(process: u32) -> HWND {
     let start = Instant::now();
     loop {
         let window = window_of(process, "Dockcraft installer");
-        if !window.is_invalid() && ["Install Dockcraft", "Remove Dockcraft"].contains(&crate::windows_list::Window(window.0 as isize).title().as_str()) {
+        if !window.is_invalid()
+            && ["Install Dockcraft", "Remove Dockcraft"]
+                .contains(&crate::windows_list::Window(window.0 as isize).title().as_str())
+        {
             return window;
         }
         assert!(start.elapsed() < Duration::from_secs(8), "the installer does not show");

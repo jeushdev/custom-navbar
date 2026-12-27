@@ -23,12 +23,22 @@ pub struct StatusArea {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum BarChange { Show(bool), Big(bool), Spot(BarSpot) }
+pub enum BarChange {
+    Show(bool),
+    Big(bool),
+    Spot(BarSpot),
+}
 
 pub unsafe fn register_classes() -> Result<()> {
     let module = GetModuleHandleW(None)?;
     for class in [status_bar::CLASS, status_panel::CLASS] {
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_message), hInstance: module.into(), lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(on_message),
+            hInstance: module.into(),
+            lpszClassName: class,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            ..Default::default()
+        });
     }
     Ok(())
 }
@@ -133,8 +143,20 @@ impl Dock {
     pub(super) fn beside_bar(&self, (left, top): (i32, i32), (width, height): (i32, i32)) -> (i32, i32) {
         let Some(bar) = &self.status.bar else { return (left, top) };
         let (area, bar) = (self.area, bar.card.place);
-        let bar = RECT { left: bar.left - area.0, top: bar.top - area.1, right: bar.right - area.0, bottom: bar.bottom - area.1 };
-        make_room((left, top), (width, height), bar, area.3 - area.1, is_upright(self.settings.edge), (GAP_TO_EDGE * self.scale).round() as i32)
+        let bar = RECT {
+            left: bar.left - area.0,
+            top: bar.top - area.1,
+            right: bar.right - area.0,
+            bottom: bar.bottom - area.1,
+        };
+        make_room(
+            (left, top),
+            (width, height),
+            bar,
+            area.3 - area.1,
+            is_upright(self.settings.edge),
+            (GAP_TO_EDGE * self.scale).round() as i32,
+        )
     }
 
     pub(super) fn bar_entries(&self) -> Vec<Entry<Action>> {
@@ -185,10 +207,17 @@ impl Dock {
             WM_LBUTTONUP => {
                 let released = bar.item_at(x, y);
                 let reading = self.status.pressed.take().filter(|i| Some(*i) == released).and_then(|i| bar.reading(i));
-                reading.map_or(Ok(()), |reading| self.act(if reading == Reading::Time { Action::Flyout(Flyout::Notifications) } else { Action::StatusPanel }))
+                reading.map_or(Ok(()), |reading| {
+                    self.act(if reading == Reading::Time {
+                        Action::Flyout(Flyout::Notifications)
+                    } else {
+                        Action::StatusPanel
+                    })
+                })
             }
             WM_MOUSEWHEEL => {
-                let on_volume = bar.item_at(x - place.left, y - place.top).and_then(|i| bar.reading(i)) == Some(Reading::Volume);
+                let on_volume =
+                    bar.item_at(x - place.left, y - place.top).and_then(|i| bar.reading(i)) == Some(Reading::Volume);
                 match self.latest.volume.filter(|_| on_volume) {
                     Some(volume) => {
                         let steps = (w.0 >> 16) as i16 as f64 / WHEEL_DELTA as f64;
@@ -217,13 +246,23 @@ impl Dock {
     }
 
     fn bar_edge(&self) -> DockEdge {
-        if StatusBar::spot(&self.settings) == BarSpot::BottomRight { DockEdge::Bottom } else { DockEdge::Top }
+        if StatusBar::spot(&self.settings) == BarSpot::BottomRight {
+            DockEdge::Bottom
+        } else {
+            DockEdge::Top
+        }
     }
 
     /// Where the pop-ups of Windows go, or None while the bar doesn't show.
     pub(super) fn bar_home(&self) -> Option<Home> {
         let card = self.status.bar.as_ref().map(|bar| &bar.card).filter(|card| card.is_shown)?;
-        Some(Home { edge: self.bar_edge(), part: card.place, clear: card.place, area: rect(self.area), scale: self.screen_scale })
+        Some(Home {
+            edge: self.bar_edge(),
+            part: card.place,
+            clear: card.place,
+            area: rect(self.area),
+            scale: self.screen_scale,
+        })
     }
 
     fn list_entries(&self, list: List) -> Vec<Entry<Action>> {
@@ -232,7 +271,16 @@ impl Dock {
             List::Languages => {
                 let window = self.status.previous;
                 let current = languages::of(window);
-                languages::all().into_iter().map(|language| Entry::checked(&language.name, language.number == current, Action::Language(window, language.number))).collect()
+                languages::all()
+                    .into_iter()
+                    .map(|language| {
+                        Entry::checked(
+                            &language.name,
+                            language.number == current,
+                            Action::Language(window, language.number),
+                        )
+                    })
+                    .collect()
             }
         }
     }
@@ -253,7 +301,15 @@ impl Dock {
             Some(panel) => panel,
             none => none.insert(StatusPanel::new(self.view.graphics())?),
         };
-        panel.open(&self.latest.for_bar(), quick_settings::brightness(), &self.settings, StatusBar::spot(&self.settings), bar, rect(self.area), self.screen_scale)?;
+        panel.open(
+            &self.latest.for_bar(),
+            quick_settings::brightness(),
+            &self.settings,
+            StatusBar::spot(&self.settings),
+            bar,
+            rect(self.area),
+            self.screen_scale,
+        )?;
         if self.test.is_some() {
             panel.show_radios(Radios { wifi: Some(true), bluetooth: Some(false) })?;
         } else {
@@ -298,7 +354,12 @@ impl Dock {
         Ok(())
     }
 
-    pub(super) fn handle_status_panel(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Option<(Result<()>, Option<Menu>)> {
+    pub(super) fn handle_status_panel(
+        &mut self,
+        message: u32,
+        w: WPARAM,
+        l: LPARAM,
+    ) -> Option<(Result<()>, Option<Menu>)> {
         let (x, y) = ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16) as i16 as i32);
         let is_test = self.test.is_some();
         let panel = self.status.panel.as_mut().filter(|panel| panel.is_open())?;
@@ -324,9 +385,15 @@ impl Dock {
                 }
                 Ok(deed)
             }
-            WM_CAPTURECHANGED => { panel.let_go(); Ok(None) }
+            WM_CAPTURECHANGED => {
+                panel.let_go();
+                Ok(None)
+            }
             WM_MOUSEWHEEL => panel.wheel(x - place.left, y - place.top, (w.0 >> 16) as i16 as f64 / WHEEL_DELTA as f64),
-            WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => { self.dismiss_status_panel(false); Ok(None) }
+            WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => {
+                self.dismiss_status_panel(false);
+                Ok(None)
+            }
             WM_CLOSE => Ok(Some(Deed::Dismiss)),
             _ => return None,
         };
@@ -338,7 +405,10 @@ impl Dock {
         let done = deed.and_then(|deed| match deed {
             None | Some(Deed::Choose(_)) => Ok(()),
             Some(Deed::Ask(ask)) => self.ask_quick(ask),
-            Some(Deed::Dismiss) => { self.dismiss_status_panel(true); Ok(()) }
+            Some(Deed::Dismiss) => {
+                self.dismiss_status_panel(true);
+                Ok(())
+            }
             Some(Deed::Open(flyout)) => {
                 self.dismiss_status_panel(false);
                 self.act(Action::Flyout(flyout))
@@ -358,16 +428,23 @@ impl Dock {
     /// For tests: whether the bar shows, is calm and has its panel open, and how many readings it has.
     pub(super) fn bar_state(&self) -> isize {
         let Some(bar) = &self.status.bar else { return 0 };
-        bar.card.is_shown as isize | (bar.is_calm as isize) << 1 | (self.status.panel_is_open() as isize) << 2 | (self.status.is_moving as isize) << 3 | (bar.count() as isize) << 8
+        bar.card.is_shown as isize
+            | (bar.is_calm as isize) << 1
+            | (self.status.panel_is_open() as isize) << 2
+            | (self.status.is_moving as isize) << 3
+            | (bar.count() as isize) << 8
     }
 }
 
 /// Those to eject come first.
 pub(super) fn device_entries() -> Vec<Entry<Action>> {
-    let mut entries: Vec<_> = devices::connected().into_iter().map(|device| match device.ejects {
-        Some(number) => Entry::new(format!("Eject {}", device.name), Action::Eject(number)),
-        None => Entry::new(device.name, Action::Run(Target::Page("connecteddevices".into()))),
-    }).collect();
+    let mut entries: Vec<_> = devices::connected()
+        .into_iter()
+        .map(|device| match device.ejects {
+            Some(number) => Entry::new(format!("Eject {}", device.name), Action::Eject(number)),
+            None => Entry::new(device.name, Action::Run(Target::Page("connecteddevices".into()))),
+        })
+        .collect();
     if entries.is_empty() {
         entries.push(Entry::new("No USB devices connected", Action::Run(Target::Page("connecteddevices".into()))));
     }
@@ -375,8 +452,18 @@ pub(super) fn device_entries() -> Vec<Entry<Action>> {
 }
 
 /// Where a dock of this size goes so that it keeps this gap to the bar.
-fn make_room((left, top): (i32, i32), (width, height): (i32, i32), bar: RECT, area_height: i32, upright: bool, gap: i32) -> (i32, i32) {
-    let is_clear = bar.left - gap >= left + width || bar.right + gap <= left || bar.top - gap >= top + height || bar.bottom + gap <= top;
+fn make_room(
+    (left, top): (i32, i32),
+    (width, height): (i32, i32),
+    bar: RECT,
+    area_height: i32,
+    upright: bool,
+    gap: i32,
+) -> (i32, i32) {
+    let is_clear = bar.left - gap >= left + width
+        || bar.right + gap <= left
+        || bar.top - gap >= top + height
+        || bar.bottom + gap <= top;
     if is_clear {
         (left, top)
     } else if !upright {

@@ -7,7 +7,10 @@ use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct RecentFile { pub path: String, pub used: SystemTime }
+pub struct RecentFile {
+    pub path: String,
+    pub used: SystemTime,
+}
 
 fn home() -> PathBuf {
     std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default()
@@ -20,15 +23,21 @@ pub fn recent_folder() -> PathBuf {
 /// The files used last, from the shortcuts that Windows makes for them.
 pub fn recent(count: usize) -> Vec<RecentFile> {
     let Ok(folder) = std::fs::read_dir(recent_folder()) else { return vec![] };
-    let mut links: Vec<(SystemTime, PathBuf)> = folder.flatten().map(|file| file.path())
+    let mut links: Vec<(SystemTime, PathBuf)> = folder
+        .flatten()
+        .map(|file| file.path())
         .filter(|path| path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("lnk")))
-        .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path))).collect();
+        .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
+        .collect();
     links.sort_by(|a, b| b.cmp(a));
     let mut found: Vec<RecentFile> = vec![];
     for (used, link) in links.into_iter().take(60) {
         let Ok(path) = target_of(&link) else { continue };
         // Asking for a file on a network drive can hang for a long time.
-        if path.starts_with(r"\\") || !Path::new(&path).is_file() || found.iter().any(|file| file.path.eq_ignore_ascii_case(&path)) {
+        if path.starts_with(r"\\")
+            || !Path::new(&path).is_file()
+            || found.iter().any(|file| file.path.eq_ignore_ascii_case(&path))
+        {
             continue;
         }
         found.push(RecentFile { path, used });
@@ -50,12 +59,24 @@ pub fn target_of(link: &Path) -> Result<String> {
     }
 }
 
-const PROGRAM_FOLDERS: [&str; 11] =
-    ["appdata", "node_modules", "site-packages", "venv", "venvs", "bin", "obj", "windows", "program files", "program files (x86)", "programdata"];
+const PROGRAM_FOLDERS: [&str; 11] = [
+    "appdata",
+    "node_modules",
+    "site-packages",
+    "venv",
+    "venvs",
+    "bin",
+    "obj",
+    "windows",
+    "program files",
+    "program files (x86)",
+    "programdata",
+];
 
 /// Skips places full of files that programs made.
 fn is_made_by_programs(path: &str) -> bool {
-    path.split('\\').any(|folder| folder.starts_with(['.', '$']) || PROGRAM_FOLDERS.contains(&folder.to_lowercase().as_str()))
+    path.split('\\')
+        .any(|folder| folder.starts_with(['.', '$']) || PROGRAM_FOLDERS.contains(&folder.to_lowercase().as_str()))
 }
 
 /// Finds files and folders with words starting with those in the text, the latest first. It fails if Windows' file index
@@ -76,7 +97,8 @@ pub fn search(text: &str, count: usize) -> Result<Vec<String>> {
 
 fn filter(text: &str) -> Option<String> {
     let only_words: String = text.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
-    let parts: Vec<String> = only_words.split_whitespace().map(|word| format!("CONTAINS(System.FileName, '\"{word}*\"')")).collect();
+    let parts: Vec<String> =
+        only_words.split_whitespace().map(|word| format!("CONTAINS(System.FileName, '\"{word}*\"')")).collect();
     (!parts.is_empty()).then(|| parts.join(" AND "))
 }
 
@@ -126,7 +148,8 @@ impl Scripted {
             let mut id = 0;
             self.0.GetIDsOfNames(&GUID::zeroed(), &PCWSTR(wide.as_ptr()), 1, 0, &mut id)?;
             let mut backwards: Vec<VARIANT> = arguments.iter().rev().cloned().collect(); // As scripts want it.
-            let given = DISPPARAMS { rgvarg: backwards.as_mut_ptr(), cArgs: backwards.len() as u32, ..Default::default() };
+            let given =
+                DISPPARAMS { rgvarg: backwards.as_mut_ptr(), cArgs: backwards.len() as u32, ..Default::default() };
             let mut answer = VARIANT::default();
             self.0.Invoke(id, &GUID::zeroed(), 0, kind, &given, Some(&mut answer), None, None)?;
             Ok(answer)
@@ -140,7 +163,10 @@ mod tests {
 
     #[test]
     fn makes_a_filter_that_only_has_words() {
-        assert_eq!(filter(" a'b\" ").unwrap(), "CONTAINS(System.FileName, '\"a*\"') AND CONTAINS(System.FileName, '\"b*\"')");
+        assert_eq!(
+            filter(" a'b\" ").unwrap(),
+            "CONTAINS(System.FileName, '\"a*\"') AND CONTAINS(System.FileName, '\"b*\"')"
+        );
         assert_eq!(filter("'; --"), None);
     }
 

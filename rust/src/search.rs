@@ -12,11 +12,20 @@ const MOST_PAGES: usize = 3;
 
 /// What opens when an entry is picked.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Target { App(String), File(String), Page(String), Web(String) }
+pub enum Target {
+    App(String),
+    File(String),
+    Page(String),
+    Web(String),
+}
 
 /// One thing to open from the Start panel.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Entry { pub name: String, pub detail: String, pub target: Target }
+pub struct Entry {
+    pub name: String,
+    pub detail: String,
+    pub target: Target,
+}
 
 impl Entry {
     pub fn app(key: &str, name: &str) -> Self {
@@ -24,7 +33,8 @@ impl Entry {
     }
 
     pub fn file(path: &str, detail: String) -> Self {
-        let name = Path::new(path).file_name().map_or_else(|| path.to_string(), |name| name.to_string_lossy().into_owned());
+        let name =
+            Path::new(path).file_name().map_or_else(|| path.to_string(), |name| name.to_string_lossy().into_owned());
         Entry { name, detail, target: Target::File(path.into()) }
     }
 
@@ -33,7 +43,11 @@ impl Entry {
     }
 
     pub fn web(text: &str) -> Self {
-        Entry { name: format!("Search the web for “{text}”"), detail: "Opens in your browser".into(), target: Target::Web(text.into()) }
+        Entry {
+            name: format!("Search the web for “{text}”"),
+            detail: "Opens in your browser".into(),
+            target: Target::Web(text.into()),
+        }
     }
 
     /// Shown for things without an icon.
@@ -73,7 +87,11 @@ fn search_web(text: &str) {
     const FAILED: isize = 32;
     let asked = apps::default_browser().and_then(|browser| Some((question(&browser, text)?, browser)));
     let is_open = asked.is_some_and(|(question, browser)| {
-        unsafe { ShellExecuteW(None, h!("open"), &HSTRING::from(browser), &HSTRING::from(question), None, SW_SHOWNORMAL) }.0 as isize > FAILED
+        unsafe {
+            ShellExecuteW(None, h!("open"), &HSTRING::from(browser), &HSTRING::from(question), None, SW_SHOWNORMAL)
+        }
+        .0 as isize
+            > FAILED
     });
     if !is_open {
         open(&format!("https://www.google.com/search?q={}", escaped(text)));
@@ -104,18 +122,37 @@ fn inside_quotes(text: &str) -> String {
 }
 
 fn escaped(text: &str) -> String {
-    text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
-pub struct Found { pub apps: Vec<Entry>, pub pages: Vec<Entry>, pub pages_first: bool }
+pub struct Found {
+    pub apps: Vec<Entry>,
+    pub pages: Vec<Entry>,
+    pub pages_first: bool,
+}
 
 /// Apps and settings, which are found at once.
 pub fn find(apps: &[(String, String)], text: &str) -> Found {
     let text = text.to_lowercase();
     let apps = best(apps.iter().map(|app| (score(&app.1, &text), app.1.as_str(), app)), MOST_APPS);
-    let pages = best(PAGES.iter().map(|page| (score(page.0, &text).max(score(page.1, &text).min(1)), page.0, page)), MOST_PAGES);
+    let pages = best(
+        PAGES.iter().map(|page| (score(page.0, &text).max(score(page.1, &text).min(1)), page.0, page)),
+        MOST_PAGES,
+    );
     let pages_first = pages.first().is_some_and(|page| apps.first().is_none_or(|app| page.0 > app.0));
-    Found { apps: apps.into_iter().map(|(_, (key, name))| Entry::app(key, name)).collect(), pages: pages.into_iter().map(|(_, page)| Entry::page(*page)).collect(), pages_first }
+    Found {
+        apps: apps.into_iter().map(|(_, (key, name))| Entry::app(key, name)).collect(),
+        pages: pages.into_iter().map(|(_, page)| Entry::page(*page)).collect(),
+        pages_first,
+    }
 }
 
 /// The highest scores first, and of those the shortest names.
@@ -134,7 +171,9 @@ fn score(name: &str, text: &str) -> i32 {
         4
     } else if name.contains(&format!(" {text}")) {
         3
-    } else if is_long && name.split_whitespace().filter_map(|word| word.chars().next()).collect::<String>().starts_with(text) {
+    } else if is_long
+        && name.split_whitespace().filter_map(|word| word.chars().next()).collect::<String>().starts_with(text)
+    {
         2
     } else {
         (is_long && name.contains(text)) as i32
@@ -151,7 +190,9 @@ mod tests {
 
     #[test]
     fn puts_the_best_matches_first() {
-        let apps: Vec<(String, String)> = ["Visual Studio Code", "Codex", "Barcode Maker", "Control Panel", "Notepad"].map(|name| (name.to_string(), name.to_string())).into();
+        let apps: Vec<(String, String)> = ["Visual Studio Code", "Codex", "Barcode Maker", "Control Panel", "Notepad"]
+            .map(|name| (name.to_string(), name.to_string()))
+            .into();
         assert_eq!(names(&find(&apps, "Cod").apps), ["Codex", "Visual Studio Code", "Barcode Maker"]);
         assert_eq!(names(&find(&apps, "vsc").apps), ["Visual Studio Code"]);
         assert_eq!(names(&find(&apps, "o").apps), [""; 0], "one letter only counts at the start of a word");

@@ -10,7 +10,13 @@ use windows::UI::Composition::SpriteVisual;
 
 pub const BACK: u32 = 0xF0262624;
 
-pub struct Popup { pub window: HWND, graphics: Graphics, picture: SpriteVisual, _target: DesktopWindowTarget, pub is_open: bool }
+pub struct Popup {
+    pub window: HWND,
+    graphics: Graphics,
+    picture: SpriteVisual,
+    _target: DesktopWindowTarget,
+    pub is_open: bool,
+}
 
 impl Popup {
     /// Messages of the window go to the given procedure, or nowhere: then clicks go through it.
@@ -22,8 +28,12 @@ impl Popup {
             let module = GetModuleHandleW(None)?;
             let class = if procedure.is_some() { w!("Dockcraft popup") } else { w!("Dockcraft tooltip") };
             RegisterClassW(&WNDCLASSW {
-                style: CS_DBLCLKS, lpfnWndProc: procedure.unwrap_or(Some(usual)), hInstance: module.into(), lpszClassName: class,
-                hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default()
+                style: CS_DBLCLKS,
+                lpfnWndProc: procedure.unwrap_or(Some(usual)),
+                hInstance: module.into(),
+                lpszClassName: class,
+                hCursor: LoadCursorW(None, IDC_ARROW)?,
+                ..Default::default()
             });
             let through = if procedure.is_some() { WINDOW_EX_STYLE(0) } else { WS_EX_LAYERED | WS_EX_TRANSPARENT };
             let style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | through;
@@ -31,7 +41,8 @@ impl Popup {
             if procedure.is_none() {
                 SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_ALPHA)?;
             }
-            let target = graphics.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, false)?;
+            let target =
+                graphics.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, false)?;
             let picture = graphics.compositor.CreateSpriteVisual()?;
             target.SetRoot(&picture)?;
             Ok(Popup { window, graphics: graphics.clone(), picture, _target: target, is_open: false })
@@ -47,7 +58,15 @@ impl Popup {
         self.picture.SetBrush(&self.graphics.compositor.CreateSurfaceBrushWithSurface(&surface)?)?;
         self.picture.SetSize(windows::Foundation::Numerics::Vector2 { X: whole.width, Y: whole.height })?;
         unsafe {
-            SetWindowPos(self.window, HWND_TOPMOST, place.left, place.top, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW)?;
+            SetWindowPos(
+                self.window,
+                HWND_TOPMOST,
+                place.left,
+                place.top,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )?;
         }
         self.is_open = true;
         Ok(())

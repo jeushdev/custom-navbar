@@ -4,10 +4,19 @@
 //! piles up, plants grow, and things that are built go up from the ground.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SceneKind { Snow, Grass, CherryBlossom }
+pub enum SceneKind {
+    Snow,
+    Grass,
+    CherryBlossom,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DockEdge { Bottom, Top, Left, Right }
+pub enum DockEdge {
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
 
 const ROOM: i32 = 30;
 const ROOM_ABOVE: i32 = 54;
@@ -17,30 +26,80 @@ const PARTICLES: usize = 30;
 
 type Sprite = &'static [&'static str];
 const SNOWMAN: Sprite = &[
-    "...kkkk...", "...kkkk...", "..kkkkkk..", "...wwww...", "..wkwwkw..", "..wwoooo..", "..wwwwws..",
-    "..rrrrrr..", ".wwwwrrws.", "bwwkwrrwwb", "wwwwwwwwws", "wwwkwwwwss", ".wwwwwwss.",
+    "...kkkk...",
+    "...kkkk...",
+    "..kkkkkk..",
+    "...wwww...",
+    "..wkwwkw..",
+    "..wwoooo..",
+    "..wwwwws..",
+    "..rrrrrr..",
+    ".wwwwrrws.",
+    "bwwkwrrwwb",
+    "wwwwwwwwws",
+    "wwwkwwwwss",
+    ".wwwwwwss.",
 ];
 const PINE: Sprite = &[
-    "....w....", "...wee...", "..weeee..", "...eee...", "..wweee..", ".weeeeee.", "...eee...", ".wweeeee.",
-    "weeeeeeee", "....b....", "....b....",
+    "....w....",
+    "...wee...",
+    "..weeee..",
+    "...eee...",
+    "..wweee..",
+    ".weeeeee.",
+    "...eee...",
+    ".wweeeee.",
+    "weeeeeeee",
+    "....b....",
+    "....b....",
 ];
 const BUNNY: Sprite = &[".c.c....", ".c.c....", ".cccc...", "ckccc...", ".cccccc.", ".ccccccw", ".cc..cc."];
 const FLOWER: Sprite = &[".r.", "ryr", ".r.", ".G.", "GG."];
 const MUSHROOM: Sprite = &[".rrr.", "rwrrr", "rrrwr", "..c..", "..c.."];
-const LANTERN: Sprite = &["...T...", "..TTT..", ".TTTTT.", "..tyt..", "..tyt..", ".TTTTT.", "...t...", "...t...", "..ttt.."];
+const LANTERN: Sprite =
+    &["...T...", "..TTT..", ".TTTTT.", "..tyt..", "..tyt..", ".TTTTT.", "...t...", "...t...", "..ttt.."];
 const GATE: Sprite = &[
-    "r................r", "rrrrrrrrrrrrrrrrrr", ".RRRRRRRRRRRRRRRR.", "...rR...rR...rR...", "...rR...rR...rR...",
-    "..rrrrrrrrrrrrrr..", "...rR........rR...", "...rR........rR...", "...rR........rR...", "...rR........rR...",
-    "...rR........rR...", "...rR........rR...", "...rR........rR...", "...kk........kk...",
+    "r................r",
+    "rrrrrrrrrrrrrrrrrr",
+    ".RRRRRRRRRRRRRRRR.",
+    "...rR...rR...rR...",
+    "...rR...rR...rR...",
+    "..rrrrrrrrrrrrrr..",
+    "...rR........rR...",
+    "...rR........rR...",
+    "...rR........rR...",
+    "...rR........rR...",
+    "...rR........rR...",
+    "...rR........rR...",
+    "...rR........rR...",
+    "...kk........kk...",
 ];
 
 fn color(c: u8) -> u32 {
     match c {
-        b'w' => 0xfff6f8fc, b's' => 0xffc3d0e2, b'i' => 0xffa9cdec, b'k' => 0xff2b2f38, b'o' => 0xffe8804a,
-        b'r' => 0xffd9573f, b'g' => 0xff6cc24a, b'G' => 0xff3f8f35, b'd' => 0xff8a5a3a, b'D' => 0xff6b432a,
-        b'y' => 0xfff4c542, b'p' => 0xfff7b6cc, b'q' => 0xffe58bae, b'l' => 0xffffe3ec, b'b' => 0xff6e4536,
-        b'B' => 0xff523126, b't' => 0xff9aa3ad, b'T' => 0xff6f7882, b'e' => 0xff2f6b4a, b'c' => 0xffefe2cc,
-        b'a' => 0xff93654a, b'Q' => 0xffc4648f, b'R' => 0xffa83a2c,
+        b'w' => 0xfff6f8fc,
+        b's' => 0xffc3d0e2,
+        b'i' => 0xffa9cdec,
+        b'k' => 0xff2b2f38,
+        b'o' => 0xffe8804a,
+        b'r' => 0xffd9573f,
+        b'g' => 0xff6cc24a,
+        b'G' => 0xff3f8f35,
+        b'd' => 0xff8a5a3a,
+        b'D' => 0xff6b432a,
+        b'y' => 0xfff4c542,
+        b'p' => 0xfff7b6cc,
+        b'q' => 0xffe58bae,
+        b'l' => 0xffffe3ec,
+        b'b' => 0xff6e4536,
+        b'B' => 0xff523126,
+        b't' => 0xff9aa3ad,
+        b'T' => 0xff6f7882,
+        b'e' => 0xff2f6b4a,
+        b'c' => 0xffefe2cc,
+        b'a' => 0xff93654a,
+        b'Q' => 0xffc4648f,
+        b'R' => 0xffa83a2c,
         _ => unreachable!("no color {}", c as char),
     }
 }
@@ -155,7 +214,15 @@ impl Picture {
                     continue;
                 }
                 let shade = (x as f64 * 0.5 + y as f64) / radius + (noise % 5) as f64 * 0.12 - 0.24;
-                let c = if shade < -0.6 { b'l' } else if shade < 0.1 { b'p' } else if shade < 0.65 { b'q' } else { b'Q' };
+                let c = if shade < -0.6 {
+                    b'l'
+                } else if shade < 0.1 {
+                    b'p'
+                } else if shade < 0.65 {
+                    b'q'
+                } else {
+                    b'Q'
+                };
                 self.dot(center_x + x, center_y + y, c);
             }
         }
@@ -329,7 +396,17 @@ impl Scene {
                     }
                     let length = round(ICICLES[x as usize % ICICLES.len()] as f64 * part);
                     for y in 0..=length {
-                        picture.dot(x, edge + y, if y == 0 { b's' } else if y == length && length > 3 { b'w' } else { b'i' });
+                        picture.dot(
+                            x,
+                            edge + y,
+                            if y == 0 {
+                                b's'
+                            } else if y == length && length > 3 {
+                                b'w'
+                            } else {
+                                b'i'
+                            },
+                        );
                     }
                 }
                 const SPAN: i32 = 34; // A string of lights sags between hooks.
@@ -393,7 +470,8 @@ impl Scene {
 
     /// Inward is 1 if the screen is to the right of the dock, or -1 if it is to the left.
     fn draw_upright(&mut self, growth: Growth, inward: i32) {
-        let (kind, left, right, bottom, edge) = (self.kind, self.dock_x, self.dock_right, self.dock_bottom, self.dock_y);
+        let (kind, left, right, bottom, edge) =
+            (self.kind, self.dock_x, self.dock_right, self.dock_bottom, self.dock_y);
         let picture = &mut self.still;
         let (middle, side) = ((left + right) / 2, if inward > 0 { right } else { left - 1 });
         let top_at = |x: i32| {
@@ -404,9 +482,31 @@ impl Scene {
             let top = top_at(x);
             for y in top..=edge {
                 let c = match kind {
-                    SceneKind::Snow => if y == edge { b's' } else { b'w' },
-                    SceneKind::Grass => if y == top { b'g' } else if y == top + 1 { b'G' } else { b'd' },
-                    SceneKind::CherryBlossom => if y > top + 1 { b'G' } else if y == top { b'p' } else { b'q' },
+                    SceneKind::Snow => {
+                        if y == edge {
+                            b's'
+                        } else {
+                            b'w'
+                        }
+                    }
+                    SceneKind::Grass => {
+                        if y == top {
+                            b'g'
+                        } else if y == top + 1 {
+                            b'G'
+                        } else {
+                            b'd'
+                        }
+                    }
+                    SceneKind::CherryBlossom => {
+                        if y > top + 1 {
+                            b'G'
+                        } else if y == top {
+                            b'p'
+                        } else {
+                            b'q'
+                        }
+                    }
                 };
                 picture.dot(x, y, c);
             }
@@ -429,7 +529,17 @@ impl Scene {
                     let part = growth.of(0.15 + 0.4 * down, 0.5 + 0.5 * down);
                     for (length, row) in LEDGE.into_iter().zip(0..) {
                         for i in 0..round(length as f64 * part) {
-                            picture.dot(side + inward * i, y + row, if row < 2 { b'w' } else if row == 2 { b's' } else { b'i' });
+                            picture.dot(
+                                side + inward * i,
+                                y + row,
+                                if row < 2 {
+                                    b'w'
+                                } else if row == 2 {
+                                    b's'
+                                } else {
+                                    b'i'
+                                },
+                            );
                         }
                     }
                 }
@@ -445,7 +555,11 @@ impl Scene {
                         }
                     }
                     if y % 23 == 7 {
-                        picture.bloom(x + if inward > 0 { 1 } else { -3 }, y + 1, growth.of(0.25 + 0.5 * up, 0.5 + 0.5 * up));
+                        picture.bloom(
+                            x + if inward > 0 { 1 } else { -3 },
+                            y + 1,
+                            growth.of(0.25 + 0.5 * up, 0.5 + 0.5 * up),
+                        );
                     }
                 }
                 SceneKind::CherryBlossom => {
@@ -474,20 +588,38 @@ impl Scene {
         for x in left..right {
             let from_end = (x - left).min(right - 1 - x);
             let mound = (5.0 * (1.0 - (right - 13 - x).abs() as f64 / 20.0)).max(0.0);
-            let rounding = match from_end { 0 => 4, 1 => 2, 2 => 1, _ => 0 };
-            let full = round(edge as f64 - 3.0 - 1.4 * (x as f64 / 11.0).sin() - 1.1 * (x as f64 / 5.0 + 2.0).sin() - mound) + rounding;
+            let rounding = match from_end {
+                0 => 4,
+                1 => 2,
+                2 => 1,
+                _ => 0,
+            };
+            let full =
+                round(edge as f64 - 3.0 - 1.4 * (x as f64 / 11.0).sin() - 1.1 * (x as f64 / 5.0 + 2.0).sin() - mound)
+                    + rounding;
             let late = 0.2 * chance(x / 4, 1);
             let top = edge + 1 - round((edge + 1 - full) as f64 * growth.of(0.1 + late, 0.65 + late));
             ground.tops.push(top);
             let hangs = if from_end < 3 { 0 } else { round(ICICLES[(x % 13) as usize] as f64 * growth.of(0.6, 1.0)) };
             for y in top..=edge + hangs {
-                picture.dot(x, y, if y > edge { b'i' } else if y == edge { b's' } else { b'w' });
+                picture.dot(
+                    x,
+                    y,
+                    if y > edge {
+                        b'i'
+                    } else if y == edge {
+                        b's'
+                    } else {
+                        b'w'
+                    },
+                );
             }
         }
         picture.build(SNOWMAN, right - 18, ground.at(right - 13), growth.of(0.4, 0.95));
         picture.rise(PINE, left + 9, ground.at(left + 13) + 1, growth.of(0.3, 0.75));
         picture.rise(PINE, left + 20, ground.at(left + 24) + 1, growth.of(0.4, 0.85));
-        for i in 0..60 { // The snow that piles up.
+        for i in 0..60 {
+            // The snow that piles up.
             let x = left + noise(i, 11) % (right - left);
             let part = (growth.0 - 0.6 * chance(i, 12)) / 0.3;
             if part > 0.0 && part < 1.0 {
@@ -509,7 +641,15 @@ impl Scene {
             ground.tops.push(top);
             for y in top..=edge + 1 {
                 let depth = y - top;
-                let c = if depth == 0 { b'g' } else if depth == 1 || (depth == 2 && x % 3 == 0) { b'G' } else if (x * 5 + y * 3) % 7 == 0 { b'D' } else { b'd' };
+                let c = if depth == 0 {
+                    b'g'
+                } else if depth == 1 || (depth == 2 && x % 3 == 0) {
+                    b'G'
+                } else if (x * 5 + y * 3) % 7 == 0 {
+                    b'D'
+                } else {
+                    b'd'
+                };
                 picture.dot(x, y, c);
             }
             if x * 13 % 7 != 0 {
@@ -525,7 +665,12 @@ impl Scene {
         for offset in [30, 58, 84, 120, 150, 184] {
             let late = 0.25 * chance(offset, 1);
             if left + offset < right - 24 {
-                picture.rise(FLOWER, left + offset - 1, ground.at(left + offset) - 1, growth.of(0.4 + late, 0.75 + late));
+                picture.rise(
+                    FLOWER,
+                    left + offset - 1,
+                    ground.at(left + offset) - 1,
+                    growth.of(0.4 + late, 0.75 + late),
+                );
             }
         }
     }
@@ -536,7 +681,9 @@ impl Scene {
         let picture = &mut self.still;
         let ground = petal_ground(picture, growth, left, right, edge);
         let along = |part: i32| left + (right - left) * part / 100;
-        for (x, height, radius, start) in [(left + 17, 11, 7, 0.15), (along(40), 8, 5, 0.3), (along(72), 9, 6, 0.2), (right - 15, 12, 7, 0.35)] {
+        for (x, height, radius, start) in
+            [(left + 17, 11, 7, 0.15), (along(40), 8, 5, 0.3), (along(72), 9, 6, 0.2), (right - 15, 12, 7, 0.35)]
+        {
             small_tree(picture, growth, x, ground.at(x), height, radius, start);
         }
         picture.build(GATE, along(55) - 9, ground.at(along(55)) + 1, growth.of(0.3, 0.75));
@@ -553,7 +700,19 @@ fn petal_ground(picture: &mut Picture, growth: Growth, left: i32, right: i32, ed
         let top = edge + 1 - round((edge + 1 - full) as f64 * growth.of(late, late + 0.35));
         ground.tops.push(top);
         for y in top..=edge {
-            picture.dot(x, y, if y > top + 1 { b'G' } else if noise(x, y) % 5 == 0 { b'l' } else if y == top { b'p' } else { b'q' });
+            picture.dot(
+                x,
+                y,
+                if y > top + 1 {
+                    b'G'
+                } else if noise(x, y) % 5 == 0 {
+                    b'l'
+                } else if y == top {
+                    b'p'
+                } else {
+                    b'q'
+                },
+            );
         }
         if noise(x, 5) % 9 == 0 && chance(x, 7) < growth.of(0.5, 1.0) {
             picture.dot(x, edge + 1 + noise(x, 6) % 2, b'p'); // A few petals spill over the edge.
@@ -575,7 +734,8 @@ fn small_tree(picture: &mut Picture, growth: Growth, x: i32, ground: i32, full_h
         }
     }
     let (top, wide) = (ground - trunk_height, radius as f64);
-    let [first, second, last] = [(0.15, 0.55), (0.2, 0.6), (0.1, 0.65)].map(|(from, to)| growth.of(start + from, start + to));
+    let [first, second, last] =
+        [(0.15, 0.55), (0.2, 0.6), (0.1, 0.65)].map(|(from, to)| growth.of(start + from, start + to));
     picture.blossom(x + 2 - round((wide + 1.0) * first), top, (wide - 2.0) * first);
     picture.blossom(x + 2 + round(wide * second), top + 1, (wide - 2.0) * second);
     picture.blossom(x + 2, top - round(3.0 * last), wide * last);

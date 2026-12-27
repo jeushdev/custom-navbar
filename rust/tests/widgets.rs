@@ -51,7 +51,8 @@ impl Desk {
 
     /// The middle of what can be clicked, in the widget.
     fn middle(&self, kind: Kind, what: What) -> (i32, i32) {
-        let place = self.card(kind, &self.state(), None).place_of(what).unwrap_or_else(|| panic!("{what:?} is not there"));
+        let place =
+            self.card(kind, &self.state(), None).place_of(what).unwrap_or_else(|| panic!("{what:?} is not there"));
         let place = place.scaled((self.rect(kind).right - self.rect(kind).left) as f32 / (73.0 * PIXEL));
         ((place.x + place.width / 2.0) as i32, (place.y + place.height / 2.0) as i32)
     }
@@ -73,7 +74,9 @@ impl Desk {
     }
 
     fn type_text(&self, kind: Kind, text: &str) {
-        text.encode_utf16().for_each(|unit| { self.0.tell_widget(kind, WM_CHAR, unit as usize, 0); });
+        text.encode_utf16().for_each(|unit| {
+            self.0.tell_widget(kind, WM_CHAR, unit as usize, 0);
+        });
     }
 
     fn key(&self, kind: Kind, key: VIRTUAL_KEY) {
@@ -83,10 +86,23 @@ impl Desk {
     /// Saves what the widgets' window shows, for a look: raw BGRA pixels in the temp folder.
     fn picture(&self, name: &str) {
         unsafe {
-            let window = FindWindowExW(None, None, windows::core::w!("Dockcraft widget"), windows::core::w!("Dockcraft widgets"));
+            let window = FindWindowExW(
+                None,
+                None,
+                windows::core::w!("Dockcraft widget"),
+                windows::core::w!("Dockcraft widgets"),
+            );
             let mut window = window.unwrap_or_default();
-            while !window.is_invalid() && dockcraft::windows_list::Window(window.0 as isize).process() != self.0.process.id() {
-                window = FindWindowExW(None, window, windows::core::w!("Dockcraft widget"), windows::core::w!("Dockcraft widgets")).unwrap_or_default();
+            while !window.is_invalid()
+                && dockcraft::windows_list::Window(window.0 as isize).process() != self.0.process.id()
+            {
+                window = FindWindowExW(
+                    None,
+                    window,
+                    windows::core::w!("Dockcraft widget"),
+                    windows::core::w!("Dockcraft widgets"),
+                )
+                .unwrap_or_default();
             }
             let (width, height) = (AREA[2] - AREA[0], AREA[3] - AREA[1]);
             let screen = GetDC(None);
@@ -94,7 +110,17 @@ impl Desk {
             let bitmap = CreateCompatibleBitmap(screen, width, height);
             SelectObject(memory, bitmap);
             assert!(PrintWindow(window, memory, PRINT_WINDOW_FLAGS(2)).as_bool());
-            let mut info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+            let mut info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: 40,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
             let mut pixels = vec![0u8; (width * height * 4) as usize];
             GetDIBits(memory, bitmap, 0, height as u32, Some(pixels.as_mut_ptr() as _), &mut info, DIB_RGB_COLORS);
             let _ = (DeleteDC(memory), DeleteObject(bitmap), ReleaseDC(None, screen));
@@ -131,7 +157,10 @@ fn shows_hides_and_moves_widgets() {
     assert!(desk.0.widget(Kind::Buddy).is_none() && !desk.state().is_shown(Kind::Buddy));
     desk.toggle(Kind::Buddy);
     let back = desk.rect(Kind::Buddy);
-    assert!((back.left - after.left).abs() <= 1 && (back.top - after.top).abs() <= 1, "it remembers its place: {back:?} {after:?}");
+    assert!(
+        (back.left - after.left).abs() <= 1 && (back.top - after.top).abs() <= 1,
+        "it remembers its place: {back:?} {after:?}"
+    );
 
     // Off the screen it comes back.
     desk.send(Kind::Buddy, WM_LBUTTONDOWN, 1, (100, 60));
@@ -167,12 +196,19 @@ fn clicks_and_typing_do_what_they_say() {
     assert!(desk.rect(Kind::Tasks).bottom - desk.rect(Kind::Tasks).top > height);
     desk.click(Kind::Tasks, What::Task(1));
     let tasks = desk.state().tasks;
-    assert_eq!(tasks.iter().map(|task| (task.name.as_str(), task.done)).collect::<Vec<_>>(), [("Choose widgets", false), ("Record the demo \u{1F600}", true)]);
+    assert_eq!(
+        tasks.iter().map(|task| (task.name.as_str(), task.done)).collect::<Vec<_>>(),
+        [("Choose widgets", false), ("Record the demo \u{1F600}", true)]
+    );
     desk.choose(Kind::Tasks, desk.middle(Kind::Tasks, What::Task(0)), 0);
     desk.type_text(Kind::Tasks, "Place them");
     desk.key(Kind::Tasks, VK_RETURN);
     desk.choose(Kind::Tasks, (20, 10), 0);
-    assert_eq!(desk.state().tasks.iter().map(|task| task.name.as_str()).collect::<Vec<_>>(), ["Place them"], "the finished one is gone");
+    assert_eq!(
+        desk.state().tasks.iter().map(|task| task.name.as_str()).collect::<Vec<_>>(),
+        ["Place them"],
+        "the finished one is gone"
+    );
 
     desk.click(Kind::Habits, What::Habit(1));
     assert_eq!(desk.state().habits[1].days, [dates::now().0]);
@@ -182,7 +218,10 @@ fn clicks_and_typing_do_what_they_say() {
     desk.click(Kind::Countdown, What::Type(Field::Countdown));
     desk.type_text(Kind::Countdown, "Beach trip");
     desk.key(Kind::Countdown, VK_ESCAPE);
-    assert_eq!(desk.state().countdown.unwrap(), dockcraft::widget_state::Countdown { name: "New Year".into(), day: day + 1 });
+    assert_eq!(
+        desk.state().countdown.unwrap(),
+        dockcraft::widget_state::Countdown { name: "New Year".into(), day: day + 1 }
+    );
 
     desk.click(Kind::Note, What::Type(Field::Note));
     desk.type_text(Kind::Note, "Water the plants.");

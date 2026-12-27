@@ -9,9 +9,18 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SendMessageW, SetTimer,
 const EARLY: u64 = 8;
 
 #[derive(Clone, Copy)]
-struct Part { window: isize, timer: usize, period: u64, last: u64 }
+struct Part {
+    window: isize,
+    timer: usize,
+    period: u64,
+    last: u64,
+}
 
-struct Beat { start: Instant, parts: Vec<Part>, clock: usize }
+struct Beat {
+    start: Instant,
+    parts: Vec<Part>,
+    clock: usize,
+}
 
 thread_local!(static BEAT: RefCell<Beat> = RefCell::new(Beat { start: Instant::now(), parts: vec![], clock: 0 }));
 
@@ -43,7 +52,9 @@ impl Beat {
         unsafe {
             match next {
                 Some(wait) => self.clock = SetTimer(None, self.clock, wait as u32, Some(on_time)),
-                None if self.clock != 0 => { let _ = KillTimer(None, std::mem::take(&mut self.clock)); }
+                None if self.clock != 0 => {
+                    let _ = KillTimer(None, std::mem::take(&mut self.clock));
+                }
                 None => (),
             }
         }
@@ -52,10 +63,13 @@ impl Beat {
 
 /// Which parts are due, each once, also if some of its times were missed.
 fn due(parts: &mut [Part], now: u64) -> Vec<Part> {
-    parts.iter_mut().filter_map(|part| {
-        let count = (now + EARLY) / part.period;
-        (count > std::mem::replace(&mut part.last, count)).then_some(*part)
-    }).collect()
+    parts
+        .iter_mut()
+        .filter_map(|part| {
+            let count = (now + EARLY) / part.period;
+            (count > std::mem::replace(&mut part.last, count)).then_some(*part)
+        })
+        .collect()
 }
 
 unsafe extern "system" fn on_time(_: HWND, _: u32, _: usize, _: u32) {
@@ -67,7 +81,9 @@ unsafe extern "system" fn on_time(_: HWND, _: u32, _: usize, _: u32) {
     });
     for part in due {
         // An earlier one may have stopped it.
-        if BEAT.with_borrow(|beat| beat.parts.iter().any(|other| (other.window, other.timer) == (part.window, part.timer))) {
+        if BEAT
+            .with_borrow(|beat| beat.parts.iter().any(|other| (other.window, other.timer) == (part.window, part.timer)))
+        {
             SendMessageW(HWND(part.window as _), WM_TIMER, WPARAM(part.timer), LPARAM(0));
         }
     }
@@ -82,10 +98,13 @@ mod tests {
         let mut parts = [80, 120, 160].map(|period| Part { window: 1, timer: period as usize, period, last: 0 });
         let mut counts = [0; 3];
         let mut moments = 0;
-        for now in (0..=2400).step_by(16) { // As often as Windows' timers can come.
+        for now in (0..=2400).step_by(16) {
+            // As often as Windows' timers can come.
             let due = due(&mut parts, now);
             moments += !due.is_empty() as i32;
-            for part in due { counts[[80, 120, 160].iter().position(|p| *p == part.period).unwrap()] += 1; }
+            for part in due {
+                counts[[80, 120, 160].iter().position(|p| *p == part.period).unwrap()] += 1;
+            }
         }
         assert_eq!((counts, moments), ([30, 20, 15], 40), "without one clock there would be 65 moments");
     }

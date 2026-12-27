@@ -4,10 +4,12 @@ use crate::windows_list::{app_windows, Window};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+use windows::core::{h, PWSTR};
 use windows::core::{Interface, Result, HSTRING, VARIANT};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
-use windows::core::{h, PWSTR};
-use windows::Win32::UI::Shell::{AssocQueryStringW, FolderItem2, IShellDispatch, Shell, ShellExecuteW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE};
+use windows::Win32::UI::Shell::{
+    AssocQueryStringW, FolderItem2, IShellDispatch, Shell, ShellExecuteW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 /// What the dock draws for one app. The key is the app's ID in the Start menu, or its exe path if it has none.
@@ -21,7 +23,10 @@ pub struct DockItem {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct OpenWindow { pub window: Window, pub title: String }
+pub struct OpenWindow {
+    pub window: Window,
+    pub title: String,
+}
 
 /// Windows treats the names of apps and files the same whatever their capitals are.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -113,7 +118,8 @@ impl Apps {
         }
         let mut groups = group(pinned, found);
         // Open apps keep the order they appeared in, so icons do not jump when focus changes.
-        groups[pinned.len()..].sort_by_key(|(key, _)| self.order.iter().position(|known| known == key).unwrap_or(usize::MAX));
+        groups[pinned.len()..]
+            .sort_by_key(|(key, _)| self.order.iter().position(|known| known == key).unwrap_or(usize::MAX));
         self.order = groups[pinned.len()..].iter().map(|(key, _)| key.clone()).collect();
         groups
             .into_iter()
@@ -175,14 +181,29 @@ fn group(pinned: &[String], found: Vec<(String, OpenWindow)>) -> Vec<(String, Ve
 }
 
 fn shell_path(key: &str) -> String {
-    if key.contains(":\\") { key.to_string() } else { format!("shell:AppsFolder\\{key}") }
+    if key.contains(":\\") {
+        key.to_string()
+    } else {
+        format!("shell:AppsFolder\\{key}")
+    }
 }
 
 /// The program that opens web pages.
 pub fn default_browser() -> Option<String> {
     let mut path = [0u16; 1024];
     let mut length = path.len() as u32;
-    unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, h!("https"), h!("open"), PWSTR(path.as_mut_ptr()), &mut length) }.ok().ok()?;
+    unsafe {
+        AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_EXECUTABLE,
+            h!("https"),
+            h!("open"),
+            PWSTR(path.as_mut_ptr()),
+            &mut length,
+        )
+    }
+    .ok()
+    .ok()?;
     Some(String::from_utf16_lossy(&path[..(length as usize).saturating_sub(1)]))
 }
 
@@ -204,12 +225,19 @@ mod tests {
     fn lists_pinned_apps_first_and_groups_windows() {
         let found = vec![("Notes".into(), open(9)), ("brave".into(), open(5)), ("Notes".into(), open(3))];
         let groups = group(&["Explorer".into(), "Brave".into()], found);
-        assert_eq!(groups, [("Explorer".into(), vec![]), ("Brave".into(), vec![open(5)]), ("Notes".into(), vec![open(3), open(9)])]);
+        assert_eq!(
+            groups,
+            [("Explorer".into(), vec![]), ("Brave".into(), vec![open(5)]), ("Notes".into(), vec![open(3), open(9)])]
+        );
     }
 
     #[test]
     fn leaves_links_manuals_and_uninstallers_out() {
         assert!(is_app("Brave", "Brave") && is_app(r"C:\Tools\app.exe", "App"));
-        assert!(!is_app("https://example.com", "Site") && !is_app(r"C:\Tools\Manual.PDF", "Manual") && !is_app("X", "Uninstall X"));
+        assert!(
+            !is_app("https://example.com", "Site")
+                && !is_app(r"C:\Tools\Manual.PDF", "Manual")
+                && !is_app("X", "Uninstall X")
+        );
     }
 }

@@ -22,26 +22,78 @@ pub const MOST_HABITS: usize = 5;
 
 /// What a click does.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum What { Previous, PlayOrPause, Next, Shake, StartOrPause, Pet, Task(usize), Habit(usize), Months(i64), ThisMonth, Later { months: i64, days: i64 }, Type(Field) }
+pub enum What {
+    Previous,
+    PlayOrPause,
+    Next,
+    Shake,
+    StartOrPause,
+    Pet,
+    Task(usize),
+    Habit(usize),
+    Months(i64),
+    ThisMonth,
+    Later { months: i64, days: i64 },
+    Type(Field),
+}
 
 /// What can be typed in.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Field { Town, Task(usize), NewTask, Habit(usize), NewHabit, Countdown, Note }
+pub enum Field {
+    Town,
+    Task(usize),
+    NewTask,
+    Habit(usize),
+    NewHabit,
+    Countdown,
+    Note,
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Align { Left, Middle, Right }
+pub enum Align {
+    Left,
+    Middle,
+    Right,
+}
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Piece {
     /// Cut off with dots where the place ends.
-    Text { text: String, place: Place, size: f32, bold: bool, color: u32, align: Align },
+    Text {
+        text: String,
+        place: Place,
+        size: f32,
+        bold: bool,
+        color: u32,
+        align: Align,
+    },
     /// A button with a text or a symbol. Nothing happens without a what.
-    Button { text: String, place: Place, symbol: bool, what: Option<What> },
-    Tick { x: f32, y: f32, on: bool },
+    Button {
+        text: String,
+        place: Place,
+        symbol: bool,
+        what: Option<What>,
+    },
+    Tick {
+        x: f32,
+        y: f32,
+        on: bool,
+    },
     /// Takes clicks.
-    Area { place: Place, what: What },
+    Area {
+        place: Place,
+        what: What,
+    },
     /// Can be typed in. The note goes on over several lines.
-    Typing { field: Field, place: Place, size: f32, bold: bool, color: u32, text: String, hint: &'static str },
+    Typing {
+        field: Field,
+        place: Place,
+        size: f32,
+        bold: bool,
+        color: u32,
+        text: String,
+        hint: &'static str,
+    },
 }
 
 /// A picture and what it depends on.
@@ -90,14 +142,32 @@ impl Art {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Song { pub title: String, pub artist: String, pub playing: bool, /// From 0 to 1.
-    pub at: f64 }
+pub struct Song {
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    /// From 0 to 1.
+    pub at: f64,
+}
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Weather { pub sky: Sky, pub name: &'static str, pub now: f64, pub high: f64, pub low: f64 }
+pub struct Weather {
+    pub sky: Sky,
+    pub name: &'static str,
+    pub now: f64,
+    pub high: f64,
+    pub low: f64,
+}
 
 #[derive(Clone, PartialEq, Debug, Default)]
-pub enum Report { #[default] Unknown, Looking, NoSuchTown(String), Offline, Known(Weather) }
+pub enum Report {
+    #[default]
+    Unknown,
+    Looking,
+    NoSuchTown(String),
+    Offline,
+    Known(Weather),
+}
 
 /// What is not saved: readings, and what goes on right now.
 #[derive(Clone, Default, Debug)]
@@ -123,37 +193,61 @@ pub struct Live {
     pub typing: Option<Field>,
 }
 
-pub struct Card { pub height: f32, pub pieces: Vec<Piece>, /// With the left and top of each.
-    pub art: Vec<(f32, f32, Art)> }
+pub struct Card {
+    pub height: f32,
+    pub pieces: Vec<Piece>,
+    /// With the left and top of each.
+    pub art: Vec<(f32, f32, Art)>,
+}
 
 fn text(text: impl Into<String>, y: f32, size: f32) -> Piece {
-    Piece::Text { text: text.into(), place: Place { x: LEFT, y, width: INSIDE, height: size * 1.4 }, size, bold: false, color: LIGHT, align: Align::Left }
+    Piece::Text {
+        text: text.into(),
+        place: Place { x: LEFT, y, width: INSIDE, height: size * 1.4 },
+        size,
+        bold: false,
+        color: LIGHT,
+        align: Align::Left,
+    }
 }
 
 impl Piece {
     fn bold(mut self) -> Self {
-        if let Piece::Text { bold, .. } = &mut self { *bold = true; }
+        if let Piece::Text { bold, .. } = &mut self {
+            *bold = true;
+        }
         self
     }
 
     fn colored(mut self, new: u32) -> Self {
-        if let Piece::Text { color, .. } = &mut self { *color = new; }
+        if let Piece::Text { color, .. } = &mut self {
+            *color = new;
+        }
         self
     }
 
     fn to(mut self, new: Align) -> Self {
-        if let Piece::Text { align, .. } = &mut self { *align = new; }
+        if let Piece::Text { align, .. } = &mut self {
+            *align = new;
+        }
         self
     }
 
     fn within(mut self, x: f32, width: f32) -> Self {
-        if let Piece::Text { place, .. } = &mut self { (place.x, place.width) = (x, width); }
+        if let Piece::Text { place, .. } = &mut self {
+            (place.x, place.width) = (x, width);
+        }
         self
     }
 }
 
 fn button(label: &str, right: f32, y: f32, width: f32, what: What) -> Piece {
-    Piece::Button { text: label.into(), place: Place { x: right - width, y, width, height: 30.0 }, symbol: false, what: Some(what) }
+    Piece::Button {
+        text: label.into(),
+        place: Place { x: right - width, y, width, height: 30.0 },
+        symbol: false,
+        what: Some(what),
+    }
 }
 
 fn symbol(symbol: &str, x: f32, y: f32, side: f32, what: Option<What>) -> Piece {
@@ -161,7 +255,11 @@ fn symbol(symbol: &str, x: f32, y: f32, side: f32, what: Option<What>) -> Piece 
 }
 
 pub fn count_of_days(days: i64) -> String {
-    if days == 1 { "1 day".into() } else { format!("{days} days") }
+    if days == 1 {
+        "1 day".into()
+    } else {
+        format!("{days} days")
+    }
 }
 
 const BACK: &str = "\u{E76B}";
@@ -176,7 +274,10 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
     let one = |art: Art| vec![(LEFT, ART_TOP, art)];
     match kind {
         Kind::Music => {
-            let art = Art::Music { song: live.song.as_ref().map_or(0.0, |song| song.at), playing: live.song.as_ref().is_some_and(|song| song.playing) };
+            let art = Art::Music {
+                song: live.song.as_ref().map_or(0.0, |song| song.at),
+                playing: live.song.as_ref().is_some_and(|song| song.playing),
+            };
             let y = below(&art);
             let (name, artist, on) = match &live.song {
                 Some(song) => (song.title.as_str(), song.artist.as_str(), song.playing),
@@ -187,7 +288,13 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
             let can = |what| live.song.as_ref().map(|_| what);
             let (middle, y) = (WIDTH / 2.0, y + 42.0);
             pieces.push(symbol("\u{E892}", middle - 55.0, y, 30.0, can(What::Previous)));
-            pieces.push(symbol(if on { "\u{E769}" } else { "\u{E768}" }, middle - 15.0, y, 30.0, can(What::PlayOrPause)));
+            pieces.push(symbol(
+                if on { "\u{E769}" } else { "\u{E768}" },
+                middle - 15.0,
+                y,
+                30.0,
+                can(What::PlayOrPause),
+            ));
             pieces.push(symbol("\u{E893}", middle + 25.0, y, 30.0, can(What::Next)));
             if live.song.is_some() {
                 pieces.push(Piece::Area { place: whole(&art), what: What::PlayOrPause });
@@ -201,7 +308,11 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
             pieces.push(Piece::Area { place: whole(&art), what: What::Shake });
             if let Some(town) = state.town.as_ref().filter(|_| live.typing != Some(Field::Town)) {
                 let (degrees, name, range) = match (&live.weather, known) {
-                    (_, Some(weather)) => (format!("{:.0}°", weather.now), weather.name, format!("{:.0}° to {:.0}°", weather.low, weather.high)),
+                    (_, Some(weather)) => (
+                        format!("{:.0}°", weather.now),
+                        weather.name,
+                        format!("{:.0}° to {:.0}°", weather.low, weather.high),
+                    ),
                     (Report::Offline, _) => ("–".into(), "No connection", "Trying again soon".into()),
                     _ => ("–".into(), "Looking outside", String::new()),
                 };
@@ -226,8 +337,27 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
             let (left, running) = (state.focus.left(live.now), state.focus.ends_at.is_some());
             let art = Art::Focus { done: state.focus.done(live.now), running };
             let y = below(&art);
-            pieces.push(text(if left == 0 { "Built!".into() } else { format!("{:02}:{:02}", left / 60, left % 60) }, y - 1.0, 24.0).bold());
-            pieces.push(button(if left == 0 { "Again" } else if running { "Pause" } else { "Start" }, RIGHT, y + 2.0, 62.0, What::StartOrPause));
+            pieces.push(
+                text(
+                    if left == 0 { "Built!".into() } else { format!("{:02}:{:02}", left / 60, left % 60) },
+                    y - 1.0,
+                    24.0,
+                )
+                .bold(),
+            );
+            pieces.push(button(
+                if left == 0 {
+                    "Again"
+                } else if running {
+                    "Pause"
+                } else {
+                    "Start"
+                },
+                RIGHT,
+                y + 2.0,
+                62.0,
+                What::StartOrPause,
+            ));
             Card { height: y + 32.0 + BOTTOM, pieces, art: one(art) }
         }
         Kind::Usage => {
@@ -238,7 +368,11 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
                 (Some(left), Some((_, resets_at))) => {
                     let minutes = (resets_at - live.now).max(0) / 60;
                     pieces.push(text(format!("{left:.0}% left"), y, 20.0).bold());
-                    let time = if minutes >= 60 { format!("{}h {}m", minutes / 60, minutes % 60) } else { format!("{minutes}m") };
+                    let time = if minutes >= 60 {
+                        format!("{}h {}m", minutes / 60, minutes % 60)
+                    } else {
+                        format!("{minutes}m")
+                    };
                     pieces.push(text(format!("Resets in {time}"), y + 28.0, SMALL_TEXT).colored(FAINT));
                 }
                 _ => {
@@ -253,7 +387,15 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
             let art = Art::Buddy(Mood { asleep, looks: live.looks, hop: live.hop });
             let y = below(&art);
             let worried = live.battery.as_ref().is_some_and(|battery| battery.percent < 20 && !battery.plugged_in);
-            let says = if live.hop > 0 { "Happy!" } else if worried { "Worried about the battery" } else if asleep { "Fast asleep. Shh." } else { "Following your mouse" };
+            let says = if live.hop > 0 {
+                "Happy!"
+            } else if worried {
+                "Worried about the battery"
+            } else if asleep {
+                "Fast asleep. Shh."
+            } else {
+                "Following your mouse"
+            };
             pieces.push(text(says, y, TEXT));
             pieces.push(Piece::Area { place: whole(&art), what: What::Pet });
             Card { height: y + 18.0 + BOTTOM, pieces, art: one(art) }
@@ -266,13 +408,27 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
                 if live.typing == Some(Field::Task(i)) {
                     pieces.push(typing_at(Field::Task(i), LEFT + 24.0, y + 2.0, task.name.clone(), ""));
                 } else {
-                    pieces.push(Piece::Area { place: Place { x: LEFT, y, width: INSIDE, height: ROW }, what: What::Task(i) });
-                    pieces.push(text(task.name.clone(), y + 5.0, TEXT).within(LEFT + 24.0, INSIDE - 24.0).colored(if task.done { FAINT } else { LIGHT }));
+                    pieces.push(Piece::Area {
+                        place: Place { x: LEFT, y, width: INSIDE, height: ROW },
+                        what: What::Task(i),
+                    });
+                    pieces.push(
+                        text(task.name.clone(), y + 5.0, TEXT)
+                            .within(LEFT + 24.0, INSIDE - 24.0)
+                            .colored(if task.done { FAINT } else { LIGHT }),
+                    );
                 }
                 y += ROW;
             }
             if state.tasks.len() < MOST_TASKS {
-                pieces.push(Piece::Text { text: "+".into(), place: Place { x: LEFT, y: y + 3.0, width: 15.0, height: 20.0 }, size: 15.0, bold: false, color: FAINT, align: Align::Middle });
+                pieces.push(Piece::Text {
+                    text: "+".into(),
+                    place: Place { x: LEFT, y: y + 3.0, width: 15.0, height: 20.0 },
+                    size: 15.0,
+                    bold: false,
+                    color: FAINT,
+                    align: Align::Middle,
+                });
                 pieces.push(typing_at(Field::NewTask, LEFT + 24.0, y + 2.0, String::new(), "Add a task"));
                 y += ROW;
             }
@@ -286,7 +442,10 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
                 if live.typing == Some(Field::Habit(i)) {
                     pieces.push(typing(Field::Habit(i), y - 3.0, habit.name.clone(), ""));
                 } else {
-                    pieces.push(Piece::Area { place: Place { x: LEFT, y, width: INSIDE, height: 60.0 }, what: What::Habit(i) });
+                    pieces.push(Piece::Area {
+                        place: Place { x: LEFT, y, width: INSIDE, height: 60.0 },
+                        what: What::Habit(i),
+                    });
                     pieces.push(text(habit.name.clone(), y, SMALL_TEXT).within(LEFT, INSIDE - 85.0));
                     let says = if streak == 0 { "Not yet today".into() } else { count_of_days(streak as i64) };
                     pieces.push(text(says, y, SMALL_TEXT).within(RIGHT - 85.0, 85.0).colored(FAINT).to(Align::Right));
@@ -311,11 +470,19 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
             let cell = |day: i64| (first..first + length).contains(&day).then(|| (day - first + before) as i32);
             let rows = ((before + length + 6) / 7) as i32;
             pieces = vec![title(&dates::month_and_year(first)).within(LEFT, INSIDE - 52.0)];
-            pieces.push(Piece::Area { place: Place { x: LEFT, y: 10.0, width: INSIDE - 52.0, height: 22.0 }, what: What::ThisMonth });
+            pieces.push(Piece::Area {
+                place: Place { x: LEFT, y: 10.0, width: INSIDE - 52.0, height: 22.0 },
+                what: What::ThisMonth,
+            });
             pieces.push(symbol(BACK, RIGHT - 50.0, 9.0, 24.0, Some(What::Months(-1))));
             pieces.push(symbol(FORTH, RIGHT - 24.0, 9.0, 24.0, Some(What::Months(1))));
             for i in 0..7 {
-                pieces.push(text(dates::weekday_name((start + i) % 7), 37.0, 10.0).within(LEFT + i as f32 * CELL, CELL).colored(FAINT).to(Align::Middle));
+                pieces.push(
+                    text(dates::weekday_name((start + i) % 7), 37.0, 10.0)
+                        .within(LEFT + i as f32 * CELL, CELL)
+                        .colored(FAINT)
+                        .to(Align::Middle),
+                );
             }
             for day in first..first + length {
                 let cell = day - first + before;
@@ -324,14 +491,32 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
                 pieces.push(number.within(LEFT + (cell % 7) as f32 * CELL, CELL).colored(color).to(Align::Middle));
             }
             let over = before as i32..(live.today - first).clamp(0, length) as i32 + before as i32;
-            let art = Art::Calendar { rows, over, today: cell(live.today), marked: state.is_shown(Kind::Countdown).then(|| cell(state.countdown(live.today).day)).flatten() };
+            let art = Art::Calendar {
+                rows,
+                over,
+                today: cell(live.today),
+                marked: state.is_shown(Kind::Countdown).then(|| cell(state.countdown(live.today).day)).flatten(),
+            };
             Card { height: GRID + rows as f32 * CELL + 10.0, pieces, art: vec![(LEFT, GRID, art)] }
         }
         Kind::Note => {
             const ABOVE: f32 = (art::NOTE_ABOVE + 4) as f32 * PIXEL;
             let height = ((ABOVE + live.note_height + 15.0) / PIXEL).ceil().max(36.0) as i32;
-            let inside = Place { x: LEFT + 13.0, y: 32.0 + ABOVE, width: INSIDE - 26.0, height: height as f32 * PIXEL - ABOVE - 12.0 };
-            pieces.push(Piece::Typing { field: Field::Note, place: inside, size: 14.0, bold: true, color: ON_WOOD, text: state.note.clone(), hint: "Write something here" });
+            let inside = Place {
+                x: LEFT + 13.0,
+                y: 32.0 + ABOVE,
+                width: INSIDE - 26.0,
+                height: height as f32 * PIXEL - ABOVE - 12.0,
+            };
+            pieces.push(Piece::Typing {
+                field: Field::Note,
+                place: inside,
+                size: 14.0,
+                bold: true,
+                color: ON_WOOD,
+                text: state.note.clone(),
+                hint: "Write something here",
+            });
             Card { height: 32.0 + height as f32 * PIXEL + 12.0, pieces, art: vec![(LEFT, 32.0, Art::Note { height })] }
         }
         Kind::ThisPc => {
@@ -347,16 +532,30 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
             let left = countdown.day - live.today;
             let art = Art::Countdown { way: 1.0 - left as f64 / 30.0 };
             let y = below(&art);
-            let says = match left { 0 => "Today!".into(), 1.. => count_of_days(left), _ => format!("{} ago", count_of_days(-left)) };
+            let says = match left {
+                0 => "Today!".into(),
+                1.. => count_of_days(left),
+                _ => format!("{} ago", count_of_days(-left)),
+            };
             pieces.push(Piece::Typing {
-                field: Field::Countdown, place: Place { x: LEFT, y, width: INSIDE - 92.0, height: 22.0 }, size: TEXT, bold: false, color: LIGHT, text: countdown.name, hint: "Name it",
+                field: Field::Countdown,
+                place: Place { x: LEFT, y, width: INSIDE - 92.0, height: 22.0 },
+                size: TEXT,
+                bold: false,
+                color: LIGHT,
+                text: countdown.name,
+                hint: "Name it",
             });
             pieces.push(text(says, y - 1.0, 15.0).bold().within(RIGHT - 90.0, 90.0).to(Align::Right));
             let y = y + 28.0;
             let step = |months, days| Some(What::Later { months, days });
             pieces.push(symbol("\u{E892}", LEFT, y, 24.0, step(-1, 0)));
             pieces.push(symbol(BACK, LEFT + 26.0, y, 24.0, step(0, -1)));
-            pieces.push(text(dates::short_date(countdown.day), y + 3.0, SMALL_TEXT).within(LEFT + 50.0, INSIDE - 100.0).to(Align::Middle));
+            pieces.push(
+                text(dates::short_date(countdown.day), y + 3.0, SMALL_TEXT)
+                    .within(LEFT + 50.0, INSIDE - 100.0)
+                    .to(Align::Middle),
+            );
             pieces.push(symbol(FORTH, RIGHT - 50.0, y, 24.0, step(0, 1)));
             pieces.push(symbol("\u{E893}", RIGHT - 24.0, y, 24.0, step(1, 0)));
             Card { height: y + 24.0 + BOTTOM, pieces, art: one(art) }
@@ -369,27 +568,43 @@ fn typing(field: Field, y: f32, text: String, hint: &'static str) -> Piece {
 }
 
 fn typing_at(field: Field, x: f32, y: f32, text: String, hint: &'static str) -> Piece {
-    Piece::Typing { field, place: Place { x, y, width: LEFT + INSIDE - x, height: 23.0 }, size: TEXT, bold: false, color: LIGHT, text, hint }
+    Piece::Typing {
+        field,
+        place: Place { x, y, width: LEFT + INSIDE - x, height: 23.0 },
+        size: TEXT,
+        bold: false,
+        color: LIGHT,
+        text,
+        hint,
+    }
 }
 
 impl Card {
     /// What is at this point.
     pub fn at(&self, x: f32, y: f32) -> Option<What> {
         // Buttons lie on top of larger areas.
-        self.pieces.iter().rev().find_map(|piece| match piece {
-            Piece::Button { place, what, .. } if place.contains(x, y) => *what,
-            Piece::Typing { place, field, .. } if place.contains(x, y) => Some(What::Type(*field)),
-            _ => None,
-        }).or_else(|| self.pieces.iter().find_map(|piece| match piece {
-            Piece::Area { place, what } if place.contains(x, y) => Some(*what),
-            _ => None,
-        }))
+        self.pieces
+            .iter()
+            .rev()
+            .find_map(|piece| match piece {
+                Piece::Button { place, what, .. } if place.contains(x, y) => *what,
+                Piece::Typing { place, field, .. } if place.contains(x, y) => Some(What::Type(*field)),
+                _ => None,
+            })
+            .or_else(|| {
+                self.pieces.iter().find_map(|piece| match piece {
+                    Piece::Area { place, what } if place.contains(x, y) => Some(*what),
+                    _ => None,
+                })
+            })
     }
 
     /// Where a click has to go for this.
     pub fn place_of(&self, wanted: What) -> Option<Place> {
         self.pieces.iter().find_map(|piece| match piece {
-            Piece::Button { place, what: Some(what), .. } | Piece::Area { place, what } if *what == wanted => Some(*place),
+            Piece::Button { place, what: Some(what), .. } | Piece::Area { place, what } if *what == wanted => {
+                Some(*place)
+            }
             Piece::Typing { place, field, .. } if What::Type(*field) == wanted => Some(*place),
             _ => None,
         })
@@ -411,15 +626,28 @@ mod tests {
     #[test]
     fn everything_stays_on_its_card() {
         let mut state = State { note: "Hi".into(), ..State::default() };
-        state.tasks = (0..MOST_TASKS).map(|i| crate::widget_state::Task { name: format!("Task {i}"), done: i % 2 == 0 }).collect();
+        state.tasks = (0..MOST_TASKS)
+            .map(|i| crate::widget_state::Task { name: format!("Task {i}"), done: i % 2 == 0 })
+            .collect();
         for kind in Kind::ALL {
             let card = card(kind, &state, &live());
-            let ends = card.pieces.iter().map(|piece| match piece {
-                Piece::Text { place, .. } | Piece::Button { place, .. } | Piece::Area { place, .. } | Piece::Typing { place, .. } => (place.x + place.width, place.y + place.height),
-                Piece::Tick { x, y, .. } => (x + 15.0, y + 15.0),
-            }).chain(card.art.iter().map(|(x, y, art)| (x + INSIDE, y + art.height() as f32 * PIXEL)));
+            let ends = card
+                .pieces
+                .iter()
+                .map(|piece| match piece {
+                    Piece::Text { place, .. }
+                    | Piece::Button { place, .. }
+                    | Piece::Area { place, .. }
+                    | Piece::Typing { place, .. } => (place.x + place.width, place.y + place.height),
+                    Piece::Tick { x, y, .. } => (x + 15.0, y + 15.0),
+                })
+                .chain(card.art.iter().map(|(x, y, art)| (x + INSIDE, y + art.height() as f32 * PIXEL)));
             for (right, bottom) in ends {
-                assert!(right <= WIDTH - LEFT + 0.1 && bottom <= card.height, "{kind:?}: {right}, {bottom} of {}", card.height);
+                assert!(
+                    right <= WIDTH - LEFT + 0.1 && bottom <= card.height,
+                    "{kind:?}: {right}, {bottom} of {}",
+                    card.height
+                );
             }
         }
     }
@@ -429,7 +657,13 @@ mod tests {
         let state = State { shown: vec![], ..State::default() };
         let song = Some(Song { title: "A".into(), artist: "B".into(), playing: true, at: 0.5 });
         let live = Live { song, ..live() };
-        for (kind, what) in [(Kind::Music, What::Next), (Kind::Focus, What::StartOrPause), (Kind::Calendar, What::Months(1)), (Kind::Countdown, What::Later { months: 0, days: 1 }), (Kind::Tasks, What::Type(Field::NewTask))] {
+        for (kind, what) in [
+            (Kind::Music, What::Next),
+            (Kind::Focus, What::StartOrPause),
+            (Kind::Calendar, What::Months(1)),
+            (Kind::Countdown, What::Later { months: 0, days: 1 }),
+            (Kind::Tasks, What::Type(Field::NewTask)),
+        ] {
             let card = card(kind, &state, &live);
             let place = card.place_of(what).unwrap();
             assert_eq!(card.at(place.x + place.width / 2.0, place.y + place.height / 2.0), Some(what));
@@ -442,7 +676,11 @@ mod tests {
     fn the_calendar_knows_the_days_that_are_over() {
         let find = |months| {
             let state = State { countdown: None, ..State::default() };
-            let card = card(Kind::Calendar, &State { shown: vec![crate::widget_state::Shown { kind: Kind::Countdown, spot: None }], ..state }, &Live { months, ..live() });
+            let card = card(
+                Kind::Calendar,
+                &State { shown: vec![crate::widget_state::Shown { kind: Kind::Countdown, spot: None }], ..state },
+                &Live { months, ..live() },
+            );
             let Art::Calendar { rows, over, today, marked } = card.art[0].2.clone() else { panic!() };
             (rows, over.len(), today.is_some(), marked.is_some())
         };

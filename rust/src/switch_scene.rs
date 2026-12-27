@@ -43,26 +43,71 @@ const WHEEL: f32 = 17.0;
 
 type Sprite = &'static [&'static str];
 const SNOWMAN: Sprite = &[
-    "...kkkk...", "...kkkk...", "..kkkkkk..", "...wwww...", "..wkwwkw..", "..wwoooo..", "..wwwwws..",
-    "..rrrrrr..", ".wwwwrrws.", "bwwkwrrwwb", "wwwwwwwwws", "wwwkwwwwss", ".wwwwwwss.",
+    "...kkkk...",
+    "...kkkk...",
+    "..kkkkkk..",
+    "...wwww...",
+    "..wkwwkw..",
+    "..wwoooo..",
+    "..wwwwws..",
+    "..rrrrrr..",
+    ".wwwwrrws.",
+    "bwwkwrrwwb",
+    "wwwwwwwwws",
+    "wwwkwwwwss",
+    ".wwwwwwss.",
 ];
 const PINE: Sprite = &[
-    "....w....", "...wee...", "..weeee..", "...eee...", "..wweee..", ".weeeeee.", "...eee...", ".wweeeee.",
-    "weeeeeeee", "....b....", "....b....",
+    "....w....",
+    "...wee...",
+    "..weeee..",
+    "...eee...",
+    "..wweee..",
+    ".weeeeee.",
+    "...eee...",
+    ".wweeeee.",
+    "weeeeeeee",
+    "....b....",
+    "....b....",
 ];
 const FLOWER: Sprite = &[".r.", "ryr", ".r.", ".G.", "GG."];
 const ENGINE: Sprite = &[
-    "....kkkk............", "....kkkk....yy......", ".....kk.....yy..rrrrrrr", ".....kk....kkkk.riiiiir",
-    ".....kk....kkkk.riiiiir", "..rrrrrrrrrrrrrrriiiiir", ".rrrrrrrrrrrrrrrrrrrrrr", "yrrrrrrrrrrrrrrrrrrrrrr",
-    "yrrroooooooooooooooooor", ".rrroooooooooooooooooor", "kkkkkkkkkkkkkkkkkkkkkkk",
+    "....kkkk............",
+    "....kkkk....yy......",
+    ".....kk.....yy..rrrrrrr",
+    ".....kk....kkkk.riiiiir",
+    ".....kk....kkkk.riiiiir",
+    "..rrrrrrrrrrrrrrriiiiir",
+    ".rrrrrrrrrrrrrrrrrrrrrr",
+    "yrrrrrrrrrrrrrrrrrrrrrr",
+    "yrrroooooooooooooooooor",
+    ".rrroooooooooooooooooor",
+    "kkkkkkkkkkkkkkkkkkkkkkk",
 ];
 
 fn color(c: u8) -> u32 {
     match c {
-        b'w' => 0xfff6f8fc, b's' => 0xffc3d0e2, b'i' => 0xffa9cdec, b'k' => 0xff2b2f38, b'o' => 0xffe8804a, b'r' => 0xffd9573f,
-        b'e' => 0xff2f6b4a, b'b' => 0xff6e4536, b'B' => 0xff523126, b'a' => 0xff93654a, b'p' => 0xfff7b6cc, b'q' => 0xffe58bae,
-        b'l' => 0xffffe3ec, b'Q' => 0xffc4648f, b'g' => 0xff6cc24a, b'G' => 0xff3f8f35, b'd' => 0xff8a5a3a, b'D' => 0xff6b432a,
-        b'y' => 0xfff4c542, b't' => 0xff9aa3ad, b'T' => 0xff6f7882,
+        b'w' => 0xfff6f8fc,
+        b's' => 0xffc3d0e2,
+        b'i' => 0xffa9cdec,
+        b'k' => 0xff2b2f38,
+        b'o' => 0xffe8804a,
+        b'r' => 0xffd9573f,
+        b'e' => 0xff2f6b4a,
+        b'b' => 0xff6e4536,
+        b'B' => 0xff523126,
+        b'a' => 0xff93654a,
+        b'p' => 0xfff7b6cc,
+        b'q' => 0xffe58bae,
+        b'l' => 0xffffe3ec,
+        b'Q' => 0xffc4648f,
+        b'g' => 0xff6cc24a,
+        b'G' => 0xff3f8f35,
+        b'd' => 0xff8a5a3a,
+        b'D' => 0xff6b432a,
+        b'y' => 0xfff4c542,
+        b't' => 0xff9aa3ad,
+        b'T' => 0xff6f7882,
         _ => unreachable!("no color {}", c as char),
     }
 }
@@ -85,12 +130,25 @@ pub struct Sign {
 
 impl Sign {
     pub fn new(window: Window, title: String, icon: Option<Arc<Icon>>) -> Self {
-        Sign { window, title, icon, has_picture: false, growth: 0.0, place: Place::default(), picture: Place::default(), light: 1.0 }
+        Sign {
+            window,
+            title,
+            icon,
+            has_picture: false,
+            growth: 0.0,
+            place: Place::default(),
+            picture: Place::default(),
+            light: 1.0,
+        }
     }
 }
 
 /// Square pixels, each a few units wide.
-struct Pixels { width: i32, height: i32, colors: Vec<u32> }
+struct Pixels {
+    width: i32,
+    height: i32,
+    colors: Vec<u32>,
+}
 
 impl Pixels {
     fn new(width: i32, height: i32) -> Self {
@@ -118,16 +176,33 @@ impl Pixels {
     }
 
     fn draw(&self, pen: &Pen, x: f32, y: f32, cell: f32) -> Result<()> {
-        pen.picture(&self.colors, self.width, self.height, place(x, y, self.width as f32 * cell, self.height as f32 * cell), true)
+        pen.picture(
+            &self.colors,
+            self.width,
+            self.height,
+            place(x, y, self.width as f32 * cell, self.height as f32 * cell),
+            true,
+        )
     }
 }
 
 /// A bit of snow or a petal that flies off.
-struct Bit { x: f32, y: f32, speed_x: f32, speed_y: f32, life: f32, color: u32, size: f32 }
+struct Bit {
+    x: f32,
+    y: f32,
+    speed_x: f32,
+    speed_y: f32,
+    life: f32,
+    color: u32,
+    size: f32,
+}
 
 /// Something that is pulled towards its goal, a little past it and back.
 #[derive(Clone, Copy, Default)]
-struct Spring { value: f32, speed: f32 }
+struct Spring {
+    value: f32,
+    speed: f32,
+}
 
 impl Spring {
     fn at(value: f32) -> Self {
@@ -167,11 +242,16 @@ impl SwitchScene {
     /// Starts with this sign already chosen, before anything shows. The height is in units.
     pub fn new(kind: SceneKind, signs: Vec<Sign>, chosen: usize, height: f32) -> Self {
         let scenery = match kind {
-            SceneKind::Snow => Scenery::Trail { ground: snowy_ground(), snowman: Pixels::of(SNOWMAN, 10), at: Spring::default() },
+            SceneKind::Snow => {
+                Scenery::Trail { ground: snowy_ground(), snowman: Pixels::of(SNOWMAN, 10), at: Spring::default() }
+            }
             SceneKind::CherryBlossom => Scenery::Branch { blossoms: blossoming_branch(), angles: vec![] },
-            SceneKind::Grass => Scenery::Train { rails: rails(), engine: Pixels::of(ENGINE, 23), middle: Spring::default() },
+            SceneKind::Grass => {
+                Scenery::Train { rails: rails(), engine: Pixels::of(ENGINE, 23), middle: Spring::default() }
+            }
         };
-        let mut scene = SwitchScene { signs, chosen, presence: 0.0, height, scenery, bits: vec![], random: Cell::new(0x9E37_79B9) };
+        let mut scene =
+            SwitchScene { signs, chosen, presence: 0.0, height, scenery, bits: vec![], random: Cell::new(0x9E37_79B9) };
         scene.settle();
         scene.place_signs();
         scene
@@ -197,7 +277,12 @@ impl SwitchScene {
             Scenery::Trail { .. } => self.scatter(x, ground - 4.0, -direction * 40.0, -60.0, CELL, &[SNOW]),
             Scenery::Branch { angles, .. } => {
                 for (i, angle) in angles.iter_mut().enumerate() {
-                    angle.speed -= direction * match i.abs_diff(index) { 0 => 0.9, 1 => 0.6, _ => 0.25 };
+                    angle.speed -= direction
+                        * match i.abs_diff(index) {
+                            0 => 0.9,
+                            1 => 0.6,
+                            _ => 0.25,
+                        };
                 }
                 self.scatter(x, 80.0, -direction * 30.0, 110.0, 8.0, &[PETAL, DARK_PETAL]);
             }
@@ -220,7 +305,11 @@ impl SwitchScene {
     }
 
     fn goal(&self, index: usize) -> f32 {
-        if index == self.chosen { 1.0 } else { 0.0 }
+        if index == self.chosen {
+            1.0
+        } else {
+            0.0
+        }
     }
 
     /// Moves everything on by this many seconds. Returns whether anything still moves.
@@ -241,16 +330,22 @@ impl SwitchScene {
             let chosen = self.chosen as f32;
             moves = match &mut self.scenery {
                 Scenery::Trail { at, .. } => at.step(chosen, 240.0, 25.0, STEP),
-                Scenery::Branch { angles, .. } => angles.iter_mut().filter_map(|angle| angle.step(0.0, 70.0, 3.6, STEP).then_some(())).count() > 0,
+                Scenery::Branch { angles, .. } => {
+                    angles.iter_mut().filter_map(|angle| angle.step(0.0, 70.0, 3.6, STEP).then_some(())).count() > 0
+                }
                 Scenery::Train { middle, .. } => middle.step(chosen, 170.0, 21.0, STEP),
             };
         }
         for bit in &mut self.bits {
-            (bit.x, bit.y, bit.life) = (bit.x + bit.speed_x * seconds, bit.y + bit.speed_y * seconds, bit.life - seconds);
+            (bit.x, bit.y, bit.life) =
+                (bit.x + bit.speed_x * seconds, bit.y + bit.speed_y * seconds, bit.life - seconds);
         }
         self.bits.retain(|bit| bit.life > 0.0);
         self.place_signs();
-        moves || !self.bits.is_empty() || self.presence != 1.0 || (0..self.signs.len()).any(|i| self.signs[i].growth != self.goal(i))
+        moves
+            || !self.bits.is_empty()
+            || self.presence != 1.0
+            || (0..self.signs.len()).any(|i| self.signs[i].growth != self.goal(i))
     }
 
     pub fn sign_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -286,7 +381,11 @@ impl SwitchScene {
         }
         // In a row: the chosen one is big, the others share what is left of the width.
         let others = self.signs.len() as f32 - 1.0;
-        let small = if others == 0.0 { SMALL_SIGN } else { SMALL_SIGN.min((SCREEN_WIDTH - 2.0 * SIDE_MARGIN - BIG_SIGN) / others - GAP) };
+        let small = if others == 0.0 {
+            SMALL_SIGN
+        } else {
+            SMALL_SIGN.min((SCREEN_WIDTH - 2.0 * SIDE_MARGIN - BIG_SIGN) / others - GAP)
+        };
         let grown: f32 = self.signs.iter().map(|sign| sign.growth).sum();
         let mut x = (SCREEN_WIDTH - self.signs.len() as f32 * small - grown * (BIG_SIGN - small) - others * GAP) / 2.0;
         for i in 0..self.signs.len() {
@@ -345,7 +444,12 @@ impl SwitchScene {
                 for (i, sign) in self.signs.iter().enumerate() {
                     let knot = middle(sign.place) + angles[i].value.sin() * rope_length(i, sign.growth);
                     for side in [-1.0, 1.0] {
-                        pen.line((knot, knot_height(knot)), (middle(sign.place) + side * sign.place.width * 0.32, sign.place.y), 2.5, ROPE)?;
+                        pen.line(
+                            (knot, knot_height(knot)),
+                            (middle(sign.place) + side * sign.place.width * 0.32, sign.place.y),
+                            2.5,
+                            ROPE,
+                        )?;
                     }
                     self.draw_sign(pen, graphics, i)?;
                 }
@@ -373,7 +477,9 @@ impl SwitchScene {
         let last = self.signs.len() - 1;
         let from = (at.floor().max(0.0) as usize).min(last);
         let part = at - from as f32;
-        let x = middle(self.signs[from].place) * (1.0 - part) + middle(self.signs[(from + 1).min(last)].place) * part + 12.0;
+        let x = middle(self.signs[from].place) * (1.0 - part)
+            + middle(self.signs[(from + 1).min(last)].place) * part
+            + 12.0;
         snowman.draw(pen, x, ground + 8.0 - 13.0 * CELL - (at - at.round()).abs() * 70.0, CELL)?;
         for (i, sign) in self.signs.iter().enumerate() {
             self.draw_sign(pen, graphics, i)?;
@@ -386,12 +492,14 @@ impl SwitchScene {
 
     fn draw_train(&self, pen: &Pen, graphics: &Graphics, rails: &Pixels, engine: &Pixels, middle: f32) -> Result<()> {
         let rail = self.car_top() + 214.0;
-        let wheel = |x: f32| pen.turned(-middle * CAR_STEP / WHEEL, (x, rail - WHEEL), |pen| {
-            pen.circle((0.0, 0.0), WHEEL, IRON)?;
-            pen.circle((0.0, 0.0), WHEEL - 5.0, STEEL)?;
-            pen.fill(place(3.0 - WHEEL, -2.0, 2.0 * WHEEL - 6.0, 4.0), 0.0, IRON)?;
-            pen.fill(place(-2.0, 3.0 - WHEEL, 4.0, 2.0 * WHEEL - 6.0), 0.0, IRON)
-        });
+        let wheel = |x: f32| {
+            pen.turned(-middle * CAR_STEP / WHEEL, (x, rail - WHEEL), |pen| {
+                pen.circle((0.0, 0.0), WHEEL, IRON)?;
+                pen.circle((0.0, 0.0), WHEEL - 5.0, STEEL)?;
+                pen.fill(place(3.0 - WHEEL, -2.0, 2.0 * WHEEL - 6.0, 4.0), 0.0, IRON)?;
+                pen.fill(place(-2.0, 3.0 - WHEEL, 4.0, 2.0 * WHEEL - 6.0), 0.0, IRON)
+            })
+        };
         rails.draw(pen, 0.0, rail - 8.0 * CELL, CELL)?;
         let front = self.car_x(0) - 23.0 * ENGINE_CELL - 18.0;
         if front + CAR_STEP > 0.0 {
@@ -410,7 +518,8 @@ impl SwitchScene {
                 pen.fill(place(x + CAR_WIDTH - 4.0, rail - 34.0, 26.0, 7.0), 0.0, IRON)?;
             }
             pen.fill(place(x + 10.0, rail - 32.0, CAR_WIDTH - 20.0, 10.0), 0.0, IRON)?;
-            let (body, roof) = (place(x, top - 4.0, CAR_WIDTH, 190.0), place(x - 6.0, top - 14.0, CAR_WIDTH + 12.0, 14.0));
+            let (body, roof) =
+                (place(x, top - 4.0, CAR_WIDTH, 190.0), place(x - 6.0, top - 14.0, CAR_WIDTH + 12.0, 14.0));
             pen.fill(body, 8.0, CAR_COLORS[i % CAR_COLORS.len()])?;
             pen.fill(roof, 5.0, ROOF)?;
             pen.fill(place(x, top + 176.0, CAR_WIDTH, 4.0), 0.0, SHINE)?;
@@ -475,8 +584,13 @@ impl SwitchScene {
     fn scatter(&mut self, x: f32, y: f32, speed_x: f32, speed_y: f32, size: f32, colors: &[u32]) {
         for i in 0..5 {
             let bit = Bit {
-                x: x + self.spread(30.0), y, speed_x: speed_x + self.spread(25.0), speed_y: speed_y + self.spread(20.0),
-                life: 0.8 + self.spread(0.3), color: colors[i % colors.len()], size,
+                x: x + self.spread(30.0),
+                y,
+                speed_x: speed_x + self.spread(25.0),
+                speed_y: speed_y + self.spread(20.0),
+                life: 0.8 + self.spread(0.3),
+                color: colors[i % colors.len()],
+                size,
             };
             self.bits.push(bit);
         }
@@ -524,7 +638,11 @@ fn middle(place: Place) -> f32 {
 }
 
 fn approach(value: f32, goal: f32, part: f32) -> f32 {
-    if (goal - value).abs() < 0.004 { goal } else { value + (goal - value) * part }
+    if (goal - value).abs() < 0.004 {
+        goal
+    } else {
+        value + (goal - value) * part
+    }
 }
 
 fn rope_length(index: usize, growth: f32) -> f32 {
@@ -552,10 +670,26 @@ fn snowy_ground() -> Pixels {
     let mut art = Pixels::new(232, 34);
     for x in 0..232 {
         let from_end = x.min(231 - x);
-        let top = surface(x) + match from_end { 0 => 4, 1 => 2, 2 => 1, _ => 0 };
+        let top = surface(x)
+            + match from_end {
+                0 => 4,
+                1 => 2,
+                2 => 1,
+                _ => 0,
+            };
         let bottom = 27 + if from_end < 3 { -1 } else { ICICLES[x as usize % 13] };
         for y in top..=bottom {
-            art.dot(x, y, if y > 27 { b'i' } else if y > 25 { b's' } else { b'w' });
+            art.dot(
+                x,
+                y,
+                if y > 27 {
+                    b'i'
+                } else if y > 25 {
+                    b's'
+                } else {
+                    b'w'
+                },
+            );
         }
     }
     art.sprite(PINE, 2, surface(6) + 1);
@@ -573,7 +707,19 @@ fn blossoming_branch() -> Pixels {
                     continue;
                 }
                 let shade = (x as f32 * 0.5 + y as f32) / radius as f32 + (noise % 5) as f32 * 0.12 - 0.24;
-                art.dot(middle + x, height + y, if shade < -0.6 { b'l' } else if shade < 0.1 { b'p' } else if shade < 0.65 { b'q' } else { b'Q' });
+                art.dot(
+                    middle + x,
+                    height + y,
+                    if shade < -0.6 {
+                        b'l'
+                    } else if shade < 0.1 {
+                        b'p'
+                    } else if shade < 0.65 {
+                        b'q'
+                    } else {
+                        b'Q'
+                    },
+                );
             }
         }
     }
@@ -584,7 +730,17 @@ fn blossoming_branch() -> Pixels {
     for x in 0..240 {
         let (thick, top) = ((5.0 - x as f32 / 70.0).round() as i32, branch_height(x as f32).round() as i32);
         for j in 0..thick {
-            art.dot(x, top + j, if j == 0 { b'a' } else if j < thick - 1 { b'b' } else { b'B' });
+            art.dot(
+                x,
+                top + j,
+                if j == 0 {
+                    b'a'
+                } else if j < thick - 1 {
+                    b'b'
+                } else {
+                    b'B'
+                },
+            );
         }
     }
     for (i, x) in (0..).zip([8, 31, 70, 101, 127, 158, 198, 223]) {
@@ -605,7 +761,21 @@ fn rails() -> Pixels {
         art.dot(x, 12, b'g');
         for y in 13..60 {
             let noise = noise(x, y);
-            art.dot(x, y, if y < 15 { if noise % 3 == 0 { b'g' } else { b'G' } } else if noise % 7 == 0 { b'D' } else { b'd' });
+            art.dot(
+                x,
+                y,
+                if y < 15 {
+                    if noise % 3 == 0 {
+                        b'g'
+                    } else {
+                        b'G'
+                    }
+                } else if noise % 7 == 0 {
+                    b'D'
+                } else {
+                    b'd'
+                },
+            );
         }
     }
     for x in [9, 37, 64, 98, 139, 170, 205, 231] {
@@ -647,8 +817,12 @@ mod tests {
         for kind in [SceneKind::Snow, SceneKind::CherryBlossom] {
             for count in [1, 2, 7, 25] {
                 let scene = scene(kind, count);
-                let ends: Vec<f32> = scene.signs.iter().flat_map(|sign| [sign.place.x, sign.place.x + sign.place.width]).collect();
-                assert!(ends.is_sorted() && ends[0] >= 0.0 && *ends.last().unwrap() <= SCREEN_WIDTH, "{count}: {ends:?}");
+                let ends: Vec<f32> =
+                    scene.signs.iter().flat_map(|sign| [sign.place.x, sign.place.x + sign.place.width]).collect();
+                assert!(
+                    ends.is_sorted() && ends[0] >= 0.0 && *ends.last().unwrap() <= SCREEN_WIDTH,
+                    "{count}: {ends:?}"
+                );
             }
         }
     }

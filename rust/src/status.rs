@@ -1,8 +1,11 @@
 //! Battery, network and the track that is playing.
-use windows::core::Result;
-use windows::Media::Control::{GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use windows::core::Result;
+use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSessionManager as Manager,
+    GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback,
+};
 use windows::Networking::Connectivity::{NetworkInformation, NetworkStatusChangedEventHandler};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
@@ -16,10 +19,17 @@ pub struct Battery {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Network { pub name: String, pub bars: u8, pub is_wifi: bool }
+pub struct Network {
+    pub name: String,
+    pub bars: u8,
+    pub is_wifi: bool,
+}
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Track { pub label: String, pub is_playing: bool }
+pub struct Track {
+    pub label: String,
+    pub is_playing: bool,
+}
 
 /// None on a PC without a battery.
 pub fn battery() -> Option<Battery> {
@@ -68,7 +78,11 @@ impl Media {
         let at = || -> Result<f64> {
             let line = self.0.GetCurrentSession()?.GetTimelineProperties()?;
             // Players only tell now and then, so the time since then counts too. Both are in ticks of 100 ns.
-            let since = if is_playing { crate::usage::now() * 10_000_000 + 116_444_736_000_000_000 - line.LastUpdatedTime()?.UniversalTime } else { 0 };
+            let since = if is_playing {
+                crate::usage::now() * 10_000_000 + 116_444_736_000_000_000 - line.LastUpdatedTime()?.UniversalTime
+            } else {
+                0
+            };
             let (start, end) = (line.StartTime()?.Duration, line.EndTime()?.Duration);
             Ok((line.Position()?.Duration - start + since.max(0)) as f64 / (end - start) as f64)
         };
@@ -89,7 +103,10 @@ impl Media {
         if title.trim().is_empty() {
             return None;
         }
-        let is_playing = session.GetPlaybackInfo().and_then(|info| info.PlaybackStatus()).is_ok_and(|status| status == Playback::Playing);
+        let is_playing = session
+            .GetPlaybackInfo()
+            .and_then(|info| info.PlaybackStatus())
+            .is_ok_and(|status| status == Playback::Playing);
         Some((title, artist, is_playing))
     }
 
