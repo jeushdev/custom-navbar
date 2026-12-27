@@ -13,4 +13,4 @@ back after a restart. "No, keep both" leaves Windows as it is.
 
 **Stays as it is:** how the setup looks, the Customize window, and the settings of people who already use the dock.
 
-**Now:** built on `one-question`, waiting for the check.
+**Now:** built on `one-question`, checked, waiting to be merged and tried by the owner.
