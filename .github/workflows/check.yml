@@ -29,3 +29,5 @@ jobs:
       # The tests with real docks need a desktop with glass, so they only run on a PC.
       - name: Check the style, the code, the quick tests and the documents
         run: ./_tools/check.ps1 -Quick
+      - name: Build the installer
+        run: ./rust/installer/build.ps1
