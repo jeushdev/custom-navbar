@@ -15,7 +15,7 @@ pub const PROGRAM: &str = "dockcraft.exe";
 const RUN: &str = r"Microsoft\Windows\CurrentVersion\Run";
 const APPS: &str = r"Microsoft\Windows\CurrentVersion\Uninstall\Dockcraft";
 /// All that the dock writes beside its settings.
-const OWN_FILES: [&str; 5] = ["settings.json", "widgets.json", "widgets.unreadable.json", "claude-usage.json", claude_code::KEPT];
+const OWN_FILES: [&str; 6] = ["settings.json", "settings.unreadable.json", "widgets.json", "widgets.unreadable.json", "claude-usage.json", claude_code::KEPT];
 
 /// Where everything goes. Tests have places of their own.
 #[derive(Clone, Debug)]

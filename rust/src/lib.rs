@@ -31,6 +31,7 @@ pub mod power;
 pub mod quick_settings;
 pub mod recent;
 pub mod registry;
+pub mod saved;
 pub mod scene;
 pub mod scenery;
 pub mod search;

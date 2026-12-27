@@ -1,5 +1,6 @@
 //! What the person chose, in the same file and format as the C# dock, so that either one can take over from the other.
 use crate::look::{Look, Piece};
+use crate::saved;
 use crate::scene::{DockEdge, SceneKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -107,14 +108,11 @@ impl Settings {
 
     /// The person's settings, or the usual ones if there is no readable file.
     pub fn load(file: &Path) -> Self {
-        std::fs::read(file).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
+        saved::load(file)
     }
 
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
-        if let Some(folder) = file.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        std::fs::write(file, serde_json::to_vec(self)?)
+        saved::save(self, file)
     }
 }
 
@@ -188,7 +186,15 @@ mod tests {
     }
 
     #[test]
-    fn uses_the_usual_settings_for_a_missing_file() {
+    fn keeps_a_copy_of_settings_it_cannot_read() {
         assert_eq!(Settings::load(Path::new("no such file")), Settings::default());
+        let folder = std::env::temp_dir().join(format!("dockcraft-unreadable-{}", std::process::id()));
+        let file = folder.join("settings.json");
+        Settings { hide_taskbar: true, ..Settings::default() }.save(&file).unwrap();
+        assert!(Settings::load(&file).hide_taskbar);
+        std::fs::write(&file, "{ broken").unwrap();
+        assert_eq!(Settings::load(&file), Settings::default());
+        assert_eq!(std::fs::read_to_string(folder.join("settings.unreadable.json")).unwrap(), "{ broken");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

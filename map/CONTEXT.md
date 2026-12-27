@@ -8,7 +8,7 @@ this map. Checked on 2026-12-27, with the pop-ups in it.
 - **Panel**: `panel.rs` is the Start panel, `status_panel.rs` the battery and quick settings.
 - **Card**: `card.rs` is a piece of glass with its own window, `widget_cards.rs` says what is on a desktop widget.
 - **Scene**: `scene.rs` draws it, `scenery.rs` makes it grow and move, `switch_scene.rs` is what Alt+Tab shows.
-- **Settings**: `settings.rs` keeps the dock's choices, `quick_settings.rs` changes Windows, `pages.rs` lists pages of Windows Settings.
+- **Settings**: `settings.rs` keeps the dock's choices, `saved.rs` writes them to a file safely, `quick_settings.rs` changes Windows, `pages.rs` lists pages of Windows Settings.
 
 ## The Rust dock: in force
 
@@ -27,7 +27,7 @@ Paths are in `rust/src/`. "Also moves" is the first ring only.
 | Status bar and its panel | `status_bar.rs`, `status_panel.rs`, `status_art.rs`, `card.rs`, `quick_settings.rs`, `dock/status_area.rs` | `card.rs` is also the installer's window. The dock leaves out what the bar shows |
 | Pop-ups of Windows, and menus for devices, languages, recent files and Start | `flyouts.rs`, `devices.rs`, `languages.rs`, `recent.rs`, `system_menu.rs` | They open from the dock and the status bar: `dock.rs`, `dock/status_area.rs`, `status_panel.rs`. `flyouts.rs` finds the pop-ups by names inside Windows, which an update of Windows can change |
 | Desktop widgets | `widgets.rs`, `widget_cards.rs`, `widget_art.rs`, `widget_readings.rs`, `widget_state.rs` | A new one needs a `Kind`, a card and a drawing, and a menu entry comes with it. Names in `widget_state.rs` are in people's saved files |
-| Choices | `settings.rs`, `look.rs`, `customize.rs` | Names in `settings.rs` and `look.rs` are in people's saved files, so renaming one loses their choice. New choices need a row in `customize.rs` |
+| Choices | `settings.rs`, `saved.rs`, `look.rs`, `customize.rs` | Names in `settings.rs` and `look.rs` are in people's saved files, so renaming one loses their choice. New choices need a row in `customize.rs` |
 | Installing | `install.rs`, `install_window.rs`, `claude_code.rs`, `registry.rs`, `main.rs`, `rust/installer/` | Other programs' settings and the registry. Flags in `main.rs` are used by tests, the installer and people's saved settings |
 | Tests | `testing.rs`, `rust/tests/` | `dock.rs` and `widgets.rs` answer its messages. `measure.rs` and the installer's test use it too |
 

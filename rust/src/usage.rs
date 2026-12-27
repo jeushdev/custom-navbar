@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use crate::claude_code;
 use crate::dates::{date_of, day_number};
+use crate::saved;
 use crate::watch::local_time;
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -49,9 +50,7 @@ pub fn save_from_status_line(next: Option<&str>, file: &Path) {
     }
     let Some(usage) = parse_status_line(&text) else { return };
     let saved = Saved { used_percent: usage.used_percent, resets_at: written(usage.resets_at) };
-    if let (Some(folder), Ok(text)) = (file.parent(), serde_json::to_vec(&saved)) {
-        let _ = std::fs::create_dir_all(folder).and_then(|_| std::fs::write(file, text)); // The next reading comes soon.
-    }
+    let _ = saved::save(&saved, file); // The next reading comes soon.
     if kept.is_some() {
         return; // The person's own status line stays as they made it.
     }

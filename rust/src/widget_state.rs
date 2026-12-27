@@ -1,5 +1,6 @@
 //! What the desktop widgets remember: which ones show and where, and everything the person typed or ticked.
 use crate::dates::{date_of, day_number};
+use crate::saved;
 use crate::widget_art::HABIT_DAYS;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -165,23 +166,12 @@ impl Default for State {
 }
 
 impl State {
-    /// Keeps a copy of a file that it cannot read, because the next save replaces the file.
     pub fn load(file: &Path) -> Self {
-        let Ok(text) = std::fs::read(file) else { return State::default() };
-        serde_json::from_slice(&text).unwrap_or_else(|_| {
-            let _ = std::fs::copy(file, file.with_extension("unreadable.json"));
-            State::default()
-        })
+        saved::load(file)
     }
 
-    /// Replaces the file in one step, so that a crash cannot leave half of it.
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
-        if let Some(folder) = file.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        let new = file.with_extension("new");
-        std::fs::write(&new, serde_json::to_vec(self)?)?;
-        std::fs::rename(new, file)
+        saved::save(self, file)
     }
 
     pub fn is_shown(&self, kind: Kind) -> bool {
