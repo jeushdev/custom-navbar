@@ -1,5 +1,5 @@
 ---
-status: check
+status: done
 branch: scene-maker
 started: 2026-12-27
 ---
@@ -16,6 +16,6 @@ give it to somebody else as a file.
 **Stays as it is:** snow, grass and cherry blossom, pixel for pixel. `rust/tests/pictures.rs` and `rust/tests/scenes.rs` compare
 them with how they were.
 
-**Now:** built, and tried on test docks out of sight. It waits to be merged and installed.
+**Now:** on `main` and in the installed dock since 2026-12-27.
 
 **Only the owner can try:** whether it is easy, and a request in the AI chat they use.
