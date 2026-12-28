@@ -10,9 +10,6 @@ smooth-*/
 
 # Pictures stay out unless listed here, because they can show private windows and files
 screenshots/*
-!screenshots/cherry-blossom-options.png
-!screenshots/scenes-on-each-edge.png
-!screenshots/scenery-grows.gif
 !screenshots/hero.gif
 !screenshots/scenes.png
 !screenshots/edges.png

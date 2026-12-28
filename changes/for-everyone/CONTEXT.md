@@ -15,4 +15,4 @@ that only needs to be published.
 
 **Now:** on `main` and in the installed dock since 2026-12-27, with the new README.
 
-**Only the owner can do:** make the repository and the download public, and try it with a second screen and with Narrator.
+**Only the owner can do:** publish a download, and try the dock with a second screen and with Narrator.

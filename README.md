@@ -26,6 +26,8 @@ Grab the dock and pull. It stretches, lets go, and settles on another edge or an
 
 ![The dock at the bottom, the top, the left and the right](screenshots/edges.png)
 
+The status bar moves too. Drag it to the bottom right, the top right or the top middle.
+
 **On the dock:** your apps · music controls · background apps · USB devices
 
 **Out of the way:** it slides off when a window needs the space. Touch the edge and it's back.
@@ -82,7 +84,7 @@ You need Windows 11 and [Rust](https://rustup.rs) 1.88 or newer.
 cargo run --release --manifest-path rust/Cargo.toml --bin dockcraft
 ```
 
-A short setup asks how your dock should look. Your keys and your taskbar stay as they are until you say otherwise. To leave, right-click an empty part of the dock and choose **Close dock**.
+A short setup first asks whether Dockcraft takes the place of the Windows taskbar, or sits above it. Then you pick your apps and the look. Your keys stay as they are until you say otherwise. To leave, right-click an empty part of the dock and choose **Close dock**.
 
 <details>
 <summary><b>Build an installer</b></summary>
