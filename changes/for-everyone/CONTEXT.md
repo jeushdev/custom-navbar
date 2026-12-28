@@ -1,5 +1,5 @@
 ---
-status: check
+status: done
 branch: for-everyone
 started: 2026-12-27
 ---

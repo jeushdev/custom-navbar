@@ -1,5 +1,5 @@
 ---
-status: release
+status: done
 branch: panel-icons
 started: 2026-12-27
 ---
@@ -12,4 +12,4 @@ bar" (2026-12-27).
 
 **Stays as it is:** what each link opens, the names for screen readers, and the menu of the bar.
 
-**Now:** approved, to be merged and installed. The owner then tries the drag with a real mouse.
+**Now:** on `main` and in the installed dock since 2026-12-29. A drag with a real mouse is still for the owner to try.
