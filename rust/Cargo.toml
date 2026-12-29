@@ -1,10 +1,10 @@
 [package]
 name = "dockcraft"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.88"
 description = "A glass dock for Windows 11 with pixel scenery, a Start panel, desktop widgets and its own Alt+Tab"
-repository = "https://github.com/jeushdev/custom-navbar"
+repository = "https://github.com/jeushdev/dockcraft"
 license = "MIT"
 publish = false
 
