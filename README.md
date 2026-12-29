@@ -8,7 +8,7 @@
 
 Your apps, Start, Alt+Tab, widgets and status bar in one place.<br>It can even take over from the taskbar.
 
-[Try it](#try-it) · [Make a scene](#or-draw-your-own) · [How it works](#under-the-snow) · [Privacy](#your-pc-stays-yours)
+[Download](#try-it) · [Make a scene](#or-draw-your-own) · [How it works](#under-the-snow) · [Privacy](#your-pc-stays-yours)
 
 Designed by jeushdev
 
@@ -78,7 +78,9 @@ Can't draw? Describe your idea, paste it into any AI chat, and paste the answer 
 
 ## Try it
 
-The download will be here soon. Until then you can build it yourself, for Windows 11.
+**[Download Dockcraft](https://github.com/jeushdev/dockcraft/releases/latest)** for Windows 11. Open the file that starts with `Dockcraft-Setup`. It needs no administrator rights.
+
+The file is not signed, so Windows may warn about an unknown publisher.
 
 A short setup first asks whether Dockcraft takes the place of the Windows taskbar, or sits above it. Then you pick your apps and the look. Your keys stay as they are until you say otherwise. To leave, right-click an empty part of the dock and choose **Close dock**. To remove it, open Windows Settings and go to **Apps**.
 
