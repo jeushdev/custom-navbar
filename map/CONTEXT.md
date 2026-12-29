@@ -41,7 +41,7 @@ Checks by hand: `rust/src/bin/facts.rs` tells what the dock finds on this PC, wi
 |---|---|
 | `csharp/` | The first version. The owner uses the Rust dock since 2026-12-27 and keeps this one as the backup. `Scene.cs` and `DockSettings.cs` are also compiled by `rust/check-scenes` |
 | `rust/trial/src/bin/measure.rs` | In force |
-| `rust/trial/src/bin/strips.rs` | In force. Draws the strips in the README from the scenery in `scene.rs`: `strips screenshots` |
+| `rust/trial/src/bin/strips.rs` | In force. Draws the title, the buttons and the strips in the README from the scenery in `scene.rs`: `strips screenshots` |
 | `_archive/rust-trial/` | The small docks of the trial that chose Rust. Nothing is built on it |
 | `screenshots/` | Pictures for the README |
 

@@ -1,16 +1,14 @@
 <div align="center">
 
-# Dockcraft
+![Dockcraft](screenshots/title.svg)
 
-**A glass dock for Windows 11, with a little world growing on top.**
-
-[![Snow, grass and cherry blossom growing on the dock, one after the other](screenshots/hero.gif)](https://cdn.jsdelivr.net/gh/jeushdev/dockcraft@main/screenshots/dockcraft-film.mp4)
-
-**[▶ Watch the film](https://cdn.jsdelivr.net/gh/jeushdev/dockcraft@main/screenshots/dockcraft-film.mp4)** · 75 seconds, with sound
+### A glass dock for Windows 11, with a little world growing on top.
 
 Your apps, Start, Alt+Tab, widgets and status bar in one place.<br>It can even take over from the taskbar.
 
-[Download](#try-it) · [Make a scene](#or-draw-your-own) · [How it works](#under-the-snow) · [Privacy](#your-pc-stays-yours)
+[![Download](screenshots/button-download.svg)](https://github.com/jeushdev/dockcraft/releases/latest) [![Watch the film](screenshots/button-film.svg)](https://cdn.jsdelivr.net/gh/jeushdev/dockcraft@main/screenshots/dockcraft-film.mp4)
+
+[![Snow, grass and cherry blossom growing on the dock, one after the other](screenshots/hero.gif)](https://cdn.jsdelivr.net/gh/jeushdev/dockcraft@main/screenshots/dockcraft-film.mp4)
 
 Designed by jeushdev
 
@@ -18,21 +16,15 @@ Designed by jeushdev
 
 ## Let it snow. Let it grow. Let it bloom.
 
-Pick snow, grass or cherry blossom. Trees grow and petals fall. The snowman in the status bar melts as your battery runs low.
+Pick a world and watch it grow. In the snow, the snowman in the status bar melts as your battery runs low.
 
 ![The dock with snow, grass and cherry blossom](screenshots/scenes.png)
 
 ## Put it anywhere
 
-Grab the dock and pull. It stretches, lets go, and settles on another edge or another screen.
+Grab the dock and pull. It stretches, lets go, and settles on another edge or another screen. When a window needs the space, it slides out of the way.
 
 ![The dock at the bottom, the top, the left and the right](screenshots/edges.png)
-
-The status bar moves too. Drag it to the bottom right, the top right or the top middle.
-
-**On the dock:** your apps · music controls · background apps · USB devices
-
-**Out of the way:** it slides off when a window needs the space. Touch the edge and it's back.
 
 ![](screenshots/strip-grass.svg)
 
@@ -56,7 +48,17 @@ Shake the snow globe. Pet the buddy. Ride a sled to New Year.
 
 ![Six widgets and the status bar](screenshots/widgets.png)
 
-There are eleven: weather, buddy, music, to do, calendar, countdown, focus timer, habits, notes, this PC and Claude usage.
+<details>
+<summary><b>Everything that fits on your desktop</b></summary>
+<br>
+
+- **Eleven widgets:** weather, buddy, music, to do, calendar, countdown, focus timer, habits, notes, this PC and Claude usage.
+- **On the dock:** your apps, music controls, background apps and USB devices.
+- **The status bar:** drag it to the bottom right, the top right or the top middle.
+
+</details>
+
+![](screenshots/strip-reef.svg)
 
 ## Make it yours
 
@@ -64,27 +66,43 @@ Size, side, corners, colors, glass. Change something and the dock changes with y
 
 ![The Customize window, with the place and size of the dock](screenshots/customize.png)
 
-![](screenshots/strip-reef.svg)
-
 ## Or draw your own
 
-1. Right-click the dock and choose **Make a scene**.
-2. Start from a coral reef, a desert or a moon base.
-3. Change the colors and the land, and draw a little friend.
-
-Can't draw? Describe your idea, paste it into any AI chat, and paste the answer back. A scene is a short text, so you can send it to a friend.
+Right-click the dock and choose **Make a scene**. Start from a coral reef, a desert or a moon base, change the land, and draw a little friend.
 
 ![The scene maker with a coral reef and an octopus](screenshots/scene-maker.png)
 
+Can't draw? Describe your idea, paste it into any AI chat, and paste the answer back. A scene is a short text, so you can send it to a friend.
+
 ![](screenshots/strip-desert.svg)
 
-## Try it
+## Move in
 
-**[Download Dockcraft](https://github.com/jeushdev/dockcraft/releases/latest)** for Windows 11. Open the file that starts with `Dockcraft-Setup`. It needs no administrator rights.
+1. **[Download Dockcraft](https://github.com/jeushdev/dockcraft/releases/latest)** and open the file that starts with `Dockcraft-Setup`. It needs no administrator rights. The file is not signed, so Windows may warn about an unknown publisher.
+2. Choose whether Dockcraft takes the place of the Windows taskbar or sits above it. Then pick your apps and the look.
 
-The file is not signed, so Windows may warn about an unknown publisher.
+Your keys stay as they are until you say otherwise.
 
-A short setup first asks whether Dockcraft takes the place of the Windows taskbar, or sits above it. Then you pick your apps and the look. Your keys stay as they are until you say otherwise. To leave, right-click an empty part of the dock and choose **Close dock**. To remove it, open Windows Settings and go to **Apps**.
+<details>
+<summary><b>Keys to know</b></summary>
+<br>
+
+| Keys | What they do |
+|---|---|
+| **Windows key** | Opens Start, if you turned that on |
+| **Alt+Tab** | Switches windows, if you turned that on. Esc cancels |
+| **Ctrl+Esc** | Opens the normal Windows Start menu |
+| **Ctrl+Alt+B** | Closes the dock and brings a hidden taskbar back |
+
+</details>
+
+<details>
+<summary><b>Moving out</b></summary>
+<br>
+
+To close it, right-click an empty part of the dock and choose **Close dock**. To remove it, open Windows Settings and go to **Apps**.
+
+</details>
 
 <details>
 <summary><b>Build it yourself</b></summary>
@@ -104,12 +122,7 @@ powershell -ExecutionPolicy Bypass -File rust/installer/build.ps1
 
 </details>
 
-| Keys | What they do |
-|---|---|
-| **Windows key** | Opens Start, if you turned that on |
-| **Alt+Tab** | Switches windows, if you turned that on. Esc cancels |
-| **Ctrl+Esc** | Opens the normal Windows Start menu |
-| **Ctrl+Alt+B** | Closes the dock and brings a hidden taskbar back |
+![](screenshots/strip-moon.svg)
 
 ## Your PC stays yours
 
@@ -117,8 +130,6 @@ powershell -ExecutionPolicy Bypass -File rust/installer/build.ps1
 - **It stays offline.** Only the weather goes online by itself, and only after you type a town. The town goes to [Open-Meteo](https://open-meteo.com).
 - **Your searches stay here,** unless you pick the web search, which opens in your browser.
 - **Your taskbar is safe.** A small helper brings it back if the dock ever crashes.
-
-![](screenshots/strip-moon.svg)
 
 ## Under the snow
 
