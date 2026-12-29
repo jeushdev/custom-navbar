@@ -4,9 +4,9 @@
 
 **A glass dock for Windows 11, with a little world growing on top.**
 
-[![Snow, grass and cherry blossom growing on the dock, one after the other](screenshots/hero.gif)](screenshots/dockcraft-film.mp4)
+[![Snow, grass and cherry blossom growing on the dock, one after the other](screenshots/hero.gif)](https://cdn.jsdelivr.net/gh/jeushdev/dockcraft@main/screenshots/dockcraft-film.mp4)
 
-**[▶ Watch the film](screenshots/dockcraft-film.mp4)** · 75 seconds, with sound
+**[▶ Watch the film](https://cdn.jsdelivr.net/gh/jeushdev/dockcraft@main/screenshots/dockcraft-film.mp4)** · 75 seconds, with sound
 
 Your apps, Start, Alt+Tab, widgets and status bar in one place.<br>It can even take over from the taskbar.
 

@@ -11,3 +11,5 @@
   files or desktop.
 - Never commit settings files, keys or anything from the owner's user folder.
 - If two rules clash, the owner's latest word wins. Change the rule here.
+- The README links to the film through jsDelivr, because GitHub doesn't play a video over 10 MB on its own page. jsDelivr can show an
+  old film for up to a day after it changes.
