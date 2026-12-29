@@ -4,7 +4,9 @@
 
 **A glass dock for Windows 11, with a little world growing on top.**
 
-![Snow growing on the dock, with two pine trees and a snowman](screenshots/hero.gif)
+[![Snow, grass and cherry blossom growing on the dock, one after the other](screenshots/hero.gif)](screenshots/dockcraft-film.mp4)
+
+**[▶ Watch the film](screenshots/dockcraft-film.mp4)** · 75 seconds, with sound
 
 Your apps, Start, Alt+Tab, widgets and status bar in one place.<br>It can even take over from the taskbar.
 
@@ -163,5 +165,7 @@ One command checks everything. It needs Python for the documents.
 Inspired by [Smooth](https://github.com/fursonek/smooth) by fursonek.<br>`_tools/links.py` is from [icm-architect](https://github.com/RinDig/icm-architect), under the MIT License.
 
 [MIT License](LICENSE): use it, change it, share it, and keep the copyright notice.
+
+The music in the film is [Pixel Funk](https://pixabay.com/music/funk-pixel-funk-586420/) from Pixabay. The MIT License does not cover it.
 
 </div>

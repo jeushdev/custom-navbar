@@ -19,6 +19,7 @@ screenshots/*
 !screenshots/scene-maker.png
 !screenshots/customize.png
 !screenshots/strip-*.svg
+!screenshots/dockcraft-film.mp4
 
 # Rust keeps source code in folders with this name
 !rust/src/bin/
