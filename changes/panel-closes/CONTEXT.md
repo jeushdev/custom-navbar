@@ -1,5 +1,5 @@
 ---
-status: check
+status: done
 branch: panel-closes
 started: 2026-12-29
 ---
@@ -14,4 +14,4 @@ that was the message for the next picture, nothing in the dock moved any more, s
 **Done when:** messages that come while the dock is busy are handled afterwards, and the panel closes on Esc, on a click outside
 and when another window comes to the front, even if Windows never gave it the keyboard.
 
-**Now:** built and tested out of sight. The owner has not tried it yet.
+**Now:** in the installed dock since 2026-12-29, tested out of sight. The owner has not tried it yet.
