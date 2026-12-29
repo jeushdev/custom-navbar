@@ -341,6 +341,21 @@ fn opens_the_start_panel_and_searches() {
     assert!(!dock.panel().open);
 }
 
+#[test]
+#[ignore = "shows docks on the screen"]
+fn closes_the_start_panel_even_if_windows_keeps_the_dock_busy() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+    let mut dock = start("busy", 0);
+    let press_start = |dock: &Driver| dock.click(dock.part(0), WM_LBUTTONDOWN, WM_LBUTTONUP);
+    for _ in 0..3 {
+        press_start(&dock);
+        dock.until("the panel opens", |dock| dock.panel().open && !dock.panel().moving);
+        dock.tell_panel(WM_KEYDOWN, VK_ESCAPE.0 as usize, (0, 0));
+        dock.ask(Test::BE_BUSY, 100); // In the middle of sliding away.
+        dock.until("the panel is gone", |dock| !dock.panel().open && !dock.panel().moving);
+    }
+}
+
 /// The status bar and its panel, with places from the corner of each.
 struct Bar<'a> {
     dock: &'a Driver,

@@ -57,6 +57,8 @@ impl Test {
     pub const SET_AREA: usize = 13;
     /// Connects one more screen with this area.
     pub const ADD_SCREEN: usize = 14;
+    /// Is busy for this many milliseconds while its messages come in, like when Windows opens a file for it.
+    pub const BE_BUSY: usize = 15;
     /// Acts as if drawing had failed.
     pub const FAIL: usize = 10;
     /// The middle of the first sign in the switcher.

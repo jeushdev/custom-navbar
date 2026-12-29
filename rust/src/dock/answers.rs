@@ -12,6 +12,16 @@ impl Dock {
                 self.switch_finish(l != 0).ok()?;
                 return Some(0);
             }
+            Test::BE_BUSY => {
+                let (start, mut message) = (Instant::now(), MSG::default());
+                while start.elapsed() < Duration::from_millis(l as u64) {
+                    while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.into() {
+                        unsafe { DispatchMessageW(&message) };
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                }
+                return Some(0);
+            }
             Test::SWITCHER => {
                 return Some(
                     self.switcher.is_shown() as isize

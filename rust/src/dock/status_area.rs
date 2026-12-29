@@ -370,7 +370,7 @@ impl Dock {
             panel.show_radios(Radios { wifi: Some(true), bluetooth: Some(false) })?;
         } else {
             input::take_focus(panel.card.window);
-            self.had_focus = Window::foreground().process() == std::process::id();
+            self.focus = Focus::of_what_opened();
             self.ask_quick(quick_settings::Ask::Look)?;
         }
         self.keep_bar_moving();

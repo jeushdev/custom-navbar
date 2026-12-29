@@ -99,19 +99,26 @@ pub fn set_clipboard_text(window: HWND, text: &str) {
     }
 }
 
+pub fn is_escape_down() -> bool {
+    let state = unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) };
+    state < 0
+}
+
 /// Notices a click, a scroll or typing, without ever learning which key was pressed: Windows only says when the last
 /// input was. Input that leaves the mouse where it is wasn't a mouse move.
 #[derive(Default)]
 pub struct InputWatch {
     last_input: u32,
     last_position: (i32, i32),
+    /// What the previous call found.
+    pub has_clicked: bool,
 }
 
 impl InputWatch {
     /// Whether the person clicked, scrolled or typed since the previous call.
     pub fn has_acted(&mut self, mouse: (i32, i32), screen: RECT) -> bool {
         // Held now, or pressed since the last call. Asks about all of them, because asking resets each one.
-        let clicked = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+        self.has_clicked = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
             .map(|button| unsafe { GetAsyncKeyState(button.0 as i32) } != 0)
             .contains(&true);
         let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
@@ -123,6 +130,6 @@ impl InputWatch {
             || mouse.1 >= screen.bottom - 1;
         let without_moving = info.dwTime != self.last_input && mouse == self.last_position && !at_side;
         (self.last_input, self.last_position) = (info.dwTime, mouse);
-        clicked || without_moving
+        self.has_clicked || without_moving
     }
 }

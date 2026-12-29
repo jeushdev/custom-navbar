@@ -1,5 +1,6 @@
 //! The dock itself: where it is, when it shows, and what happens when it is clicked or dragged.
 use self::menus::{open_menu, window_entries, Menu};
+use self::showing::Focus;
 pub use self::status_area::BarChange;
 use self::status_area::StatusArea;
 use crate::apps::{self, DockItem};
@@ -215,7 +216,7 @@ pub struct Dock {
     installed: Option<Places>, // None if it was only started from some folder.
     taskbar: Taskbar,
     looks: u32,
-    had_focus: bool, // A panel or the list of tray icons, so losing it closes them.
+    focus: Focus, // Of a panel or the list of tray icons.
     keys_allowed: Arc<Allowed>,
     _target: DesktopWindowTarget,
 }
@@ -242,7 +243,13 @@ pub struct Options {
 }
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
-thread_local!(static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) });
+thread_local! {
+    static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) };
+    /// The dock's own messages that came while it was busy.
+    static MISSED: RefCell<Vec<Missed>> = const { RefCell::new(vec![]) };
+}
+
+type Missed = (isize, u32, usize, isize);
 
 /// Shows the dock until it is closed.
 pub fn run(options: Options) -> Result<()> {
@@ -495,7 +502,7 @@ impl Dock {
             installed: installed_places(&settings_file, test_area.is_some()),
             taskbar: Taskbar::new(&settings_file, test_area.is_some()),
             looks: 0,
-            had_focus: false,
+            focus: Focus::default(),
             looking: is_new.then(|| newcomer::look(tell, NEWCOMER_READY, test_area.is_some())),
             found_apps: vec![],
             answered_taskbar: false,
@@ -988,7 +995,14 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
     if let Some(answer) = readable::answer(window, message, w, l, reading::things_in) {
         return answer;
     }
-    // Some calls of the dock send messages back to it at once. Those find it busy and take their usual course.
+    // Some calls of the dock send messages back to it at once, or let others in while Windows opens a file, for example.
+    // Those find it busy and take their usual course, but its own ones come again: without FRAME nothing would ever move.
+    let is_busy = DOCK.with(|cell| cell.try_borrow_mut().is_err());
+    if is_busy && (FACTS_READY..=RADIO_NEWS).contains(&message) {
+        let missed = (window.0 as isize, message, w.0, l.0);
+        MISSED.with_borrow_mut(|all| all.push(missed));
+        return LRESULT(0);
+    }
     let done = DOCK.with(|cell| {
         let mut cell = cell.try_borrow_mut().ok()?;
         let dock = cell.as_mut()?;
@@ -1000,6 +1014,11 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
         }
         dock.handle(window, message, w, l).map(|(result, menu)| (result, menu, 0))
     });
+    if !is_busy {
+        for (window, message, w, l) in MISSED.take() {
+            let _ = unsafe { PostMessageW(HWND(window as _), message, WPARAM(w), LPARAM(l)) };
+        }
+    }
     match done {
         Some((result, menu, answer)) => {
             if let Err(problem) = result.and_then(|_| menu.map_or(Ok(()), open_menu)) {

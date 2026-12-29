@@ -11,7 +11,7 @@ impl Dock {
             self.dismiss_panel(false);
             self.dismiss_status_panel(false);
             let _ = unsafe { SetForegroundWindow(self.input) }; // Without focus, the list would not notice a click elsewhere.
-            self.had_focus = Window::foreground().process() == std::process::id();
+            self.focus = Focus::of_what_opened();
         }
         self.tip.hide();
         self.show_tray_list()

@@ -36,7 +36,7 @@ impl Dock {
         };
         if self.test.is_none() {
             input::take_focus(window);
-            self.had_focus = Window::foreground().process() == std::process::id();
+            self.focus = Focus::of_what_opened();
         }
         self.scenery.set_moving(false);
         self.scenery.visual.SetIsVisible(false)?;
