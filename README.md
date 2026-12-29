@@ -8,7 +8,7 @@
 
 Your apps, Start, Alt+Tab, widgets and status bar in one place.<br>It can even take over from the taskbar.
 
-[Try it](#try-it) · [Make a scene](#or-draw-your-own) · [How it works](#under-the-snow) · [Privacy](#your-pc-stays-yours)
+[Download](#try-it) · [Make a scene](#or-draw-your-own) · [How it works](#under-the-snow) · [Privacy](#your-pc-stays-yours)
 
 Designed by jeushdev
 
@@ -78,23 +78,27 @@ Can't draw? Describe your idea, paste it into any AI chat, and paste the answer 
 
 ## Try it
 
-You need Windows 11 and [Rust](https://rustup.rs) 1.88 or newer.
+**[Download Dockcraft](https://github.com/jeushdev/custom-navbar/releases/latest)** for Windows 11. Open the file that starts with `Dockcraft-Setup`. It needs no administrator rights.
+
+The file is not signed, so Windows may warn about an unknown publisher.
+
+A short setup first asks whether Dockcraft takes the place of the Windows taskbar, or sits above it. Then you pick your apps and the look. Your keys stay as they are until you say otherwise. To leave, right-click an empty part of the dock and choose **Close dock**. To remove it, open Windows Settings and go to **Apps**.
+
+<details>
+<summary><b>Build it yourself</b></summary>
+<br>
+
+You need [Rust](https://rustup.rs) 1.88 or newer. This starts the dock without installing it:
 
 ```powershell
 cargo run --release --manifest-path rust/Cargo.toml --bin dockcraft
 ```
 
-A short setup first asks whether Dockcraft takes the place of the Windows taskbar, or sits above it. Then you pick your apps and the look. Your keys stay as they are until you say otherwise. To leave, right-click an empty part of the dock and choose **Close dock**.
-
-<details>
-<summary><b>Build an installer</b></summary>
-<br>
+This builds the installer, in `rust/installer/out/`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File rust/installer/build.ps1
 ```
-
-The file lands in `rust/installer/out/` and needs no administrator rights. It is not signed, so Windows warns about an unknown publisher.
 
 </details>
 
