@@ -296,6 +296,24 @@ fn its_buttons_change_and_hide_a_widget() {
     desk.toggle(Kind::Tasks);
     desk.toggle(Kind::Calendar);
 
+    // Larger ones make room for each other, and the usual size has its places back.
+    let shown = [Kind::Music, Kind::Focus, Kind::Buddy, Kind::Tasks, Kind::Calendar];
+    let before = shown.map(|kind| desk.rect(kind));
+    desk.0.ask(Test::SET_MENU_CHOICE, 28);
+    desk.0.click(desk.0.part(1), WM_RBUTTONDOWN, WM_RBUTTONUP);
+    desk.0.customize(6);
+    desk.0.customize(10 + 13);
+    let large = shown.map(|kind| desk.rect(kind));
+    for (i, a) in large.iter().enumerate() {
+        assert!(a.right - a.left > before[i].right - before[i].left);
+        for b in &large[..i] {
+            assert!(a.left >= b.right || b.left >= a.right || a.top >= b.bottom || b.top >= a.bottom, "{large:?}");
+        }
+    }
+    desk.0.customize(10 + 11);
+    assert_eq!(shown.map(|kind| desk.rect(kind)), before);
+    desk.0.customize(9);
+
     // Minutes, in steps and typed. Only numbers count, and the same number changes nothing.
     desk.click(Kind::Focus, What::Minutes(1));
     assert_eq!(desk.state().focus.minutes, 30);

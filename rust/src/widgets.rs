@@ -18,7 +18,7 @@ use crate::usage;
 use crate::widget_art::{edge, Look, Seen, WIDE};
 use crate::widget_cards::*;
 use crate::widget_readings::{News, Press, Readings, Wants};
-use crate::widget_state::{free_place, Focus, Habit, Kind, Spot, State, Task};
+use crate::widget_state::{free_place, overlap, Focus, Habit, Kind, Spot, State, Task};
 use crate::windows_list::{highest, is_covered, Window};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -266,6 +266,7 @@ pub struct Widgets {
     held: Option<Held>,
     hovered: Option<(Kind, What)>,
     over: Option<Kind>,       // The mouse is on this one.
+    makes_room: bool,         // For a new size: those that would lie on others look for a free place.
     asked_menu: Option<Kind>, // Its button for the menu was clicked.
     typing: Option<Typing>,
     menu_open: bool,
@@ -353,6 +354,7 @@ pub fn open(
             held: None,
             hovered: None,
             over: None,
+            makes_room: false,
             asked_menu: None,
             typing: None,
             menu_open: false,
@@ -434,11 +436,16 @@ pub fn size() -> Size {
 
 pub fn set_size(size: Size) -> Result<()> {
     with(|widgets| {
-        if size == std::mem::replace(&mut widgets.state.size, size) {
+        if size == widgets.state.size {
             return Ok(());
         }
+        widgets.finish_typing(true)?;
+        widgets.state.change_size(size);
         widgets.save();
-        widgets.make_anew()
+        widgets.makes_room = true;
+        let done = widgets.make_anew();
+        widgets.makes_room = false;
+        done
     })
     .unwrap_or(Ok(()))
 }
@@ -854,10 +861,14 @@ impl Widgets {
         let wanted = (size.0, size.1.max(self.room(kind)));
         let (area, unit) = (self.area_size(), self.unit);
         let Some(shown) = self.state.shown.iter_mut().find(|shown| shown.kind == kind) else { return Ok(()) };
-        let at = match shown.spot {
-            Some(spot) => spot.place(size, area, unit),
+        let is_free = |(left, top)| !taken.iter().any(|other| overlap((left, top, wanted.0, wanted.1), *other));
+        let old = shown.spot.map(|spot| spot.place(size, area, unit));
+        let at = match old.filter(|at| !self.makes_room || is_free(*at)) {
+            Some(at) => at,
             None => {
-                let at = free_place(wanted, &taken, area, unit);
+                // On a full screen, one that had a place keeps it.
+                let free = free_place(wanted, &taken, area, unit);
+                let at = old.filter(|_| !is_free(free)).unwrap_or(free);
                 shown.spot = Some(Spot::of(at, size, area, unit));
                 self.is_saved = false;
                 at

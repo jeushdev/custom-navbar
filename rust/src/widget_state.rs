@@ -212,6 +212,8 @@ pub struct State {
     pub movement: bool,
     /// There are no small ones.
     pub size: Size,
+    /// Where they were in the other sizes.
+    pub arranged: Vec<(Size, Vec<(Kind, Spot)>)>,
     pub focus: Focus,
     pub tasks: Vec<Task>,
     pub habits: Vec<Habit>,
@@ -230,6 +232,7 @@ impl Default for State {
             spots: vec![],
             movement: true,
             size: Size::Normal,
+            arranged: vec![],
             focus: Focus::new(25),
             tasks: vec![],
             habits: vec![habit("Drink water"), habit("Read"), habit("Walk")],
@@ -263,9 +266,28 @@ impl State {
         }
     }
 
+    /// Each size keeps its own places, so that trying out a larger one leaves the others as they were.
+    pub fn change_size(&mut self, size: Size) {
+        let now = self.shown.iter().filter_map(|shown| Some((shown.kind, shown.spot?))).collect();
+        self.arranged.retain(|(known, _)| *known != self.size);
+        self.arranged.push((self.size, now));
+        self.size = size;
+        let Some((_, before)) = self.arranged.iter().find(|(known, _)| *known == size) else { return };
+        for shown in &mut self.shown {
+            if let Some((_, spot)) = before.iter().find(|(kind, _)| *kind == shown.kind) {
+                shown.spot = Some(*spot);
+            }
+        }
+    }
+
     pub fn countdown(&self, today: i64) -> Countdown {
         self.countdown.clone().unwrap_or_else(|| Countdown::usual(today))
     }
+}
+
+/// Whether two places on the screen have a part in common.
+pub fn overlap(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
 }
 
 /// A free place for a new widget: down the right side first, then the next column to the left. Places are left, top,
@@ -311,6 +333,20 @@ mod tests {
         let steps = |from: i64, more| Focus::of(from).step(more).minutes;
         assert_eq!((steps(25, true), steps(25, false), steps(5, false), steps(3, true)), (30, 20, 4, 5));
         assert_eq!((steps(1, false), steps(180, true), Focus::of(999).left), (1, 180, 180 * 60));
+    }
+
+    #[test]
+    fn each_size_keeps_its_places() {
+        let spot = |x: f32| Some(Spot { from_right: true, from_bottom: false, x, y: 9.0 });
+        let mut state = State::default();
+        state.shown[0].spot = spot(1.0);
+        state.change_size(Size::Large);
+        assert_eq!(state.shown[0].spot, spot(1.0), "it starts from the old place");
+        state.shown[0].spot = spot(2.0);
+        state.change_size(Size::Normal);
+        assert_eq!((state.size, state.shown[0].spot), (Size::Normal, spot(1.0)));
+        state.change_size(Size::Large);
+        assert_eq!((state.shown[0].spot, state.arranged.len()), (spot(2.0), 2));
     }
 
     #[test]
