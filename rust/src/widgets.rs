@@ -869,7 +869,9 @@ impl Widgets {
                 // On a full screen, one that had a place keeps it.
                 let free = free_place(wanted, &taken, area, unit);
                 let at = old.filter(|_| !is_free(free)).unwrap_or(free);
-                shown.spot = Some(Spot::of(at, size, area, unit));
+                // From the top, so that a list grows down into its free room and not up over another widget.
+                let spot = Spot::of(at, size, area, unit);
+                shown.spot = Some(Spot { from_bottom: false, y: at.1 as f32 / unit, ..spot });
                 self.is_saved = false;
                 at
             }

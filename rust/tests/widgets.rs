@@ -376,6 +376,11 @@ fn pictures() {
         desk.click(Kind::Note, What::Type(Field::Note));
         desk.type_text(Kind::Note, "Water the plants. Call grandma on Sunday!");
         desk.click(Kind::Focus, What::StartOrPause);
+        let (tasks, countdown) = (desk.rect(Kind::Tasks), desk.rect(Kind::Countdown));
+        assert!(
+            tasks.top >= countdown.bottom || countdown.top >= tasks.bottom || tasks.left != countdown.left,
+            "the list grows into free room: {tasks:?} {countdown:?}"
+        );
         sleep(Duration::from_millis(2500));
         desk.picture(&format!("widgets-{scene}"));
 
