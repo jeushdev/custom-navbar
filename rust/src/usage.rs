@@ -134,7 +134,7 @@ fn seconds(text: &str) -> Option<i64> {
 }
 
 /// Writes a time as 2026-12-26T13:00:00+00:00.
-fn written(seconds: i64) -> String {
+pub fn written(seconds: i64) -> String {
     let (year, month, day) = date_of(seconds.div_euclid(86_400));
     let time = seconds.rem_euclid(86_400);
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}+00:00", time / 3600, time / 60 % 60, time % 60)

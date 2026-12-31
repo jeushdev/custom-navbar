@@ -24,6 +24,7 @@ use crate::newcomer::{self, FoundApp};
 use crate::panel::{self, Panel, Wish};
 use crate::popup::{keep_on, Popup, BACK};
 use crate::power::Power;
+use crate::problems;
 use crate::readable;
 use crate::recent;
 use crate::recovery;
@@ -982,10 +983,15 @@ pub(crate) fn middle(place: RECT) -> (i32, i32) {
 /// Ends this dock and lets a new one take over.
 pub fn start_over(problem: Error) -> ! {
     let lived = STARTED.get().map_or(Duration::ZERO, Instant::elapsed);
+    let mut is_test = false;
     if let Some(mut dock) = DOCK.with(|cell| cell.try_borrow_mut().ok()?.take()) {
+        is_test = dock.test.is_some();
         dock.taskbar.show(&mut dock.settings, true);
     }
     widgets::abandon();
+    if !is_test {
+        problems::note(&problems::usual_log(), &format!("the dock could not draw: {problem}"));
+    }
     recovery::start_another(&std::env::args_os().skip(1).collect::<Vec<_>>(), lived);
     eprintln!("the dock could not draw: {problem}");
     std::process::exit(1)

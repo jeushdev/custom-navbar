@@ -1,6 +1,6 @@
 # The repository - branches, commits and what stays out
 
-- It is private. Making it public is the owner's decision, so write every file as if that could happen.
+- It is public since 2026-12-27, so everybody can read every file and every commit.
 - One change, one branch. Several people and agents work at the same time, each in a clone of their own. Copies on this PC are
   in `.claude/`, which Git leaves out.
 - `main` holds everything, and new work starts from there.

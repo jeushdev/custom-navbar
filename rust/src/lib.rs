@@ -33,6 +33,7 @@ pub mod panel;
 pub mod pins;
 pub mod popup;
 pub mod power;
+pub mod problems;
 pub mod quick_settings;
 pub mod readable;
 pub mod recent;

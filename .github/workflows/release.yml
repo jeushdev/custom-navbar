@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write # These two are for the proof of where the file was built.
+  attestations: write
 
 jobs:
   draft:
@@ -30,6 +32,10 @@ jobs:
         run: ./_tools/check.ps1 -Quick
       - name: Build the installer
         run: ./rust/installer/build.ps1
+      - name: Prove that this file was built here from this commit
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: rust/installer/out/Dockcraft-Setup-*.exe
       - name: Make a draft with the installer and its checksum
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,6 +43,6 @@ jobs:
           $setup = Get-Item rust/installer/out/Dockcraft-Setup-*.exe
           $sum = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
           "$sum  $($setup.Name)" | Set-Content "$setup.sha256"
-          $notes = "Download ``$($setup.Name)`` and open it. It is not signed, so Windows may warn you first.`n`nSHA-256: ``$sum``"
+          $notes = "Download ``$($setup.Name)`` and open it. It needs Windows 11 and no administrator rights.`n`nIt is not signed, so Windows may warn you first. If you trust it, choose **More info**, then **Run anyway**. GitHub built it from the code here, and ``gh attestation verify $($setup.Name) --repo jeushdev/dockcraft`` proves that.`n`nSHA-256: ``$sum``"
           gh release create $env:GITHUB_REF_NAME $setup "$setup.sha256" --draft --verify-tag --title "Dockcraft $env:GITHUB_REF_NAME" --notes $notes
           if ($LASTEXITCODE) { throw 'The draft was not made' }

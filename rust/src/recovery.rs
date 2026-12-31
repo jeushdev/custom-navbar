@@ -1,5 +1,6 @@
 //! Brings the dock back after it failed. Drawing fails when the graphics driver is updated, for example, and that can take
 //! a while, so each new dock waits longer than the one before. After too many failures in a row the Windows taskbar stays.
+use crate::problems;
 use std::ffi::OsString;
 use std::process::Command;
 use std::time::Duration;
@@ -21,10 +22,16 @@ pub fn wait(arguments: &[OsString], is_test: bool) -> Duration {
     }
 }
 
-/// Starts a new dock in place of one with these arguments, unless too many have failed.
+/// Starts a new dock in place of one with these arguments. If too many have failed, it says so.
 pub fn start_another(arguments: &[OsString], lived: Duration) {
     if let (Some(arguments), Ok(program)) = (next(arguments, lived), std::env::current_exe()) {
         let _ = Command::new(program).args(arguments).spawn();
+    } else if !arguments.iter().any(|argument| argument == "--area") {
+        problems::tell(&format!(
+            "Dockcraft could not start, so Windows keeps its own taskbar.\n\nWhat went wrong is in this file:\n{}\n\nYou can report it at {}/issues",
+            problems::usual_log().display(),
+            env!("CARGO_PKG_REPOSITORY"),
+        ));
     }
 }
 

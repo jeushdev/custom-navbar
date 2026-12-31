@@ -1,0 +1,44 @@
+name: Something doesn't work
+description: The dock does something wrong, or doesn't start
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If the Windows taskbar is missing, press **Ctrl+Alt+B**. It closes the dock and brings the taskbar back.
+        Everyone can read this page, so check your pictures for private things first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: dockcraft
+    attributes:
+      label: Version of Dockcraft
+      description: Windows Settings, Apps, Installed apps, Dockcraft
+      placeholder: 0.1.2
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Version of Windows
+      description: Press Windows+R, type winver and press Enter
+      placeholder: Windows 11, 25H2, build 26200
+    validations:
+      required: true
+  - type: input
+    id: screens
+    attributes:
+      label: Your screens
+      description: How many, their size and their scale
+      placeholder: One, 1920 x 1080 at 150 %
+  - type: textarea
+    id: log
+    attributes:
+      label: The log, if there is one
+      description: The text of the file `problems.log` in the folder `.dockcraft`, in your user folder. The dock only writes it when it breaks off.
+      render: text

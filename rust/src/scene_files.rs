@@ -62,6 +62,17 @@ pub fn delete(folder: &Path, id: &str) {
     let _ = file(folder, id).map(std::fs::remove_file); // One that is gone already is fine too.
 }
 
+/// Takes all scenes away, also those that can't be read. Whatever else is in the folder stays.
+pub fn delete_all(folder: &Path) {
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        if name.ends_with(ENDING) || name.ends_with(".dockscene.new") {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+    let _ = std::fs::remove_dir(folder);
+}
+
 /// A name for the file of a new scene that no other file has.
 pub fn new_id(folder: &Path, name: &str) -> String {
     let words: Vec<String> = name

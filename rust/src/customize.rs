@@ -535,15 +535,16 @@ impl Customize {
         self.dialog.window
     }
 
-    /// Shows it in the middle of this part of the screen.
+    /// Shows it in the middle of this part of the screen, smaller if there is not enough room.
     pub fn open(&mut self, pages: Vec<Page>, is_setup: bool, area: RECT, scale: f32) -> Result<()> {
-        self.scale = scale;
+        let (wide, high) = ((area.right - area.left) as f32, (area.bottom - area.top) as f32);
+        self.scale = scale.min(wide / WIDTH).min(high / HEIGHT);
         if is_setup != std::mem::replace(&mut self.is_setup, is_setup) {
             self.page = 0;
         }
         (self.hovered, self.focused) = (None, None);
         self.refresh(pages)?;
-        self.dialog.show(area, (WIDTH * scale, HEIGHT * scale))?;
+        self.dialog.show(area, (WIDTH * self.scale, HEIGHT * self.scale))?;
         self.is_open = true;
         // Glass that is made before the window shows stays dull.
         self.refresh_glass()

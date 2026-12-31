@@ -1,7 +1,7 @@
 //! Puts the dock on a PC and takes it off again, for one person and without administrator rights.
 use crate::claude_code::{self, Connection};
 use crate::windows_list::windows_of_class;
-use crate::{registry, settings};
+use crate::{problems, registry, scene_files, settings};
 use std::path::{Path, PathBuf};
 use windows::core::{h, Interface, Result, HSTRING};
 use windows::Win32::Foundation::CloseHandle;
@@ -15,13 +15,19 @@ pub const PROGRAM: &str = "dockcraft.exe";
 const RUN: &str = r"Microsoft\Windows\CurrentVersion\Run";
 const APPS: &str = r"Microsoft\Windows\CurrentVersion\Uninstall\Dockcraft";
 /// All that the dock writes beside its settings.
-const OWN_FILES: [&str; 6] = [
+const OWN_FILES: [&str; 11] = [
     "settings.json",
     "settings.unreadable.json",
     "widgets.json",
     "widgets.unreadable.json",
     "claude-usage.json",
     claude_code::KEPT,
+    problems::LOG,
+    // Half written, if the PC went off in between.
+    "settings.new",
+    "settings.json.new",
+    "widgets.new",
+    "claude-usage.new",
 ];
 
 /// Where everything goes. Tests have places of their own.
@@ -86,6 +92,9 @@ impl Places {
             ("DisplayName", NAME),
             ("DisplayVersion", env!("CARGO_PKG_VERSION")),
             ("DisplayIcon", &path),
+            ("Publisher", "jeushdev"),
+            ("URLInfoAbout", env!("CARGO_PKG_REPOSITORY")),
+            ("HelpLink", concat!(env!("CARGO_PKG_REPOSITORY"), "/issues")),
             ("InstallLocation", &self.folder.to_string_lossy()),
             ("UninstallString", &format!("\"{path}\" --uninstall")),
         ] {
@@ -110,6 +119,7 @@ impl Places {
             for file in OWN_FILES {
                 let _ = std::fs::remove_file(self.settings.join(file));
             }
+            scene_files::delete_all(&scene_files::folder(&self.settings.join("settings.json")));
             let _ = std::fs::remove_dir(&self.settings);
         }
         registry::remove_key(&self.key(APPS));
@@ -207,8 +217,16 @@ mod tests {
 
         std::fs::write(folder.join("settings.json"), "{}").unwrap();
         std::fs::write(folder.join("mine.txt"), "").unwrap();
+        let scenes = folder.join("scenes");
+        std::fs::create_dir_all(&scenes).unwrap();
+        std::fs::write(scenes.join("reef.dockscene.json"), "").unwrap();
         places.remove(false).unwrap();
-        assert!(folder.join("settings.json").exists() && !places.folder.exists() && !places.shortcut.exists());
+        assert!(
+            scenes.exists()
+                && folder.join("settings.json").exists()
+                && !places.folder.exists()
+                && !places.shortcut.exists()
+        );
         assert!(
             !places.starts_with_windows()
                 && !places.claude().unwrap().is_on()
@@ -216,7 +234,7 @@ mod tests {
         );
         places.remove(true).unwrap();
         assert!(
-            !folder.join("settings.json").exists() && folder.join("mine.txt").exists(),
+            !scenes.exists() && !folder.join("settings.json").exists() && folder.join("mine.txt").exists(),
             "only what is the dock's own goes"
         );
         Places::forget_pretended(&folder);

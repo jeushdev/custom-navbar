@@ -1,13 +1,22 @@
-//! The few values that the dock keeps in the person's own part of the registry.
+//! The few values that the dock keeps in the person's own part of the registry, and the version of Windows.
 use windows::core::{Result, HSTRING};
 use windows::Win32::System::Registry::*;
 
 pub fn read(key: &str, name: &str) -> Option<String> {
+    read_in(HKEY_CURRENT_USER, key, name)
+}
+
+/// What Windows says about itself.
+pub fn of_windows(name: &str) -> Option<String> {
+    read_in(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", name)
+}
+
+fn read_in(root: HKEY, key: &str, name: &str) -> Option<String> {
     let mut text = [0u16; 2048];
     let mut size = size_of_val(&text) as u32;
     unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            root,
             &HSTRING::from(key),
             &HSTRING::from(name),
             RRF_RT_REG_SZ,

@@ -78,7 +78,7 @@ Can't draw? Describe your idea, paste it into any AI chat, and paste the answer 
 
 ## Move in
 
-1. **[Download Dockcraft](https://github.com/jeushdev/dockcraft/releases/latest)** and open the file that starts with `Dockcraft-Setup`. It needs no administrator rights. The file is not signed, so Windows may warn about an unknown publisher.
+1. **[Download Dockcraft](https://github.com/jeushdev/dockcraft/releases/latest)** and open the file that starts with `Dockcraft-Setup`. It needs Windows 11 and no administrator rights. The file is not signed, so Windows may warn about an unknown publisher. If you trust it, choose **More info**, then **Run anyway**.
 2. Choose whether Dockcraft takes the place of the Windows taskbar or sits above it. Then pick your apps and the look.
 
 Your keys stay as they are until you say otherwise.
@@ -92,7 +92,7 @@ Your keys stay as they are until you say otherwise.
 | **Windows key** | Opens Start, if you turned that on |
 | **Alt+Tab** | Switches windows, if you turned that on. Esc cancels |
 | **Ctrl+Esc** | Opens the normal Windows Start menu |
-| **Ctrl+Alt+B** | Closes the dock and brings a hidden taskbar back |
+| **Ctrl+Alt+B** | While the Windows taskbar is hidden, closes the dock and brings it back |
 
 </details>
 
@@ -103,6 +103,8 @@ Your keys stay as they are until you say otherwise.
 To close it, right-click an empty part of the dock and choose **Close dock**. To remove it, open Windows Settings and go to **Apps**.
 
 </details>
+
+Something doesn't work? [Tell me what happened](https://github.com/jeushdev/dockcraft/issues/new/choose).
 
 <details>
 <summary><b>Build it yourself</b></summary>
@@ -166,6 +168,7 @@ One command checks everything. It needs Python for the documents.
 | [map/](map/CONTEXT.md) | which file does what |
 | [NOTES.md](rust/NOTES.md) | the choices made, and why |
 | [stages/](CONTEXT.md) | how an idea becomes a part of the dock |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | how to send a change |
 
 </details>
 

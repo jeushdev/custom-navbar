@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "dockcraft"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "dockcraft-installer"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dockcraft",
  "windows",

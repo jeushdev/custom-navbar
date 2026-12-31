@@ -2,7 +2,7 @@
 //! For tests: --area left,top,right,bottom  --places folder  installs into that folder only and starts nothing.
 #![windows_subsystem = "windows"]
 use dockcraft::install::Places;
-use dockcraft::{dock, install_window};
+use dockcraft::{dock, install_window, problems};
 use windows::core::Result;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::HiDpi::*;
@@ -18,6 +18,9 @@ fn main() -> Result<()> {
     let option = |name: &str| std::env::args().skip_while(|a| a != name).nth(1);
     let pretended = option("--places").map(|folder| Places::pretended(folder.as_ref()));
     let is_test = pretended.is_some();
+    if !is_test && !problems::is_windows_new_enough() {
+        return Ok(());
+    }
     let sides: Vec<i32> =
         option("--area").unwrap_or_default().split(',').filter_map(|side| side.parse().ok()).collect();
     let area = <[i32; 4]>::try_from(sides)
@@ -29,4 +32,9 @@ fn main() -> Result<()> {
         dock::scale_at(area),
         is_test,
     )
+    .inspect_err(|problem| {
+        if !is_test {
+            problems::tell(&format!("The installer could not open its window: {}", problem.message()));
+        }
+    })
 }

@@ -1200,6 +1200,23 @@ fn installs_with_one_click() {
 
 #[test]
 #[ignore = "shows docks on the screen"]
+fn customize_fits_on_a_small_screen() {
+    let mut dock = start("small", 0);
+    let [left, top, ..] = dock.area;
+    let area = [left, top, left + 1100, top + 560]; // Such as 1366 x 768 at 150 %, which has less room than the window wants.
+    dock.change_screen(area, 150);
+    dock.ask(Test::SET_MENU_CHOICE, 28);
+    let (x, y) = dock.part(1);
+    dock.send(WM_RBUTTONUP, x, y);
+    let mut place = RECT::default();
+    unsafe { GetWindowRect(dock.window("Dockcraft Customize"), &mut place).unwrap() };
+    assert!(place.top >= area[1] && place.bottom <= area[3] && place.bottom - place.top > 500, "{place:?}");
+    dock.customize(7 + 1); // The cross in its corner is where it is drawn.
+    assert!(!dock.sees("Dockcraft Customize"));
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
 fn follows_a_changed_screen() {
     let mut dock = start_with_bar("screen", 0);
     let whole = dock.area;

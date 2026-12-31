@@ -8,7 +8,7 @@ use dockcraft::dock::{self, Options};
 use dockcraft::install::Places;
 use dockcraft::install_window::{self, Job};
 use dockcraft::settings::{self, Settings};
-use dockcraft::{recovery, taskbar, usage};
+use dockcraft::{problems, recovery, taskbar, usage};
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -49,6 +49,12 @@ fn main() -> Result<()> {
         taskbar::guard(dock, &settings_file, has("--test"));
         return Ok(());
     }
+    if test_area.is_none() {
+        if !problems::is_windows_new_enough() {
+            return Ok(());
+        }
+        problems::note_crashes(problems::usual_log());
+    }
     // Two docks would fight over the taskbar and the keys. The C# dock has this name too. It is held until the end.
     let _only_one = if test_area.is_none() {
         let wait = if has(recovery::RESTARTED) { 10_000 } else { 0 }; // Until the one that failed has ended.
@@ -76,8 +82,12 @@ fn main() -> Result<()> {
     settings.scene = choice("--scene").unwrap_or(settings.scene);
     let start = std::time::Instant::now();
     // Right after signing in, Windows may not be ready to draw yet.
-    dock::run(Options { settings, settings_file, test_area, is_new })
-        .inspect_err(|_| recovery::start_another(&arguments, start.elapsed()))
+    dock::run(Options { settings, settings_file, test_area, is_new }).inspect_err(|problem| {
+        if test_area.is_none() {
+            problems::note(&problems::usual_log(), &format!("the dock could not start: {problem}"));
+        }
+        recovery::start_another(&arguments, start.elapsed())
+    })
 }
 
 fn has(name: &str) -> bool {

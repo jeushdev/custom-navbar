@@ -1,0 +1,11 @@
+name: An idea
+description: Something the dock could do, or a scene you made
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: Say what you want to do with it. Pictures help. A scene can be pasted here as text.
+    validations:
+      required: true

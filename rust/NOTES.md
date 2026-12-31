@@ -12,6 +12,8 @@ Easy to change later. Newest last.
 - What the dock keeps is replaced in one step by `saved.rs`. A file that can't be read stays beside it as `*.unreadable.json`.
 - If drawing fails, for example because the graphics driver was updated, a new dock takes over. The next ones wait 2, 10 and
   30 seconds. If the fourth fails within 30 seconds too, the Windows taskbar stays. `recovery.rs` counts.
+- After that the dock says so in a message. What went wrong is in `problems.log` beside the settings, which never leaves the PC.
+- On a Windows before 11 the installer and the dock only say that they need Windows 11. Older ones can't draw the glass.
 - After a crash the safeguard brings the taskbar back and starts a new dock. It doesn't after Ctrl+Alt+B or Task Manager.
   There is only a safeguard while the taskbar is hidden.
 - A music player gets 0.4 seconds to answer, so one that hangs doesn't hold up the clock and the apps.
