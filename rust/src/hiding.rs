@@ -7,6 +7,7 @@ const TICKS_TO_SHOW_AT_BOTTOM: i32 = 1;
 const TICKS_TO_SHOW_AT_OTHER_EDGES: i32 = 3;
 const TICKS_UNNEEDED_TO_HIDE: i32 = 18;
 const LONGER_TICKS: i32 = 12;
+const TICKS_CALLED: i32 = 30;
 
 /// What the dock found out just now.
 #[derive(Clone, Copy)]
@@ -34,6 +35,7 @@ pub struct Hiding {
     ticks_to_ignore_use: i32,
     on_desktop: bool,
     sent_away: bool,
+    ticks_called: i32,
 }
 
 impl Default for Hiding {
@@ -46,6 +48,7 @@ impl Default for Hiding {
             ticks_to_ignore_use: 0,
             on_desktop: false,
             sent_away: false,
+            ticks_called: 0,
         }
     }
 }
@@ -54,6 +57,11 @@ impl Hiding {
     /// Stays about a second longer than usual, unless the app behind is used.
     pub fn linger_longer(&mut self) {
         self.ticks_unneeded = -LONGER_TICKS;
+    }
+
+    /// Comes up for three seconds wherever the person is, because they opened Dockcraft again.
+    pub fn call(&mut self) {
+        (self.ticks_called, self.sent_away) = (TICKS_CALLED, false);
     }
 
     /// Returns whether the dock should now show or hide, if that changes.
@@ -74,7 +82,10 @@ impl Hiding {
             if now.menu_open { 3 } else { (mouse_on_dock as i32).max(self.ticks_to_ignore_use - 1) };
         let free = self.on_desktop || (!full_screen && !now.covered);
         // Using the app behind the dock sends it away, until the mouse comes back to the edge.
+        let called = self.ticks_called > 0;
+        self.ticks_called -= called as i32;
         let send_away = self.is_shown
+            && !called
             && !free
             && now.acted
             && !in_use
@@ -84,7 +95,8 @@ impl Hiding {
 
         let ticks_to_show =
             if now.edge == DockEdge::Bottom { TICKS_TO_SHOW_AT_BOTTOM } else { TICKS_TO_SHOW_AT_OTHER_EDGES };
-        let needed = free || (!full_screen && (in_use || (self.ticks_at_edge >= ticks_to_show && !self.sent_away)));
+        let needed =
+            called || free || (!full_screen && (in_use || (self.ticks_at_edge >= ticks_to_show && !self.sent_away)));
         self.ticks_unneeded = if needed { 0 } else { self.ticks_unneeded + 1 };
         let show =
             needed || (self.is_shown && !full_screen && !send_away && self.ticks_unneeded < TICKS_UNNEEDED_TO_HIDE);
@@ -178,6 +190,16 @@ mod tests {
         };
         assert_eq!(ticks_until_change(&mut hiding, Situation { mouse: (0, 100), ..side }), None);
         assert_eq!(ticks_until_change(&mut hiding, side), Some((3, true)));
+    }
+
+    #[test]
+    fn comes_when_it_is_called_even_in_full_screen() {
+        let mut hiding = Hiding::default();
+        let full = Situation { full_screen: true, acted: true, ..OVER_APP };
+        assert_eq!(hiding.update(&full), Some(false));
+        hiding.call();
+        assert_eq!(hiding.update(&full), Some(true));
+        assert_eq!(ticks_until_change(&mut hiding, full), Some((TICKS_CALLED, false)));
     }
 
     #[test]

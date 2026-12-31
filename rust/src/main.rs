@@ -61,6 +61,7 @@ fn main() -> Result<()> {
         let mutex = unsafe { CreateMutexW(None, false, w!("CustomDock.SingleInstance"))? };
         let answer = unsafe { WaitForSingleObject(mutex, wait) };
         if answer != WAIT_OBJECT_0 && answer != WAIT_ABANDONED {
+            dock::call_running(); // Else opening it again would seem to do nothing.
             return Ok(());
         }
         Some(mutex)

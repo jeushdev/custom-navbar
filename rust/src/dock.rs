@@ -43,7 +43,7 @@ use crate::view::{corner_in, Facts, View, HOVERED};
 use crate::watch::{self, clock, Ask, Watch};
 use crate::widget_state::Kind;
 use crate::widgets;
-use crate::windows_list::{is_covered, Window};
+use crate::windows_list::{is_covered, windows_of_class, Window};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -307,6 +307,22 @@ unsafe fn edge_message(message: u32, window: HWND) {
 fn explorer_is_back() -> u32 {
     static MESSAGE: OnceLock<u32> = OnceLock::new();
     *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+fn opened_again() -> u32 {
+    static MESSAGE: OnceLock<u32> = OnceLock::new();
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(w!("Dockcraft.OpenedAgain")) })
+}
+
+/// Tells the dock of this window that the person opened Dockcraft again, which brings it up.
+pub fn call(window: Window) {
+    let _ = unsafe { PostMessageW(window.handle(), opened_again(), None, None) };
+}
+
+/// For the dock that runs already.
+pub fn call_running() {
+    let docks = windows_of_class("Dockcraft").into_iter().filter(|window| window.title() == "Dockcraft");
+    docks.for_each(call);
 }
 
 /// A test gets places of its own, if it has put a program there.
@@ -894,6 +910,10 @@ impl Dock {
         }
         if message == explorer_is_back() {
             return Some((self.join_explorer(), None));
+        }
+        if message == opened_again() {
+            self.hiding.call();
+            return Some((self.look_around(), None));
         }
         let done = match message {
             readable::USE => return Some(self.use_part(w.0)),

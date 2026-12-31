@@ -74,6 +74,17 @@ fn hides_over_an_app_and_comes_back(edge: i32) {
 
 #[test]
 #[ignore = "shows docks on the screen"]
+fn comes_up_when_it_is_opened_again() {
+    let mut dock = start("again", 0);
+    dock.situation(APP | Test::FULL_SCREEN);
+    dock.until("it hides", |dock| dock.state().away);
+    dockcraft::dock::call(dockcraft::windows_list::Window(dock.window.0 as isize));
+    dock.until("it comes up", |dock| !dock.state().away && !dock.state().moving);
+    dock.until("it goes again", |dock| dock.state().away);
+}
+
+#[test]
+#[ignore = "shows docks on the screen"]
 fn drags_from_edge_to_edge() {
     let mut dock = start("drag", 0);
     let [left, top, right, bottom] = dock.area;
