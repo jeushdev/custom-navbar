@@ -20,4 +20,4 @@ screen, and they know where to report a problem.
 - With the animations of Windows switched off, the scene never appeared around a dock that had just started.
 - Customize was larger than a small screen with a large scale, such as 1366 x 768 at 150 %.
 
-**Now:** waiting for the owner to publish 0.1.2.
+**Now:** public in 0.1.3 since 2026-12-31. Waiting for the owner to say that it is good.

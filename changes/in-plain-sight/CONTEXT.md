@@ -20,4 +20,4 @@ the dock again, to remove tasks and to change the focus timer. The owner approve
 
 **After the launch:** wallpapers that match the scenes, and walking pets.
 
-**Now:** waiting for the owner to publish 0.1.3.
+**Now:** public in 0.1.3 since 2026-12-31. Waiting for the owner to say that it is good.
