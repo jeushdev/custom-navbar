@@ -58,6 +58,7 @@ impl Dock {
                 self.settings.scene = SceneKind::Snow;
                 self.leave_own_scene();
                 (self.settings.big_status_bar, self.settings.status_bar_spot) = (false, BarSpot::BottomRight);
+                widgets::set_size(Size::Normal)?;
                 if self.settings.edge != DockEdge::Bottom {
                     self.move_to_edge(DockEdge::Bottom)?;
                     self.keep_moving();

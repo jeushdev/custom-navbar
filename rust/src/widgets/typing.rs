@@ -1,6 +1,8 @@
 //! Typing in the widgets: the caret, the keys and the letters.
 use super::*;
 
+const MOST_DIGITS: usize = 3;
+
 impl Widgets {
     pub(super) fn start_typing(&mut self, kind: Kind, field: Field) {
         let name = match field {
@@ -9,6 +11,7 @@ impl Widgets {
             Field::Habit(i) => self.state.habits.get(i).map(|habit| habit.name.clone()),
             Field::Countdown => Some(self.state.countdown(self.live.today).name),
             Field::Note => Some(self.state.note.clone()),
+            Field::Minutes => Some(self.state.focus.minutes.to_string()),
             Field::NewTask | Field::NewHabit => None,
         };
         self.typing = Some(Typing {
@@ -53,6 +56,12 @@ impl Widgets {
                 Field::Countdown => {
                     let day = self.state.countdown(self.live.today).day;
                     self.state.countdown = Some(crate::widget_state::Countdown { name, day });
+                }
+                Field::Minutes => {
+                    // The same number is not a wish to start over.
+                    if let Some(minutes) = name.parse().ok().filter(|minutes| *minutes != self.state.focus.minutes) {
+                        self.state.focus = Focus::of(minutes);
+                    }
                 }
                 Field::Note => (), // It is kept at each letter.
             }
@@ -164,6 +173,13 @@ impl Widgets {
         let text = String::from_utf16_lossy(&units);
         if text.chars().all(char::is_control) {
             return Ok(()); // Enter and the like come as keys too.
+        }
+        let (start, end) = typing.text.selection();
+        if typing.field == Field::Minutes
+            && (!text.chars().all(|letter| letter.is_ascii_digit())
+                || typing.text.text().len() + start - end >= MOST_DIGITS)
+        {
+            return Ok(());
         }
         let before = typing.text.text();
         typing.text.insert(&text);

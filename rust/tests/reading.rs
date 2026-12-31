@@ -39,14 +39,27 @@ impl Reader {
         }
     }
 
-    /// Everything in a window by its name, in order.
+    /// Everything in a window by its name, in order. Windows gives an error now and then while the window changes.
     fn all(&self, window: HWND) -> Vec<(String, IUIAutomationElement)> {
+        let start = Instant::now();
+        loop {
+            match self.try_all(window) {
+                Ok(all) => return all,
+                Err(problem) => assert!(start.elapsed() < Duration::from_secs(5), "it can't be read: {problem}"),
+            }
+            sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn try_all(&self, window: HWND) -> Result<Vec<(String, IUIAutomationElement)>> {
         unsafe {
-            let root = self.0.ElementFromHandle(window).unwrap();
-            let all = root.FindAll(TreeScope_Children, &self.0.ControlViewCondition().unwrap()).unwrap();
-            (0..all.Length().unwrap())
-                .map(|i| all.GetElement(i).unwrap())
-                .map(|element| (element.CurrentName().unwrap().to_string(), element))
+            let root = self.0.ElementFromHandle(window)?;
+            let all = root.FindAll(TreeScope_Children, &self.0.ControlViewCondition()?)?;
+            (0..all.Length()?)
+                .map(|i| {
+                    let element = all.GetElement(i)?;
+                    Ok((element.CurrentName()?.to_string(), element))
+                })
                 .collect()
         }
     }
@@ -174,6 +187,11 @@ fn reads_and_changes_choices() {
     let toggle: IUIAutomationTogglePattern = pattern(&reader.find(window, name), UIA_TogglePatternId);
     unsafe { toggle.Toggle() }.unwrap();
     until("the switch turns", || is_on(&reader.find(window, name)) != before);
+    reader.press(window, "Good to know");
+    until("the tips are there to read", || {
+        reader.names(window).iter().filter(|name| name.starts_with("Ctrl+Alt+B") || name.contains("slid away")).count()
+            == 2
+    });
     key(window, VK_TAB);
     assert_eq!(reader.focused(window), Some(reader.names(window)[0].clone()));
     reader.press(window, "Close");
@@ -203,6 +221,9 @@ fn reads_and_changes_choices() {
 fn reads_the_widgets_the_maker_and_alt_tab() {
     let (dock, reader) = (start("read-widgets"), Reader::new());
     let focus = dock.widget(Kind::Focus).unwrap().handle();
+    let names = reader.names(focus);
+    let buttons = ["5 minutes more", "Change the minutes", "More for Focus timer", "Hide Focus timer"];
+    assert!(buttons.iter().all(|button| names.contains(&button.to_string())), "{names:?}");
     reader.press(focus, "Start");
     until("the timer runs", || reader.names(focus).contains(&"Pause".into()));
     let music = dock.widget(Kind::Music).unwrap().handle();

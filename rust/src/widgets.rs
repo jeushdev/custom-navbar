@@ -7,6 +7,7 @@ use crate::design::Theme;
 use crate::dock::start_over;
 use crate::graphics::{paint, Font, Graphics, Pen, PixelArt, Place, Style, LIGHT};
 use crate::input::{self, animates};
+use crate::look::Size;
 use crate::menu::{self, Entry};
 use crate::readable;
 use crate::scene::DockEdge;
@@ -198,6 +199,7 @@ impl Edge {
 struct Drawn {
     pieces: Vec<Piece>,
     hovered: Option<What>,
+    is_over: bool,
     typing: Option<(Field, String, usize, usize)>,
 }
 
@@ -241,6 +243,7 @@ pub struct Widgets {
     picture: HWND,
     root: ContainerVisual,
     area: Area,
+    scale: f32,
     cell: i32, // The size of a pixel of the art.
     unit: f32,
     scene: Theme,
@@ -262,6 +265,8 @@ pub struct Widgets {
     ask_weather: Option<Instant>,
     held: Option<Held>,
     hovered: Option<(Kind, What)>,
+    over: Option<Kind>,       // The mouse is on this one.
+    asked_menu: Option<Kind>, // Its button for the menu was clicked.
     typing: Option<Typing>,
     menu_open: bool,
     lifted: bool, // Over the desktop, which "Show desktop" lifts over all windows.
@@ -315,7 +320,8 @@ pub fn open(
         let root = graphics.compositor.CreateContainerVisual()?;
         target.SetRoot(&root)?;
 
-        let (cell, unit) = sizes(scale);
+        let state = State::load(&file);
+        let (cell, unit) = sizes(scale, state.size);
         let now = Instant::now();
         let (today, hour) = dates::now();
         let mut widgets = Widgets {
@@ -324,12 +330,13 @@ pub fn open(
             picture,
             root,
             area,
+            scale,
             cell,
             unit,
             scene,
             has_scenery,
             style: graphics.style(),
-            state: State::load(&file),
+            state,
             is_saved: true,
             live: Live { today, hour, now: usage::now(), ..Live::default() },
             note_height_of: None,
@@ -345,6 +352,8 @@ pub fn open(
             ask_weather: Some(now),
             held: None,
             hovered: None,
+            over: None,
+            asked_menu: None,
             typing: None,
             menu_open: false,
             lifted: false,
@@ -398,11 +407,11 @@ pub fn set_look(scene: Theme, has_scenery: bool, grows: bool) -> Result<()> {
 /// For another screen, another scaling or another taskbar.
 pub fn set_area(area: Area, scale: f32) -> Result<()> {
     with(|widgets| {
-        if (widgets.area, sizes(scale)) == (area, (widgets.cell, widgets.unit)) {
+        widgets.scale = scale;
+        if (widgets.area, sizes(scale, widgets.state.size)) == (area, (widgets.cell, widgets.unit)) {
             return Ok(());
         }
         widgets.area = area;
-        (widgets.cell, widgets.unit) = sizes(scale);
         unsafe {
             SetWindowPos(
                 widgets.picture,
@@ -414,13 +423,22 @@ pub fn set_area(area: Area, scale: f32) -> Result<()> {
                 SWP_NOACTIVATE | SWP_NOZORDER,
             )?
         };
-        // All of them are made anew in the new size.
-        widgets.end_hold();
-        widgets.finish_typing(true)?;
-        widgets.hovered = None;
-        widgets.root.Children()?.RemoveAll()?;
-        widgets.widgets.clear();
-        widgets.fill()
+        widgets.make_anew()
+    })
+    .unwrap_or(Ok(()))
+}
+
+pub fn size() -> Size {
+    with(|widgets| widgets.state.size).unwrap_or_default()
+}
+
+pub fn set_size(size: Size) -> Result<()> {
+    with(|widgets| {
+        if size == std::mem::replace(&mut widgets.state.size, size) {
+            return Ok(());
+        }
+        widgets.save();
+        widgets.make_anew()
     })
     .unwrap_or(Ok(()))
 }
@@ -465,8 +483,14 @@ fn with<T>(act: impl FnOnce(&mut Widgets) -> T) -> Option<T> {
 }
 
 /// The art's pixels are whole pixels of the screen, so everything goes along with their size.
-fn sizes(scale: f32) -> (i32, f32) {
-    let cell = (PIXEL * scale).round().max(1.0);
+fn sizes(scale: f32, size: Size) -> (i32, f32) {
+    let normal = (PIXEL * scale).round().max(1.0);
+    // At least a whole pixel more each, or two sizes could look the same.
+    let cell = match size {
+        Size::Small | Size::Normal => normal,
+        Size::Large => (PIXEL * scale * 1.25).round().max(normal + 1.0),
+        Size::ExtraLarge => (PIXEL * scale * 1.5).round().max(normal + 2.0),
+    };
     (cell as i32, cell / PIXEL)
 }
 
@@ -508,6 +532,17 @@ impl Widgets {
 
     fn mouse(&self) -> (i32, i32) {
         self.test.as_ref().map_or_else(input::mouse, |test| test.mouse)
+    }
+
+    /// Makes all of them again in the size for this screen and this person.
+    fn make_anew(&mut self) -> Result<()> {
+        self.end_hold();
+        self.finish_typing(true)?;
+        (self.cell, self.unit) = sizes(self.scale, self.state.size);
+        (self.hovered, self.over) = (None, None);
+        self.root.Children()?.RemoveAll()?;
+        self.widgets.clear();
+        self.fill()
     }
 
     /// Makes the widgets that should show and are not there yet.
@@ -594,7 +629,7 @@ impl Widgets {
             self.root.Children()?.Remove(&self.widgets[i].visual)?;
             self.widgets.remove(i);
         }
-        self.hovered = None;
+        (self.hovered, self.over) = (None, None);
         self.fill()
     }
 
@@ -717,6 +752,7 @@ impl Widgets {
         let tasks = self.state.tasks.iter().filter(|task| task.done).count();
         let typing = self.typing.as_ref().filter(|typing| typing.kind == self.widgets[i].kind);
         let drawn = Drawn {
+            is_over: self.over == Some(self.widgets[i].kind),
             hovered: self.hovered.filter(|(kind, _)| *kind == self.widgets[i].kind).map(|(_, what)| what),
             typing: typing.map(|typing| (typing.field, typing.text.text(), typing.text.anchor, typing.text.caret)),
             pieces: card.pieces,
@@ -1023,12 +1059,12 @@ impl Widgets {
         }
         let i = self.index(window)?;
         let at = ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16) as i16 as i32);
-        Some((
+        let done = Some((
             match message {
                 WM_LBUTTONDOWN => self.press(i, at, w.0 as u32 & 4 != 0), // With shift, it selects up to there.
                 WM_MOUSEMOVE => self.mouse_moved(i, at, w.0 as u32 & 1 != 0),
                 WM_LBUTTONUP => self.release(i, at),
-                WM_MOUSELEAVE => self.hover(None),
+                WM_MOUSELEAVE => self.left(),
                 WM_CAPTURECHANGED => match self.held.take() {
                     Some(held) if held.drags => self.drop_at(held.kind),
                     _ => Ok(()),
@@ -1037,20 +1073,7 @@ impl Widgets {
                     if let Err(problem) = self.finish_typing(true) {
                         return Some((Err(problem), None));
                     }
-                    self.menu_open = true;
-                    let widget = &self.widgets[i];
-                    let (left, top) = (self.area.0 + widget.at.0 + at.0, self.area.1 + widget.at.1 + at.1);
-                    let chosen_by_test = self.test.as_mut().map(|test| test.menu_choice.take());
-                    return Some((
-                        Ok(()),
-                        Some(Menu {
-                            kind: self.widgets[i].kind,
-                            owner: window,
-                            at: (left, top),
-                            entries: self.entries(i, at),
-                            chosen_by_test,
-                        }),
-                    ));
+                    return Some((Ok(()), Some(self.menu(i, at, self.what_at(i, at)))));
                 }
                 readable::USE => self.use_piece(i, w.0),
                 WM_KEYDOWN => self.key(VIRTUAL_KEY(w.0 as u16)),
@@ -1059,7 +1082,24 @@ impl Widgets {
                 _ => return None,
             },
             None,
-        ))
+        ));
+        // Its button opens the same menu as a right click.
+        let asked = self.asked_menu.take().and_then(|kind| self.widgets.iter().position(|widget| widget.kind == kind));
+        let Some(i) = asked else { return done };
+        let place = self.card(i).place_of(What::Menu).unwrap_or_default().scaled(self.unit);
+        Some((Ok(()), Some(self.menu(i, (place.x as i32, (place.y + place.height) as i32), None))))
+    }
+
+    fn menu(&mut self, i: usize, at: (i32, i32), what: Option<What>) -> Menu {
+        self.menu_open = true;
+        let widget = &self.widgets[i];
+        Menu {
+            kind: widget.kind,
+            owner: widget.window,
+            at: (self.area.0 + widget.at.0 + at.0, self.area.1 + widget.at.1 + at.1),
+            entries: self.entries(i, what),
+            chosen_by_test: self.test.as_mut().map(|test| test.menu_choice.take()),
+        }
     }
 }
 
@@ -1122,6 +1162,16 @@ fn draw_piece(graphics: &Graphics, pen: &Pen, piece: &Piece, drawn: &Drawn, unit
                 graphics.text(text, if *symbol { Font::Symbols } else { Font::Text }, 12.0 * unit, place.width)?;
             let (x, y) = (place.x + (place.width - text.width) / 2.0, place.y + (place.height - text.height) / 2.0);
             pen.text(&text, x.round(), y.round(), if what.is_some() { LIGHT } else { 0x60F2F2F5 })
+        }
+        Piece::Tool { symbol, place, what } => {
+            let hovered = drawn.hovered == Some(*what);
+            let place = place.scaled(unit);
+            if hovered {
+                pen.fill(place, 6.0 * unit, 0x33FFFFFF)?;
+            }
+            let text = graphics.text(symbol, Font::Symbols, 11.0 * unit, place.width)?;
+            let (x, y) = (place.x + (place.width - text.width) / 2.0, place.y + (place.height - text.height) / 2.0);
+            pen.text(&text, x.round(), y.round(), if drawn.is_over { LIGHT } else { 0x70F2F2F5 })
         }
         Piece::Tick { x, y, on } => {
             let place = Place { x: *x, y: *y, width: 15.0, height: 15.0 }.scaled(unit);

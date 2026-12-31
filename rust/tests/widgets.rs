@@ -104,7 +104,15 @@ impl Desk {
                 )
                 .unwrap_or_default();
             }
-            let (width, height) = (AREA[2] - AREA[0], AREA[3] - AREA[1]);
+            self.picture_of(window, name);
+        }
+    }
+
+    fn picture_of(&self, window: HWND, name: &str) {
+        unsafe {
+            let mut place = RECT::default();
+            GetWindowRect(window, &mut place).unwrap();
+            let (width, height) = (place.right - place.left, place.bottom - place.top);
             let screen = GetDC(None);
             let memory = CreateCompatibleDC(screen);
             let bitmap = CreateCompatibleBitmap(screen, width, height);
@@ -282,6 +290,54 @@ fn clicks_and_typing_do_what_they_say() {
 }
 
 #[test]
+#[ignore = "starts a dock"]
+fn its_buttons_change_and_hide_a_widget() {
+    let desk = Desk::new("widgets-buttons", 0);
+    desk.toggle(Kind::Tasks);
+    desk.toggle(Kind::Calendar);
+
+    // Minutes, in steps and typed. Only numbers count, and the same number changes nothing.
+    desk.click(Kind::Focus, What::Minutes(1));
+    assert_eq!(desk.state().focus.minutes, 30);
+    desk.click(Kind::Focus, What::Minutes(-1));
+    desk.click(Kind::Focus, What::Minutes(-1));
+    assert_eq!(desk.state().focus.left, 20 * 60);
+    desk.click(Kind::Focus, What::Type(Field::Minutes));
+    desk.type_text(Kind::Focus, "4x0");
+    desk.key(Kind::Focus, VK_RETURN);
+    let focus = desk.state().focus;
+    assert_eq!((focus.minutes, focus.left), (40, 40 * 60));
+    desk.click(Kind::Focus, What::StartOrPause);
+    desk.click(Kind::Focus, What::Type(Field::Minutes));
+    desk.key(Kind::Focus, VK_RETURN);
+    assert!(desk.state().focus.ends_at.is_some(), "it still runs");
+
+    // Twelve tasks are the most, until one is removed.
+    desk.click(Kind::Tasks, What::Type(Field::NewTask));
+    for i in 0..13 {
+        desk.type_text(Kind::Tasks, &format!("Task {i}"));
+        desk.key(Kind::Tasks, VK_RETURN);
+    }
+    let state = desk.state();
+    assert_eq!(state.tasks.len(), 12);
+    assert_eq!(desk.card(Kind::Tasks, &state, None).place_of(What::Type(Field::NewTask)), None);
+    desk.click(Kind::Tasks, What::RemoveTask(3));
+    desk.click(Kind::Tasks, What::Task(0));
+    desk.click(Kind::Tasks, What::Task(1));
+    desk.click(Kind::Tasks, What::RemoveDone);
+    let state = desk.state();
+    let names: Vec<_> = state.tasks.iter().map(|task| task.name.as_str()).collect();
+    assert_eq!((names.len(), &names[..2]), (9, &["Task 2", "Task 4"][..]));
+
+    // The button for the menu, and the one that hides.
+    desk.0.tell_widget(Kind::Tasks, Test::MESSAGE, Test::SET_MENU_CHOICE, 0);
+    desk.click(Kind::Tasks, What::Menu);
+    assert!(!desk.state().movement, "the first entry stops the moving");
+    desk.click(Kind::Calendar, What::Hide);
+    assert!(desk.0.widget(Kind::Calendar).is_none() && !desk.state().is_shown(Kind::Calendar));
+}
+
+#[test]
 #[ignore = "starts docks and saves pictures"]
 fn pictures() {
     for scene in 0..3 {
@@ -304,5 +360,17 @@ fn pictures() {
         desk.click(Kind::Focus, What::StartOrPause);
         sleep(Duration::from_millis(2500));
         desk.picture(&format!("widgets-{scene}"));
+
+        desk.0.ask(Test::SET_MENU_CHOICE, 28);
+        desk.0.click(desk.0.part(1), WM_RBUTTONDOWN, WM_RBUTTONUP);
+        for page in [0, 6, 7] {
+            desk.0.customize(page);
+            sleep(Duration::from_millis(500));
+            desk.picture_of(desk.0.window("Dockcraft Customize"), &format!("customize-{scene}-{page}"));
+        }
+        desk.0.customize(6);
+        desk.0.customize(10 + 13); // Extra large widgets.
+        sleep(Duration::from_millis(2500));
+        desk.picture(&format!("widgets-{scene}-largest"));
     }
 }

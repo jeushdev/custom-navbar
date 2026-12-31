@@ -20,6 +20,7 @@ pub enum Size {
     #[default]
     Normal,
     Large,
+    ExtraLarge,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -115,13 +116,18 @@ impl Along {
 }
 
 impl Size {
-    pub const ALL: [Size; 3] = [Size::Small, Size::Normal, Size::Large];
+    pub const ALL: [Size; 4] = [Size::Small, Size::Normal, Size::Large, Size::ExtraLarge];
+
+    pub fn name(self) -> &'static str {
+        ["Small", "Normal", "Large", "Extra large"][self as usize]
+    }
 
     pub fn times(self) -> f32 {
         match self {
             Size::Small => 0.85,
             Size::Normal => 1.0,
             Size::Large => 1.2,
+            Size::ExtraLarge => 1.45,
         }
     }
 }

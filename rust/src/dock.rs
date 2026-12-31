@@ -15,7 +15,7 @@ use crate::install::Places;
 use crate::keys::{self, Allowed, Messages};
 use crate::languages;
 use crate::layout::{is_upright, Part, GAP_TO_EDGE};
-use crate::look::Change;
+use crate::look::{Change, Size};
 use crate::lookup::Pretend;
 use crate::maker_window::MakerWindow;
 use crate::menu::{self, Entry};
@@ -144,6 +144,7 @@ pub enum Action {
     /// Shows or hides a widget on the desktop.
     Widget(Kind),
     MoveWidgets,
+    WidgetSize(Size),
     /// Opens the Customize window.
     Customize,
     /// Opens the scene maker, for a new scene or for the one in use.
@@ -813,6 +814,7 @@ impl Dock {
             }
             Action::Widget(kind) => widgets::toggle(kind)?,
             Action::MoveWidgets => widgets::toggle_movement()?,
+            Action::WidgetSize(size) => widgets::set_size(size)?,
             Action::HideTaskbar(true) => self.taskbar.hide(&mut self.settings),
             Action::HideTaskbar(false) => self.taskbar.show(&mut self.settings, false),
             Action::ReplaceTaskbar(replace) => {

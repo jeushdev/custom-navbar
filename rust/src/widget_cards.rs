@@ -33,8 +33,17 @@ pub enum What {
     Habit(usize),
     Months(i64),
     ThisMonth,
-    Later { months: i64, days: i64 },
+    Later {
+        months: i64,
+        days: i64,
+    },
     Type(Field),
+    /// 5 minutes less or more, for -1 and 1.
+    Minutes(i64),
+    RemoveTask(usize),
+    RemoveDone,
+    Menu,
+    Hide,
 }
 
 /// What can be typed in.
@@ -47,6 +56,7 @@ pub enum Field {
     NewHabit,
     Countdown,
     Note,
+    Minutes,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -73,6 +83,12 @@ pub enum Piece {
         place: Place,
         symbol: bool,
         what: Option<What>,
+    },
+    /// A symbol that stays faint until the mouse is on the widget.
+    Tool {
+        symbol: &'static str,
+        place: Place,
+        what: What,
     },
     Tick {
         x: f32,
@@ -264,9 +280,24 @@ pub fn count_of_days(days: i64) -> String {
 
 const BACK: &str = "\u{E76B}";
 const FORTH: &str = "\u{E76C}";
+const CROSS: &str = "\u{E711}";
+const MORE: &str = "\u{E712}";
+const RIGHT: f32 = LEFT + INSIDE;
+const TOOL: f32 = 20.0;
+
+fn tool(symbol: &'static str, x: f32, y: f32, what: What) -> Piece {
+    Piece::Tool { symbol, place: Place { x, y, width: TOOL, height: TOOL }, what }
+}
 
 pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
-    const RIGHT: f32 = LEFT + INSIDE;
+    let mut card = content(kind, state, live);
+    // The same for all of them, beside the title.
+    card.pieces.push(tool(MORE, RIGHT - 2.0 * TOOL, 11.0, What::Menu));
+    card.pieces.push(tool(CROSS, RIGHT - TOOL, 11.0, What::Hide));
+    card
+}
+
+fn content(kind: Kind, state: &State, live: &Live) -> Card {
     let title = |name: &str| text(name, 12.0, 14.0).bold();
     let mut pieces = vec![title(kind.name())];
     let whole = |art: &Art| Place { x: LEFT, y: ART_TOP, width: INSIDE, height: art.height() as f32 * PIXEL };
@@ -337,14 +368,27 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
             let (left, running) = (state.focus.left(live.now), state.focus.ends_at.is_some());
             let art = Art::Focus { done: state.focus.done(live.now), running };
             let y = below(&art);
-            pieces.push(
-                text(
-                    if left == 0 { "Built!".into() } else { format!("{:02}:{:02}", left / 60, left % 60) },
-                    y - 1.0,
-                    24.0,
-                )
-                .bold(),
-            );
+            let place = Place { x: LEFT + TOOL - 4.0, y, width: 82.0, height: 32.0 };
+            if live.typing == Some(Field::Minutes) {
+                pieces.push(Piece::Typing {
+                    field: Field::Minutes,
+                    place: Place { y: y + 4.0, width: 42.0, height: 23.0, ..place },
+                    size: TEXT,
+                    bold: false,
+                    color: LIGHT,
+                    text: String::new(),
+                    hint: "",
+                });
+                pieces.push(text("minutes", y + 6.0, SMALL_TEXT).within(place.x + 48.0, 60.0).colored(FAINT));
+            } else {
+                let time = if left == 0 { "Built!".into() } else { format!("{:02}:{:02}", left / 60, left % 60) };
+                pieces.push(text(time, y - 1.0, 24.0).bold().within(place.x, place.width).to(Align::Middle));
+                pieces.push(Piece::Area { place, what: What::Type(Field::Minutes) });
+                if !running {
+                    pieces.push(tool(BACK, LEFT - 5.0, y + 6.0, What::Minutes(-1)));
+                    pieces.push(tool(FORTH, place.x + place.width, y + 6.0, What::Minutes(1)));
+                }
+            }
             pieces.push(button(
                 if left == 0 {
                     "Again"
@@ -409,14 +453,15 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
                     pieces.push(typing_at(Field::Task(i), LEFT + 24.0, y + 2.0, task.name.clone(), ""));
                 } else {
                     pieces.push(Piece::Area {
-                        place: Place { x: LEFT, y, width: INSIDE, height: ROW },
+                        place: Place { x: LEFT, y, width: INSIDE - TOOL, height: ROW },
                         what: What::Task(i),
                     });
                     pieces.push(
                         text(task.name.clone(), y + 5.0, TEXT)
-                            .within(LEFT + 24.0, INSIDE - 24.0)
+                            .within(LEFT + 24.0, INSIDE - 28.0 - TOOL)
                             .colored(if task.done { FAINT } else { LIGHT }),
                     );
+                    pieces.push(tool(CROSS, RIGHT - TOOL, y + 4.0, What::RemoveTask(i)));
                 }
                 y += ROW;
             }
@@ -431,6 +476,13 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
                 });
                 pieces.push(typing_at(Field::NewTask, LEFT + 24.0, y + 2.0, String::new(), "Add a task"));
                 y += ROW;
+            } else {
+                pieces.push(text("The list is full. Remove one to add", y + 5.0, 11.0).colored(FAINT));
+                y += ROW;
+            }
+            if state.tasks.iter().any(|task| task.done) {
+                pieces.push(button("Remove finished", LEFT + 112.0, y + 3.0, 112.0, What::RemoveDone));
+                y += 36.0;
             }
             Card { height: y + 8.0, pieces, art: vec![] }
         }
@@ -469,13 +521,13 @@ pub fn card(kind: Kind, state: &State, live: &Live) -> Card {
             let before = (dates::weekday(first) - start).rem_euclid(7);
             let cell = |day: i64| (first..first + length).contains(&day).then(|| (day - first + before) as i32);
             let rows = ((before + length + 6) / 7) as i32;
-            pieces = vec![title(&dates::month_and_year(first)).within(LEFT, INSIDE - 52.0)];
+            pieces = vec![text(dates::month_and_year(first), 12.5, 13.0).bold().within(LEFT, INSIDE - 84.0)];
             pieces.push(Piece::Area {
-                place: Place { x: LEFT, y: 10.0, width: INSIDE - 52.0, height: 22.0 },
+                place: Place { x: LEFT, y: 10.0, width: INSIDE - 84.0, height: 22.0 },
                 what: What::ThisMonth,
             });
-            pieces.push(symbol(BACK, RIGHT - 50.0, 9.0, 24.0, Some(What::Months(-1))));
-            pieces.push(symbol(FORTH, RIGHT - 24.0, 9.0, 24.0, Some(What::Months(1))));
+            pieces.push(symbol(BACK, RIGHT - 82.0, 11.0, TOOL, Some(What::Months(-1))));
+            pieces.push(symbol(FORTH, RIGHT - 62.0, 11.0, TOOL, Some(What::Months(1))));
             for i in 0..7 {
                 pieces.push(
                     text(dates::weekday_name((start + i) % 7), 37.0, 10.0)
@@ -588,6 +640,7 @@ impl Card {
             .rev()
             .find_map(|piece| match piece {
                 Piece::Button { place, what, .. } if place.contains(x, y) => *what,
+                Piece::Tool { place, what, .. } if place.contains(x, y) => Some(*what),
                 Piece::Typing { place, field, .. } if place.contains(x, y) => Some(What::Type(*field)),
                 _ => None,
             })
@@ -602,7 +655,11 @@ impl Card {
     /// Where a click has to go for this.
     pub fn place_of(&self, wanted: What) -> Option<Place> {
         self.pieces.iter().find_map(|piece| match piece {
-            Piece::Button { place, what: Some(what), .. } | Piece::Area { place, what } if *what == wanted => {
+            Piece::Button { place, what: Some(what), .. }
+            | Piece::Tool { place, what, .. }
+            | Piece::Area { place, what }
+                if *what == wanted =>
+            {
                 Some(*place)
             }
             Piece::Typing { place, field, .. } if What::Type(*field) == wanted => Some(*place),
@@ -637,6 +694,7 @@ mod tests {
                 .map(|piece| match piece {
                     Piece::Text { place, .. }
                     | Piece::Button { place, .. }
+                    | Piece::Tool { place, .. }
                     | Piece::Area { place, .. }
                     | Piece::Typing { place, .. } => (place.x + place.width, place.y + place.height),
                     Piece::Tick { x, y, .. } => (x + 15.0, y + 15.0),
@@ -660,6 +718,10 @@ mod tests {
         for (kind, what) in [
             (Kind::Music, What::Next),
             (Kind::Focus, What::StartOrPause),
+            (Kind::Focus, What::Minutes(1)),
+            (Kind::Focus, What::Type(Field::Minutes)),
+            (Kind::Calendar, What::Hide),
+            (Kind::Tasks, What::Menu),
             (Kind::Calendar, What::Months(1)),
             (Kind::Countdown, What::Later { months: 0, days: 1 }),
             (Kind::Tasks, What::Type(Field::NewTask)),

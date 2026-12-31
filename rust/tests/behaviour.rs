@@ -479,11 +479,11 @@ fn the_status_bar_stays_and_follows_its_settings() {
     dock.send(WM_RBUTTONUP, x, y);
     dock.until("the bar has them again", |dock| dock.state().parts <= short + 2 && dock.sees("Dockcraft status bar"));
 
-    // The Customize window has the same choices, on its last page.
+    // The Customize window has the same choices.
     dock.ask(Test::SET_MENU_CHOICE, 28);
     dock.send(WM_RBUTTONUP, x, y);
     const PAGE: usize = 5;
-    const FIRST: usize = 9;
+    const FIRST: usize = 10;
     dock.customize(PAGE);
     dock.customize(FIRST + 2);
     dock.customize(FIRST + 5);
@@ -900,9 +900,9 @@ fn customizes_the_dock() {
     dock.ask(Test::SET_MENU_CHOICE, 28);
     dock.send(WM_RBUTTONUP, x, y);
     assert!(dock.sees("Dockcraft Customize"));
-    const ORIGINAL: usize = 7; // After the pages.
-    const CLOSE: usize = 8;
-    const FIRST: usize = 9;
+    const ORIGINAL: usize = 8; // After the pages.
+    const CLOSE: usize = 9;
+    const FIRST: usize = 10;
     let [left, top, right, bottom] = dock.area;
     let still =
         |dock: &mut Driver| dock.until("it stands still", |dock| !dock.state().moving && !dock.state().scenery_away);
@@ -935,6 +935,14 @@ fn customizes_the_dock() {
         large.bottom - large.top > normal.bottom - normal.top && large.right - large.left <= right - left,
         "{large:?}"
     );
+    dock.customize(FIRST + 7 + 3);
+    let largest = dock.place();
+    assert!(
+        dock.settings().look.size == Size::ExtraLarge
+            && largest.bottom - largest.top > large.bottom - large.top
+            && largest.right - largest.left <= right - left,
+        "{largest:?}"
+    );
     dock.customize(FIRST + 7);
     let small = dock.place();
     assert!(small.bottom - small.top < normal.bottom - normal.top, "{small:?}");
@@ -964,10 +972,24 @@ fn customizes_the_dock() {
     dock.customize(FIRST);
     assert!(!dock.settings().windows_key_opens_panel);
 
+    // Larger widgets.
+    let size = |dock: &Driver| {
+        let mut place = RECT::default();
+        unsafe { GetWindowRect(dock.widget(Kind::Focus).unwrap().handle(), &mut place).unwrap() };
+        place.right - place.left
+    };
+    dock.customize(6);
+    let widgets = [11, 12, 13].map(|option| {
+        dock.customize(FIRST + option);
+        size(&dock)
+    });
+    assert!(widgets[0] < widgets[1] && widgets[1] < widgets[2], "{widgets:?}");
+
     // All of it is there again with the next dock, until the original look comes back.
     dock.customize(ORIGINAL);
     assert_eq!((dock.settings().look, dock.state().parts), (Look::default(), parts));
     assert!(!dock.settings().windows_key_opens_panel, "keys are not part of the look");
+    assert_eq!(size(&dock), widgets[0]);
     still(&mut dock);
     dock.customize(CLOSE);
     assert!(!dock.sees("Dockcraft Customize"));
@@ -990,8 +1012,8 @@ fn welcomes_someone_new() {
     );
 
     // The first question is the taskbar. Then an app can stay off the dock.
-    const NEXT: usize = 8; // After the pages.
-    const FIRST: usize = 10;
+    const NEXT: usize = 9; // After the pages.
+    const FIRST: usize = 11;
     dock.customize(NEXT);
     assert!(dock.settings().hide_taskbar);
     dock.customize(FIRST + 1);
@@ -1002,7 +1024,7 @@ fn welcomes_someone_new() {
     dock.customize(FIRST + 1);
     assert_eq!(dock.settings().pinned.len(), count);
 
-    // On to the keys, and to the status bar. The widgets are on the last page, and then it is done.
+    // On to the keys, and to the status bar. Then the widgets, what is good to know, and it is done.
     (0..4).for_each(|_| dock.customize(NEXT));
     dock.customize(FIRST);
     assert!(dock.settings().windows_key_opens_panel);
@@ -1014,6 +1036,8 @@ fn welcomes_someone_new() {
     dock.customize(FIRST + 3);
     dock.until("the widget is saved", |dock| dock.widgets().0.is_shown(Kind::Weather));
     dock.customize(NEXT);
+    assert!(dock.sees("Dockcraft Customize"));
+    dock.customize(NEXT);
     assert!(!dock.sees("Dockcraft Customize"));
 
     // From then on, the menu opens the usual window, from its first page.
@@ -1021,7 +1045,7 @@ fn welcomes_someone_new() {
     dock.ask(Test::SET_MENU_CHOICE, 28);
     dock.send(WM_RBUTTONUP, x, y);
     dock.customize(2);
-    dock.customize(9 + 1); // It has seven pages.
+    dock.customize(10 + 1); // It has eight pages.
     assert_eq!(dock.settings().scene, dockcraft::scene::SceneKind::Grass);
     close(&mut dock);
 }
@@ -1037,10 +1061,10 @@ fn close(dock: &mut Driver) {
 fn asks_someone_new_whether_the_dock_replaces_the_taskbar() {
     use dockcraft::install::Places;
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
-    const NEXT: usize = 8; // After the pages.
-    const CLOSE: usize = 9;
-    const YES: usize = 10;
-    const NO: usize = 11;
+    const NEXT: usize = 9; // After the pages.
+    const CLOSE: usize = 10;
+    const YES: usize = 11;
+    const NO: usize = 12;
     let _turn = alone_with_the_taskbar();
     unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) }
         .unwrap(); // For the shortcut.
@@ -1055,7 +1079,7 @@ fn asks_someone_new_whether_the_dock_replaces_the_taskbar() {
     // Whether the taskbar is to be hidden, and whether the dock starts with Windows.
     let chosen = |dock: &Driver, places: &Places| (dock.settings().hide_taskbar, places.starts_with_windows());
     let click_through = |dock: &Driver| {
-        (0..8).for_each(|_| dock.customize(NEXT));
+        (0..9).for_each(|_| dock.customize(NEXT));
         assert!(!dock.sees("Dockcraft Customize"));
     };
     let hides = |dock: &Driver| dock.log().lines().filter(|line| *line == "Taskbar state 1").count();
@@ -1133,7 +1157,7 @@ fn starts_with_windows_reads_claude_and_goes_away_again() {
     dock.ask(Test::SET_MENU_CHOICE, 28);
     dock.send(WM_RBUTTONUP, x, y);
     assert!(dock.sees("Dockcraft Customize"));
-    const FIRST: usize = 9; // After seven pages and two buttons.
+    const FIRST: usize = 10; // After eight pages and two buttons.
     dock.customize(4);
     dock.customize(FIRST + 3);
     assert!(places.starts_with_windows());
@@ -1226,7 +1250,7 @@ fn customize_fits_on_a_small_screen() {
     let mut place = RECT::default();
     unsafe { GetWindowRect(dock.window("Dockcraft Customize"), &mut place).unwrap() };
     assert!(place.top >= area[1] && place.bottom <= area[3] && place.bottom - place.top > 500, "{place:?}");
-    dock.customize(7 + 1); // The cross in its corner is where it is drawn.
+    dock.customize(8 + 1); // The cross in its corner is where it is drawn.
     assert!(!dock.sees("Dockcraft Customize"));
 }
 

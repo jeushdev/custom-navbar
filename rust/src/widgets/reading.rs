@@ -29,6 +29,7 @@ impl Widgets {
                 Piece::Button { text, place, what: Some(what), .. } => {
                     (self.name_of(kind, *what).unwrap_or(text.clone()), Role::Button, place, false)
                 }
+                Piece::Tool { place, what, .. } => (self.name_of(kind, *what)?, Role::Button, place, false),
                 Piece::Area { place, what } if *what != What::PlayOrPause => {
                     let role = match what {
                         What::Task(i) => Role::Switch(self.state.tasks.get(*i)?.done),
@@ -76,7 +77,13 @@ impl Widgets {
                 (_, -1) => "A day earlier",
                 _ => "A day later",
             },
-            What::StartOrPause | What::Type(_) => return None,
+            What::Minutes(..0) => "5 minutes less",
+            What::Minutes(_) => "5 minutes more",
+            What::Type(Field::Minutes) => "Change the minutes",
+            What::RemoveTask(i) => return self.state.tasks.get(i).map(|task| format!("Remove {}", task.name)),
+            What::Menu => return Some(format!("More for {}", kind.name())),
+            What::Hide => return Some(format!("Hide {}", kind.name())),
+            What::StartOrPause | What::RemoveDone | What::Type(_) => return None,
         };
         Some(name.into())
     }
@@ -84,7 +91,7 @@ impl Widgets {
     /// Acts like a click on a piece.
     pub(super) fn use_piece(&mut self, i: usize, id: usize) -> Result<()> {
         let what = match self.card(i).pieces.get(id) {
-            Some(Piece::Button { what: Some(what), .. } | Piece::Area { what, .. }) => *what,
+            Some(Piece::Button { what: Some(what), .. } | Piece::Tool { what, .. } | Piece::Area { what, .. }) => *what,
             Some(Piece::Typing { field, .. }) => What::Type(*field),
             _ => return Ok(()),
         };
@@ -107,5 +114,6 @@ fn name_of_field(field: Field) -> &'static str {
         Field::NewHabit => "Add a habit",
         Field::Countdown => "What you are counting down to",
         Field::Note => "Note",
+        Field::Minutes => "Minutes",
     }
 }

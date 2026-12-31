@@ -68,6 +68,8 @@ pub enum Row {
     Switch { name: Cow<'static, str>, about: &'static str, is_on: bool, action: Action },
     /// One answer to the page's question: whether the dock replaces the taskbar.
     Answer { name: &'static str, about: &'static str, replaces: bool, is_chosen: bool },
+    /// Only to read.
+    Tip { symbol: &'static str, title: &'static str, text: Cow<'static, str> },
 }
 
 pub struct Choice {
@@ -162,7 +164,7 @@ pub fn pages(settings: &Settings, extras: Extras, own: OwnScenes) -> Vec<Page> {
         is_on: look.shows(piece),
         action: Action::Change(Change::Show(piece, !look.shows(piece))),
     };
-    let sizes = Size::ALL.map(|size| (["Small", "Normal", "Large"][size as usize], size));
+    let sizes = Size::ALL.map(|size| (size.name(), size));
     let corners = Corners::ALL.map(|corners| (["Round", "Soft", "Square"][corners as usize], corners));
     let tints = Tint::ALL.map(|tint| (["Charcoal", "Night", "Forest", "Plum", "Cocoa", "Black"][tint as usize], tint));
     let glasses = Glass::ALL.map(|glass| (["Clear", "Frosted", "Solid"][glass as usize], glass));
@@ -349,6 +351,18 @@ pub fn pages(settings: &Settings, extras: Extras, own: OwnScenes) -> Vec<Page> {
                         })
                         .collect(),
                 },
+                Row::Choice {
+                    name: "Size of the widgets",
+                    options: Size::ALL[1..]
+                        .iter()
+                        .map(|&size| Choice {
+                            name: size.name().into(),
+                            face: Face::Words,
+                            is_chosen: size == widgets::size(),
+                            action: Action::WidgetSize(size),
+                        })
+                        .collect(),
+                },
                 Row::Switch {
                     name: "Widgets may move".into(),
                     about: "They keep still behind apps in any case",
@@ -363,7 +377,38 @@ pub fn pages(settings: &Settings, extras: Extras, own: OwnScenes) -> Vec<Page> {
             page.rows.extend(row);
         }
     }
+    all.push(good_to_know(edge));
     all
+}
+
+/// How to find everything again. It is also the last page of the setup.
+fn good_to_know(edge: DockEdge) -> Page {
+    let side = match edge {
+        DockEdge::Bottom => "bottom",
+        DockEdge::Top => "top",
+        DockEdge::Left => "left",
+        DockEdge::Right => "right",
+    };
+    let tip = |symbol, title, text: &'static str| Row::Tip { symbol, title, text: text.into() };
+    Page {
+        name: "Good to know",
+        symbol: "\u{E946}",
+        question: None,
+        rows: vec![
+            Row::Tip {
+                symbol: "\u{E7C9}",
+                title: "The dock slid away?",
+                text: format!("Move the mouse to the {side} edge of the screen, and it comes back").into(),
+            },
+            tip("\u{E712}", "Right-click for more", "The dock, its icons, the status bar and every widget have a menu"),
+            tip(
+                "\u{E765}",
+                "Ctrl+Alt+B",
+                "If the Windows taskbar is hidden, this closes the dock\nand brings the taskbar back",
+            ),
+            tip("\u{E8A7}", "Closed the dock?", "Open Dockcraft from the Start menu, like any other app"),
+        ],
+    }
 }
 
 /// The first thing that someone new is asked. Until they answer, "yes" shows as chosen.
@@ -635,6 +680,7 @@ impl Customize {
             Row::Answer { name, about, is_chosen, .. } => {
                 vec![(format!("{name}, {about}"), Role::Choice(*is_chosen))]
             }
+            Row::Tip { .. } => vec![],
         });
         let is_last = self.page + 1 >= self.pages.len();
         let buttons = self.spots.iter().map_while(|spot| {
@@ -646,11 +692,17 @@ impl Customize {
                 What::Do(_) => return None,
             })
         });
+        let tips = self.rows().into_iter().enumerate().filter_map(|(i, (row, y))| {
+            let Row::Tip { title, text, .. } = row else { return None };
+            let place = on_screen(self.dialog.window, answer_place(y).scaled(self.scale));
+            Some(Thing::new(self.spots.len() + i, format!("{title} {}", text.replace('\n', " ")), Role::Text, place))
+        });
         let all = self.spots.iter().zip(buttons.chain(options)).enumerate();
         all.map(|(i, (spot, (name, role)))| {
             let place = on_screen(self.dialog.window, spot.place.scaled(self.scale));
             Thing::new(i, name, role, place).focused(self.focused == Some(i))
         })
+        .chain(tips)
         .collect()
     }
 
@@ -714,10 +766,10 @@ impl Customize {
                     place: Place { x: LEFT, y, width: ROOM, height: 48.0 },
                     what: What::Do(action.clone()),
                 }),
-                Row::Answer { replaces, .. } => spots.push(Spot {
-                    place: Place { x: LEFT, y, width: ROOM, height: ANSWER },
-                    what: What::Do(Action::ReplaceTaskbar(*replaces)),
-                }),
+                Row::Answer { replaces, .. } => {
+                    spots.push(Spot { place: answer_place(y), what: What::Do(Action::ReplaceTaskbar(*replaces)) })
+                }
+                Row::Tip { .. } => (),
             }
         }
         self.spots = spots;
@@ -736,7 +788,7 @@ impl Customize {
                         option_places(options, 0.0).last().map_or(0.0, |place| place.y + place.height) + 24.0 + 20.0
                     }
                     Row::Switch { .. } => 48.0 + GAP,
-                    Row::Answer { .. } => ANSWER + GAP,
+                    Row::Answer { .. } | Row::Tip { .. } => ANSWER + GAP,
                 };
                 (row, at)
             })
@@ -764,6 +816,16 @@ impl Customize {
 
     fn center(&self, pen: &Pen, text: &Text, place: Place, argb: u32) -> Result<()> {
         self.put(pen, text, place.x + (place.width - text.width / self.scale) / 2.0, place.y + place.height / 2.0, argb)
+    }
+
+    /// A name and what it means below it, both together in the middle of a card.
+    fn put_both(&self, pen: &Pen, card: Place, x: f32, (name, font): (&str, Font), about: &str) -> Result<()> {
+        let widest = card.x + card.width - x - 10.0;
+        let (name, about) = (self.write(name, font, 13.0, widest)?, self.write(about, Font::Text, 11.0, widest)?);
+        let (upper, lower) = (name.height / self.scale, about.height / self.scale);
+        let middle = card.y + (card.height - lower) / 2.0;
+        self.put(pen, &name, x, middle, LIGHT)?;
+        self.put(pen, &about, x, middle + (upper + lower) / 2.0, FAINT_TEXT)
     }
 
     fn draw(&self) -> Result<()> {
@@ -803,7 +865,11 @@ impl Customize {
                         let name = if self.page + 1 < self.pages.len() { "Next" } else { "Done" };
                         self.center(pen, &self.write(name, Font::Bold, 13.0, spot.place.width)?, spot.place, DARK)?;
                         let tip = self.write(
-                            "Change this later: right-click the dock, then Customize",
+                            if page.name == "Good to know" {
+                                "See this again: right-click the dock, then Customize"
+                            } else {
+                                "Change this later: right-click the dock, then Customize"
+                            },
                             Font::Text,
                             11.0,
                             ROOM - 110.0,
@@ -885,17 +951,17 @@ impl Customize {
                         let below = Place { y: above.y + above.height, height: taskbar, ..screen };
                         pen.fill(self.px(below), 0.0, 0xFFC3D0E2)?;
                         let x = screen.x + screen.width + 14.0;
-                        let widest = place.x + place.width - x - 10.0;
-                        let name = self.write(name, if *is_chosen { Font::Bold } else { Font::Text }, 13.0, widest)?;
-                        let about = self.write(about, Font::Text, 11.0, widest)?;
-                        // Both together are in the middle of the card.
-                        let (upper, lower) = (name.height / scale, about.height / scale);
-                        let middle = place.y + (place.height - lower) / 2.0;
-                        self.put(pen, &name, x, middle, LIGHT)?;
-                        self.put(pen, &about, x, middle + (upper + lower) / 2.0, FAINT_TEXT)?;
+                        self.put_both(pen, place, x, (name, if *is_chosen { Font::Bold } else { Font::Text }), about)?;
                         let (thick, edge) = self.edge(*is_chosen);
                         pen.outline(self.px(place), 8.0 * scale, thick, edge)?;
                         spot += 1;
+                    }
+                    Row::Tip { symbol, title, text } => {
+                        let place = answer_place(y);
+                        pen.fill(self.px(place), 8.0 * scale, CARD)?;
+                        let beside = Place { width: 52.0, ..place };
+                        self.center(pen, &self.write(symbol, Font::Symbols, 18.0, 40.0)?, beside, style.accent)?;
+                        self.put_both(pen, place, place.x + beside.width, (title, Font::Bold), text)?;
                     }
                 }
             }
@@ -1010,6 +1076,10 @@ impl Customize {
         }
         Ok(())
     }
+}
+
+fn answer_place(y: f32) -> Place {
+    Place { x: LEFT, y, width: ROOM, height: ANSWER }
 }
 
 /// Where a row's options go: as many beside each other as fit well.
@@ -1129,7 +1199,7 @@ mod tests {
                         places.last().unwrap().y + places[0].height + 20.0 - y
                     }
                     Row::Switch { .. } => 48.0 + GAP,
-                    Row::Answer { .. } => ANSWER + GAP,
+                    Row::Answer { .. } | Row::Tip { .. } => ANSWER + GAP,
                 };
             }
             assert!(y <= most, "{} is {y} high", page.name);

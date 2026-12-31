@@ -6,7 +6,7 @@ impl Widgets {
         self.widgets.iter().position(|widget| widget.window == window)
     }
 
-    fn what_at(&self, i: usize, (x, y): (i32, i32)) -> Option<What> {
+    pub(super) fn what_at(&self, i: usize, (x, y): (i32, i32)) -> Option<What> {
         self.card(i).at(x as f32 / self.unit, y as f32 / self.unit)
     }
 
@@ -51,8 +51,19 @@ impl Widgets {
             };
             let _ = TrackMouseEvent(&mut leaving);
         }
-        let over = self.what_at(i, (x, y)).map(|what| (self.widgets[i].kind, what));
+        let kind = self.widgets[i].kind;
+        let entered = self.over.replace(kind) != Some(kind);
+        let over = self.what_at(i, (x, y)).map(|what| (kind, what));
+        if entered {
+            self.hovered = over;
+            return self.refresh(false);
+        }
         self.hover(over)
+    }
+
+    pub(super) fn left(&mut self) -> Result<()> {
+        (self.over, self.hovered) = (None, None);
+        self.refresh(false)
     }
 
     pub(super) fn hover(&mut self, over: Option<(Kind, What)>) -> Result<()> {
@@ -149,6 +160,14 @@ impl Widgets {
                     self.save()
                 }
             }
+            What::Minutes(step) => {
+                self.state.focus = self.state.focus.step(step > 0);
+                self.save()
+            }
+            What::RemoveTask(i) => return self.choose(kind, Choice::RemoveTask(i)),
+            What::RemoveDone => return self.choose(kind, Choice::RemoveDone),
+            What::Hide => return self.toggle(kind),
+            What::Menu => self.asked_menu = Some(kind),
             What::Months(months) => self.live.months += months,
             What::ThisMonth => self.live.months = 0,
             What::Later { months, days } => {
@@ -168,15 +187,16 @@ impl Widgets {
         self.refresh(false)
     }
 
-    pub(super) fn entries(&self, i: usize, at: (i32, i32)) -> Vec<Entry<Choice>> {
+    pub(super) fn entries(&self, i: usize, what: Option<What>) -> Vec<Entry<Choice>> {
         let mut entries = vec![];
         let kind = self.widgets[i].kind;
-        match (kind, self.what_at(i, at)) {
+        match (kind, what) {
             (Kind::Focus, _) => {
                 let minutes = self.state.focus.minutes;
                 entries.extend([5, 15, 25, 50].map(|choice| {
                     Entry::checked(&format!("{choice} minutes"), choice == minutes, Choice::Minutes(choice))
                 }));
+                entries.push(Entry::new("Other minutes…", Choice::Do(What::Type(Field::Minutes))));
                 entries.push(Entry::new("Start over", Choice::StartOver));
             }
             (Kind::Weather, _) if self.state.town.is_some() => {

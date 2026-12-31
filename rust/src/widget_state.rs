@@ -1,5 +1,6 @@
 //! What the desktop widgets remember: which ones show and where, and everything the person typed or ticked.
 use crate::dates::{date_of, day_number};
+use crate::look::Size;
 use crate::saved;
 use crate::widget_art::HABIT_DAYS;
 use serde::{Deserialize, Serialize};
@@ -136,6 +137,21 @@ impl Focus {
         Focus { minutes, ends_at: None, left: minutes * 60 }
     }
 
+    /// As long as the person wishes, up to three hours.
+    pub fn of(minutes: i64) -> Self {
+        Focus::new(minutes.clamp(1, 180))
+    }
+
+    /// 5 minutes less or more, and single ones below that.
+    pub fn step(&self, more: bool) -> Self {
+        Focus::of(match (self.minutes, more) {
+            (..5, true) => 5,
+            (_, true) => self.minutes + 5,
+            (..=5, false) => self.minutes - 1,
+            (_, false) => self.minutes - 5,
+        })
+    }
+
     /// The seconds left.
     pub fn left(&self, now: i64) -> i64 {
         self.ends_at.map_or(self.left, |end| end - now).clamp(0, self.minutes * 60)
@@ -194,6 +210,8 @@ pub struct State {
     /// Those that are hidden go back to their place.
     pub spots: Vec<(Kind, Spot)>,
     pub movement: bool,
+    /// There are no small ones.
+    pub size: Size,
     pub focus: Focus,
     pub tasks: Vec<Task>,
     pub habits: Vec<Habit>,
@@ -211,6 +229,7 @@ impl Default for State {
             shown: [Kind::Music, Kind::Focus, Kind::Buddy].map(|kind| Shown { kind, spot: None }).to_vec(),
             spots: vec![],
             movement: true,
+            size: Size::Normal,
             focus: Focus::new(25),
             tasks: vec![],
             habits: vec![habit("Drink water"), habit("Read"), habit("Walk")],
@@ -285,6 +304,13 @@ mod tests {
         assert_eq!(spot.place((300, 200), (1920, 1000), 2.0), (1500, 700));
         assert_eq!(spot.place((300, 200), (2560, 1400), 2.0), (2140, 1100));
         assert_eq!(spot.place((300, 200), (320, 210), 2.0), (0, 0), "it stays on a small screen");
+    }
+
+    #[test]
+    fn focus_can_be_as_long_as_the_person_wishes() {
+        let steps = |from: i64, more| Focus::of(from).step(more).minutes;
+        assert_eq!((steps(25, true), steps(25, false), steps(5, false), steps(3, true)), (30, 20, 4, 5));
+        assert_eq!((steps(1, false), steps(180, true), Focus::of(999).left), (1, 180, 180 * 60));
     }
 
     #[test]
