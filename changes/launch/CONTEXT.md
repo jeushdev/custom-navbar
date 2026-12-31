@@ -17,6 +17,7 @@ screen, and they know where to report a problem.
 - After too many failures in a row the dock was just gone. It now says so, and `problems.log` beside the settings says why.
 - Settings and notes could be lost if another program held the file while the dock started, or if the power went off during a save.
 - "Also delete my settings and notes" left the scenes that people made.
+- With the animations of Windows switched off, the scene never appeared around a dock that had just started.
 - Customize was larger than a small screen with a large scale, such as 1366 x 768 at 150 %.
 
 **Now:** waiting for the owner to publish 0.1.2.

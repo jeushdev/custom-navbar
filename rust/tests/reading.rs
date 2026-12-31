@@ -183,8 +183,7 @@ fn reads_and_changes_choices() {
     let bar = dock.window("Dockcraft status bar");
     let names = reader.names(bar);
     assert!(names.last().unwrap().ends_with("Notifications and calendar"), "{names:?}");
-    let network = names.len() - 1 - names.iter().any(|name| name.starts_with("Battery")) as usize;
-    reader.press(bar, &names[network - names.iter().any(|name| name.starts_with("Volume")) as usize]);
+    reader.press(bar, &names[names.len() - 2]); // All but the time open it.
     until("the panel opens", || dock.sees("Dockcraft quick settings"));
     let panel = dock.window("Dockcraft quick settings");
     assert!(is_on(&reader.find(panel, "Wi-Fi")) && !is_on(&reader.find(panel, "Bluetooth")));

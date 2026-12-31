@@ -97,6 +97,9 @@ impl Scenery {
     }
 
     fn draw(&mut self, move_particles: bool) -> Result<()> {
+        if self.growth < 1.0 && !animates() {
+            self.growth = 1.0; // Without animations nothing would make it grow.
+        }
         let (Some(scene), Some(picture)) = (&mut self.scene, &mut self.picture) else { return Ok(()) };
         if self.drawn_growth != Some(self.growth) {
             picture.show(scene.still(self.growth))?;

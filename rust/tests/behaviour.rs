@@ -1,5 +1,6 @@
 //! Runs the real dock in a corner of the screen with a pretended mouse, and checks what it does. Nothing of the person is
 //! clicked, opened or changed, but the docks can be seen: cargo test --test behaviour -- --ignored
+use dockcraft::input::animates;
 use dockcraft::quick_settings;
 use dockcraft::settings::BarSpot;
 use dockcraft::testing::{child_of, open_samples, packed, tell_threads, window_of, Driver, Test};
@@ -67,7 +68,8 @@ fn hides_over_an_app_and_comes_back(edge: i32) {
         let state = dock.state();
         !state.away && !state.moving
     });
-    assert!(dock.ask(Test::GROWTH, 0) < 900, "its scenery grows again");
+    let growth = dock.ask(Test::GROWTH, 0);
+    assert!(if animates() { growth < 900 } else { growth == 1000 }, "its scenery grows again: {growth}");
 }
 
 #[test]
@@ -326,7 +328,8 @@ fn opens_the_start_panel_and_searches() {
     // With the mouse: an app's menu, and unpinning it.
     dock.click(start_button, WM_LBUTTONDOWN, WM_LBUTTONUP);
     let first = dock.pair(Test::PANEL_PART);
-    dock.ask(Test::SET_MENU_CHOICE, 2);
+    let is_store_app = dock.settings().start_pinned.unwrap()[0].contains('!'); // Those can't run as administrator.
+    dock.ask(Test::SET_MENU_CHOICE, if is_store_app { 1 } else { 2 });
     dock.tell_panel(WM_RBUTTONUP, 0, first);
     assert_eq!(dock.settings().start_pinned.unwrap().len(), 7, "{}", dock.log());
     dock.until("it stands still", |dock| !dock.panel().moving);
@@ -582,7 +585,7 @@ fn drags_the_status_bar_between_its_places() {
         }
     };
     let grip = |dock: &Driver| {
-        let (place, part) = (bar(dock).place(), bar(dock).part(1));
+        let (place, part) = (bar(dock).place(), bar(dock).part(0)); // The time, which is last, opens something else.
         (place.left + part.0, place.top + part.1)
     };
     let home = bar(&dock).place();
@@ -768,6 +771,7 @@ fn gives_the_taskbar_back_whatever_happens() {
     // Ctrl+Alt+B, while the dock hangs or not.
     let mut dock = start("taskbar", 0);
     let guard = hide(&mut dock);
+    sleep(Duration::from_millis(500)); // The safeguard listens by then.
     tell_threads(guard, WM_HOTKEY);
     is_given_back(&mut dock, "Ctrl+Alt+B");
     assert!(dock.process.try_wait().unwrap().is_some(), "the dock still runs");
