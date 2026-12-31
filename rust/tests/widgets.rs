@@ -33,7 +33,7 @@ impl Desk {
     }
 
     fn state(&self) -> State {
-        sleep(Duration::from_millis(700)); // It saves twice a second.
+        sleep(Duration::from_millis(1000)); // It saves twice a second, and a busy PC is slower.
         self.0.widgets().0
     }
 

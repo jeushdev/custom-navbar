@@ -329,7 +329,7 @@ fn opens_the_start_panel_and_searches() {
     dock.click(start_button, WM_LBUTTONDOWN, WM_LBUTTONUP);
     let first = dock.pair(Test::PANEL_PART);
     let is_store_app = dock.settings().start_pinned.unwrap()[0].contains('!'); // Those can't run as administrator.
-    dock.ask(Test::SET_MENU_CHOICE, if is_store_app { 1 } else { 2 });
+    dock.ask(Test::SET_MENU_CHOICE, if is_store_app { 2 } else { 3 });
     dock.tell_panel(WM_RBUTTONUP, 0, first);
     assert_eq!(dock.settings().start_pinned.unwrap().len(), 7, "{}", dock.log());
     dock.until("it stands still", |dock| !dock.panel().moving);
