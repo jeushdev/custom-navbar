@@ -14,6 +14,7 @@ use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SHELLEXECUTEI
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
+const MOST_TRIES: i32 = 20;
 
 /// What is being opened right now, and the window of the thread that waits for it.
 static BUSY: Mutex<Vec<(String, Window)>> = Mutex::new(vec![]);
@@ -112,15 +113,18 @@ pub fn start(name: String, work: impl FnOnce(&Opener) + Send + 'static) {
     });
 }
 
-/// Until the thread is done, gives each new message of Windows the keyboard, once.
+/// Until the thread is done, gives each new message of Windows the keyboard. Once it had that, the person may go elsewhere.
 fn bring_messages_up(opener: Window, opening: &JoinHandle<()>) {
-    let mut seen = None;
+    let (mut seen, mut tries) = (None, 0);
     while !opening.is_finished() {
         let message = message_of(opener);
-        if let Some(new) = message.filter(|_| message != seen) {
-            input::take_focus(new.handle());
+        if message != seen {
+            (seen, tries) = (message, MOST_TRIES);
         }
-        seen = message;
+        if let Some(message) = message.filter(|_| tries > 0) {
+            input::take_focus(message.handle());
+            tries = if Window::foreground() == message { 0 } else { tries - 1 };
+        }
         std::thread::sleep(LOOK_AGAIN);
     }
 }

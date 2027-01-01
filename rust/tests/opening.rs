@@ -68,7 +68,10 @@ fn a_message_of_windows_comes_to_the_front_and_nothing_waits_for_it() {
     assert!(start.elapsed() < Duration::from_millis(500), "the dock goes on: {:?}", start.elapsed());
     until("Windows says so", || messages().len() == 1);
     let message = messages()[0];
-    until("it comes to the front", || Window::foreground() == message);
+    sleep(Duration::from_millis(3000));
+    let front = Window::foreground();
+    let about = |window: Window| (window, window.class(), window.title(), window.process_path());
+    assert_eq!(about(front), about(message), "it comes to the front");
     let style = unsafe { GetWindowLongPtrW(message.handle(), GWL_EXSTYLE) } as u32;
     assert!(style & WS_EX_TOPMOST.0 != 0, "the windows of the dock can't cover it");
     let mut place = RECT::default();
