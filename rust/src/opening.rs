@@ -10,14 +10,13 @@ use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
-use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
-/// What is being opened right now, and the thread that waits for it.
-static BUSY: Mutex<Vec<(String, u32)>> = Mutex::new(vec![]);
+/// What is being opened right now, and the window of the thread that waits for it.
+static BUSY: Mutex<Vec<(String, Window)>> = Mutex::new(vec![]);
 
 /// Belongs to the thread that opens something. Messages that Windows shows for it lie above the dock's windows, as this does.
 pub struct Opener(HWND);
@@ -87,7 +86,7 @@ impl Drop for Opener {
 
 /// Does this on a thread of its own, unless the same is still waiting behind a message: then that comes to the front.
 pub fn start(name: String, work: impl FnOnce(&Opener) + Send + 'static) {
-    let waiting = BUSY.lock().unwrap().iter().filter(|(known, _)| *known == name).find_map(|(_, id)| message_of(*id));
+    let waiting = BUSY.lock().unwrap().iter().filter(|(known, _)| *known == name).find_map(|(_, of)| message_of(*of));
     if let Some(message) = waiting {
         spawn(move || input::take_focus(message.handle())); // It can take a moment.
         return;
@@ -95,31 +94,29 @@ pub fn start(name: String, work: impl FnOnce(&Opener) + Send + 'static) {
     spawn(move || {
         let (tell, told) = std::sync::mpsc::channel();
         let opening = spawn(move || {
-            let id = unsafe { GetCurrentThreadId() };
-            BUSY.lock().unwrap().push((name, id));
-            let _ = tell.send(id);
-            unsafe {
-                let is_ready = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
-                if let Ok(opener) = Opener::new() {
-                    work(&opener);
-                }
-                if is_ready {
-                    CoUninitialize();
-                }
+            let is_ready = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
+            if let Ok(opener) = Opener::new() {
+                let window = Window(opener.0 .0 as isize);
+                BUSY.lock().unwrap().push((name, window));
+                let _ = tell.send(window);
+                work(&opener);
+                BUSY.lock().unwrap().retain(|(_, known)| *known != window);
             }
-            BUSY.lock().unwrap().retain(|(_, known)| *known != id);
+            if is_ready {
+                unsafe { CoUninitialize() };
+            }
         });
-        if let Ok(id) = told.recv() {
-            bring_messages_up(id, &opening);
+        if let Ok(window) = told.recv() {
+            bring_messages_up(window, &opening);
         }
     });
 }
 
 /// Until the thread is done, gives each new message of Windows the keyboard, once.
-fn bring_messages_up(id: u32, opening: &JoinHandle<()>) {
+fn bring_messages_up(opener: Window, opening: &JoinHandle<()>) {
     let mut seen = None;
     while !opening.is_finished() {
-        let message = message_of(id);
+        let message = message_of(opener);
         if let Some(new) = message.filter(|_| message != seen) {
             input::take_focus(new.handle());
         }
@@ -128,17 +125,20 @@ fn bring_messages_up(id: u32, opening: &JoinHandle<()>) {
     }
 }
 
-/// The message that a thread shows.
-fn message_of(id: u32) -> Option<Window> {
-    unsafe extern "system" fn look(window: HWND, found: LPARAM) -> BOOL {
-        let window = Window(window.0 as isize);
-        let is_message = IsWindowVisible(window.handle()).as_bool() && window.class() == "#32770";
+/// The message that belongs to this opener. Windows may show it from another thread.
+fn message_of(opener: Window) -> Option<Window> {
+    struct Search(Window, Option<Window>);
+    unsafe extern "system" fn look(window: HWND, search: LPARAM) -> BOOL {
+        let search = &mut *(search.0 as *mut Search);
+        let is_message = window != search.0.handle()
+            && IsWindowVisible(window).as_bool()
+            && GetAncestor(window, GA_ROOTOWNER) == search.0.handle();
         if is_message {
-            *(found.0 as *mut Option<Window>) = Some(window);
+            search.1 = Some(Window(window.0 as isize));
         }
         (!is_message).into()
     }
-    let mut found = None;
-    let _ = unsafe { EnumThreadWindows(id, Some(look), LPARAM(&mut found as *mut Option<Window> as isize)) };
-    found
+    let mut search = Search(opener, None);
+    let _ = unsafe { EnumWindows(Some(look), LPARAM(&mut search as *mut Search as isize)) };
+    search.1
 }
