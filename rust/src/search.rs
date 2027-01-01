@@ -1,11 +1,9 @@
 //! Finds what matches the text typed in the Start panel. Nothing leaves the PC until the person picks the web search.
 use crate::apps;
+use crate::opening;
 use crate::pages::PAGES;
 use std::path::Path;
 use std::process::Command;
-use windows::core::{h, HSTRING};
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const MOST_APPS: usize = 5;
 const MOST_PAGES: usize = 3;
@@ -73,7 +71,10 @@ impl Target {
 
 /// Opens a file, a folder or an address with whatever Windows uses for it.
 pub fn open(what: &str) {
-    unsafe { ShellExecuteW(None, h!("open"), &HSTRING::from(what), None, None, SW_SHOWNORMAL) };
+    let what = what.to_string();
+    opening::start(what.clone(), move |opener| {
+        opener.open(&what, None);
+    });
 }
 
 /// Opens the file's folder with the file selected.
@@ -84,18 +85,13 @@ pub fn show_in_folder(path: &str) {
 
 /// Uses the search engine that the person chose in their browser, if there is a known way to ask for it.
 fn search_web(text: &str) {
-    const FAILED: isize = 32;
-    let asked = apps::default_browser().and_then(|browser| Some((question(&browser, text)?, browser)));
-    let is_open = asked.is_some_and(|(question, browser)| {
-        unsafe {
-            ShellExecuteW(None, h!("open"), &HSTRING::from(browser), &HSTRING::from(question), None, SW_SHOWNORMAL)
+    let text = text.to_string();
+    opening::start(format!("? {text}"), move |opener| {
+        let asked = apps::default_browser().and_then(|browser| Some((question(&browser, &text)?, browser)));
+        if !asked.is_some_and(|(question, browser)| opener.open(&browser, Some(&question))) {
+            opener.open(&format!("https://www.google.com/search?q={}", escaped(&text)), None);
         }
-        .0 as isize
-            > FAILED
     });
-    if !is_open {
-        open(&format!("https://www.google.com/search?q={}", escaped(text)));
-    }
 }
 
 /// What to start this browser with. What was typed must stay one piece, or its end could give the browser orders.

@@ -1,16 +1,16 @@
 //! The apps on the dock: the pinned ones first, then the other open ones, each with its windows.
 use crate::icon::{self, Icon};
+use crate::opening;
 use crate::windows_list::{app_windows, Window};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use windows::core::{h, PWSTR};
-use windows::core::{Interface, Result, HSTRING, VARIANT};
+use windows::core::{Interface, Result, VARIANT};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::UI::Shell::{
-    AssocQueryStringW, FolderItem2, IShellDispatch, Shell, ShellExecuteW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE,
+    AssocQueryStringW, FolderItem2, IShellDispatch, Shell, ASSOCF_NONE, ASSOCSTR_EXECUTABLE,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 /// What the dock draws for one app. The key is the app's ID in the Start menu, or its exe path if it has none.
 #[derive(Clone, Debug, PartialEq)]
@@ -225,10 +225,16 @@ pub fn default_browser() -> Option<String> {
     Some(String::from_utf16_lossy(&path[..(length as usize).saturating_sub(1)]))
 }
 
-/// Opens an app as if it was double-clicked. If it is gone, or the person declines the administrator prompt, nothing happens.
+/// Opens an app as if it was double-clicked. If it is gone, Windows may say so.
 pub fn launch(key: &str, as_administrator: bool) {
-    let verb = HSTRING::from(if as_administrator { "runas" } else { "open" });
-    unsafe { ShellExecuteW(None, &verb, &HSTRING::from(shell_path(key)), None, None, SW_SHOWNORMAL) };
+    let path = shell_path(key);
+    opening::start(path.clone(), move |opener| {
+        if as_administrator {
+            opener.open_as_administrator(&path);
+        } else {
+            opener.open(&path, None);
+        }
+    });
 }
 
 #[cfg(test)]

@@ -19,7 +19,7 @@ body:
     attributes:
       label: Version of Dockcraft
       description: Windows Settings, Apps, Installed apps, Dockcraft
-      placeholder: 0.1.3
+      placeholder: 0.1.4
     validations:
       required: true
   - type: input

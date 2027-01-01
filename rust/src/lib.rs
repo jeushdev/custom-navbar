@@ -26,6 +26,7 @@ pub mod maker_window;
 pub mod menu;
 pub mod motion;
 pub mod newcomer;
+pub mod opening;
 pub mod own_art;
 pub mod own_widgets;
 pub mod pages;

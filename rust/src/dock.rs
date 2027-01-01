@@ -793,6 +793,9 @@ impl Dock {
         }
         let is_real = self.test.is_none();
         let leaves_panel = matches!(action, Action::Run(_) | Action::RunAsAdministrator(_) | Action::ShowInFolder(_));
+        if leaves_panel {
+            self.dismiss_panel(false); // First, so that it doesn't cover what opens.
+        }
         match action {
             Action::Pin(key, pinned) => {
                 self.settings.pinned.retain(|known| known.to_lowercase() != key.to_lowercase());
@@ -876,9 +879,6 @@ impl Dock {
             Action::Eject(number) => devices::eject(number),
             Action::Language(window, number) => languages::switch(window, number),
             Action::OpenWith(app, file) => recent::open(&app, &file),
-        }
-        if leaves_panel {
-            self.dismiss_panel(false);
         }
         if self.customize.is_open {
             self.customize.refresh(self.customize_pages(self.customize.is_setup))?;

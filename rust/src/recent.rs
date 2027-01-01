@@ -3,10 +3,9 @@ use windows::core::{Interface, Result, HSTRING, PWSTR};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 use windows::Win32::UI::Shell::Common::IObjectArray;
 use windows::Win32::UI::Shell::{
-    ApplicationDocumentLists, IApplicationDocumentLists, IShellItem, ShellExecuteW, ADLT_RECENT, SIGDN,
-    SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
+    ApplicationDocumentLists, IApplicationDocumentLists, IShellItem, ADLT_RECENT, SIGDN, SIGDN_FILESYSPATH,
+    SIGDN_NORMALDISPLAY,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const MOST: u32 = 10;
 
@@ -42,6 +41,8 @@ pub fn open(app: &str, file: &str) {
     if app.contains('!') {
         return crate::search::open(file);
     }
-    let (app, file) = (HSTRING::from(format!("shell:AppsFolder\\{app}")), HSTRING::from(format!("\"{file}\"")));
-    unsafe { ShellExecuteW(None, windows::core::h!("open"), &app, &file, None, SW_SHOWNORMAL) };
+    let (app, file) = (format!("shell:AppsFolder\\{app}"), format!("\"{file}\""));
+    crate::opening::start(format!("{app} {file}"), move |opener| {
+        opener.open(&app, Some(&file));
+    });
 }

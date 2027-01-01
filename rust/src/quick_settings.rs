@@ -4,7 +4,7 @@ use crate::status;
 use crate::windows_list::Window;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
-use windows::core::{w, Result, HSTRING};
+use windows::core::{w, Result};
 use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
 use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
@@ -14,8 +14,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::System::IO::DeviceIoControl;
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ask {
@@ -117,9 +116,7 @@ fn radios() -> Radios {
 
 /// Opens a page of Windows' Settings.
 pub fn open_page(name: &str) {
-    unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(format!("ms-settings:{name}")), None, None, SW_SHOWNORMAL)
-    };
+    crate::search::open(&format!("ms-settings:{name}"));
 }
 
 pub fn speakers() -> Result<IAudioEndpointVolume> {
